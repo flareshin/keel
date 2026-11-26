@@ -44,6 +44,7 @@ const GATED_TOOLS: Record<string, readonly string[]> = {
   [SHIP_GATE]: ["Bash", AUTO_MERGE_TOOL, TERMINAL_TOOL],
   "git-guard": ["Bash", "Edit", "Write", "NotebookEdit", TERMINAL_TOOL],
 }
+const GATED_EVENTS: ReadonlySet<string> = new Set(["PreToolUse", "PreSkillShellCommand"])
 
 export class CalledProcessError extends Error {}
 
@@ -248,7 +249,7 @@ function checkHookWiring(plan: Plan, paths: KeelPaths, fragments: SourcedFragmen
   }
   for (const [registration, source] of registrations) {
     if (isGate(registration) && !failsClosed(registration.hook)) {
-      const detail = `PreToolUse[${registration.matcher}] ${registration.hookName}: needs "onFailure": "${FAIL_CLOSED}" and a numeric "timeout"`
+      const detail = `${registration.event}[${registration.matcher}] ${registration.hookName}: needs "onFailure": "${FAIL_CLOSED}" and a numeric "timeout"`
       addProblem(plan, "gate-onfailure-missing", source, detail)
     }
   }
@@ -259,7 +260,7 @@ function sourcedFrom(source: string, registrations: Registration[]): [Registrati
 }
 
 function isGate(registration: Registration): boolean {
-  if (registration.event !== "PreToolUse") return false
+  if (!GATED_EVENTS.has(registration.event)) return false
   if (registration.hookName === SHIP_GATE && (registration.readsAsRegex() || registration.listedTools().some(isGitHostingWrite))) return true
   const tools = Object.hasOwn(GATED_TOOLS, registration.hookName) ? (GATED_TOOLS[registration.hookName] as readonly string[]) : []
   return tools.some((tool) => registration.coversTool(tool))

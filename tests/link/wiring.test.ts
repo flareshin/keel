@@ -285,11 +285,11 @@ describe("shipped settings", () => {
     assert.deepEqual(["git status", "npm test", "ls"].filter((command) => pattern.test(command)), [])
   })
 
-  it("shippedCore_registersShipGateOnPreToolUseBashTheMcpWriteMatcherAndStopOnly", () => {
+  it("shippedCore_registersShipGateOnPreToolUseBashTheMcpWriteMatcherSkillShellCommandsAndStopOnly", () => {
     const hooks: Record<string, { matcher?: string; hooks: { command?: string }[] }[]> = JSON.parse(readFile(path.join(KEEL_ROOT, "settings", "core.json"))).hooks
     const shipGate = Object.entries(hooks).flatMap(([event, entries]) =>
       entries.flatMap((entry) => entry.hooks.filter((hook) => (hook.command ?? "").includes("ship-gate")).map(() => [event, entry.matcher ?? ""])),
     )
-    assert.deepEqual(shipGate, [["PreToolUse", "Bash"], ["PreToolUse", MCP_WRITE_MATCHER], ["Stop", ""]])
+    assert.deepEqual(shipGate, [["PreToolUse", "Bash"], ["PreToolUse", MCP_WRITE_MATCHER], ["PreSkillShellCommand", "Bash"], ["Stop", ""]])
   })
 })

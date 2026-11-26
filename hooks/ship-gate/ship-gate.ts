@@ -341,6 +341,7 @@ function dispatch(payload: unknown): number {
   if (event === "Stop") return judgeStop(payload);
   const report = new Report(payload, event);
   if (event === "PreToolUse") guardTool(payload, report);
+  else if (event === "PreSkillShellCommand" && getField(payload, "tool_name") === "Bash") guardBash(payload, report);
   return report.emit();
 }
 
@@ -400,6 +401,13 @@ function denyTooDeep(raw: string, error: unknown): number {
   return protocol.deny(backslashReplaced(message("internal error; failing closed", [{ ruleId: K1, text: describeError(error) }], raw)));
 }
 
+function isGuardedShellCall(payload: Payload): boolean {
+  const event = getField(payload, "hook_event_name");
+  const toolName = getField(payload, "tool_name");
+  if (event === "PreSkillShellCommand") return toolName === "Bash";
+  return event === "PreToolUse" && (toolName === "Bash" || toolName === protocol.TERMINAL_TOOL);
+}
+
 function bashCommandOf(raw: string): string {
   let payload: unknown;
   try {
@@ -409,8 +417,7 @@ function bashCommandOf(raw: string): string {
     throw error;
   }
   if (!isRecord(payload)) return "";
-  const toolName = getField(payload, "tool_name");
-  if (getField(payload, "hook_event_name") !== "PreToolUse" || (toolName !== "Bash" && toolName !== protocol.TERMINAL_TOOL)) return "";
+  if (!isGuardedShellCall(payload)) return "";
   const command = getField(protocol.toolInput(payload), "command");
   if (command === null) return "";
   return typeof command === "string" ? command : raw;

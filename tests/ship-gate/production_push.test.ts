@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { pushReadiness } from '../../lib/evidence/readiness.ts';
 import { gatedRepos, RegistryError } from '../../lib/evidence/registry.ts';
 import { AUTO_MERGE_REGISTRY, LOGIC_WITH_TEST, PRODUCTION_REGISTRY, Sandbox } from './helpers.ts';
 import type { Repo, Run } from './helpers.ts';
@@ -66,6 +67,24 @@ describe('ProductionPushTest', () => {
     const [sandbox, repo] = feature(t, AUTO_MERGE_REGISTRY);
     const run = sandbox.push(repo, 'git push origin feature:production');
     assert.equal(run.rc, PASSED, run.stderr);
+  });
+
+  test('push_withAPushMapping_isJudgedAsBefore_whenTheRegistryNamesNoProductionBranch', (t) => {
+    const [sandbox, repo] = feature(t, AUTO_MERGE_REGISTRY);
+    repo.git('config', 'remote.origin.push', 'refs/heads/feature:refs/heads/feature');
+    const push = sandbox.push(repo, 'git push origin feature');
+    assert.equal(push.rc, PASSED, push.stderr);
+    const check = sandbox.keel(['evidence', 'check', '--repo', repo.path]);
+    assert.equal(check.rc, PASSED, check.stdout);
+  });
+
+  test('stopReadiness_doesNotJudgeTheDestination_soAProductionMappingRaisesNoReminder', (t) => {
+    const [sandbox, repo] = feature(t, PRODUCTION_REGISTRY);
+    repo.git('config', 'remote.origin.push', 'refs/heads/feature:refs/heads/production');
+    sandbox.patchProcessEnv(t);
+    const readiness = pushReadiness(repo.path, 'skipped');
+    assert.equal(readiness.ok, true, JSON.stringify(readiness.reasons));
+    assert.equal(pushReadiness(repo.path).ok, false);
   });
 
   test('push_ontoProduction_passes_whenTheGateIsOffForTheRepo', (t) => {

@@ -38,7 +38,7 @@ import { judgeStop } from "./stop-turn.ts";
 
 const HOOK = "ship-gate";
 const FIRES_DETAIL_LIMIT = 200;
-const F_IRREVERSIBLE = "F-irreversible";
+const F_IRREVERSIBLE = verify.F_IRREVERSIBLE;
 const DECISION_HINT = new RegExp(`${WORD_BOUNDARY}(git|gh|push|merge)${WORD_BOUNDARY}`, "u");
 const PUSH_OR_MERGE_WORD = new RegExp(`${WORD_BOUNDARY}(push|merge)${WORD_BOUNDARY}`, "u");
 const PUSH_OR_MERGE_WORDS: ReadonlySet<string> = new Set(["push", "merge"]);
@@ -1034,8 +1034,13 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
       report.passed(gatedKey, { head });
       continue;
     }
-    const baseRef = resolveBase(repoRoot, gatedRow);
     const target = { remote: push.remote, namesRefspecs: push.refspecs.length > 0, spec };
+    const production = registry.productionBranch(gatedRow);
+    if (production !== null && pushDestination.mayLandOn(repoRoot, production, target)) {
+      report.deny([verify.productionPushReason(production)], `push of ${spec.source} onto ${production} in ${gatedKey} denied`, hint, { repo: gatedKey, head });
+      continue;
+    }
+    const baseRef = resolveBase(repoRoot, gatedRow);
     const needsApproval = registry.pushNeedsApproval(gatedRow) || pushDestination.mayLandOn(repoRoot, gatedRow.integrationBase, target);
     const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, needsApproval, false);
     report.decide(verify.judge(outgoing), `push of ${spec.source} in ${gatedKey} denied`, hint, gatedKey, head, outgoing.mergeBase);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { DEFAULT_REGISTRY, LOGIC_WITH_TEST, PUSH_APPROVAL_REGISTRY, Sandbox } from './helpers.ts';
+import { DEFAULT_REGISTRY, LOGIC_WITH_TEST, PRODUCTION_REGISTRY, PUSH_APPROVAL_REGISTRY, Sandbox } from './helpers.ts';
 import type { Repo, Run } from './helpers.ts';
 
 const READY = 0;
@@ -60,6 +60,18 @@ describe('EvidenceCheckTest', () => {
       repo.git('config', `remote.${mappedRemote}.push`, 'refs/heads/feature:refs/heads/main');
       const run = check(sandbox, repo);
       assert.equal(run.rc, expected, run.stdout);
+      assertAgreesWithThePush(sandbox, repo, run);
+    });
+  }
+
+  for (const [mapping, expected] of [['refs/heads/feature:refs/heads/production', NOT_READY], [null, READY]] as const) {
+    test(`check_agreesWithThePush_whenTheRegistryNamesAProductionBranch: mapping ${mapping}`, (t) => {
+      const [sandbox, repo] = feature(t, PRODUCTION_REGISTRY);
+      sandbox.fullBundle(repo);
+      if (mapping !== null) repo.git('config', 'remote.origin.push', mapping);
+      const run = check(sandbox, repo);
+      assert.equal(run.rc, expected, run.stdout);
+      if (expected === NOT_READY) assert.ok(hasReason(run, 'F-irreversible', 'only by merging a pull request'), run.stdout);
       assertAgreesWithThePush(sandbox, repo, run);
     });
   }

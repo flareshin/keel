@@ -18,6 +18,7 @@ import { NO_TEST_REASON } from './writers.ts';
 export const K1 = 'K1';
 export const K3 = 'K3';
 export const RISK = 'risk';
+export const F_IRREVERSIBLE = 'F-irreversible';
 const MIN_TREES_WORTH_ONE_QUERY = 2;
 const MAX_PROBED_PATHS = 32;
 const PASS = 'PASS';
@@ -510,4 +511,12 @@ function shown(items: string[]): string {
   let text = items.slice(0, PATHS_SHOWN).join(', ');
   if (items.length > PATHS_SHOWN) text += `, +${items.length - PATHS_SHOWN} more`;
   return text;
+}
+
+export function productionPushReason(production: string): Reason {
+  return {
+    ruleId: F_IRREVERSIBLE,
+    text: `this push may land on ${production}, and production is reached only by merging a pull request (\`gh pr merge\`), never by a push; `
+      + `review and test evidence cannot lift this. Push a feature branch with its destination named (\`git push origin <branch>:<branch>\`) and open a PR into ${production}`,
+  };
 }

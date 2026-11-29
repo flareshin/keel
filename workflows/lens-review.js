@@ -143,6 +143,7 @@ return {
   effort,
   unverified: outcome.unverified,
   refutedCount: audit.refuted.length,
+  refuted: audit.refuted,
   precheck,
 }
 

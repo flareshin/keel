@@ -463,6 +463,7 @@ test('lensReview_passes_whenOnlyFindingIsRefuted', async () => {
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   assert.equal(result.verdict, 'PASS')
   assert.equal(result.refutedCount, 1)
+  assert.deepEqual(result.refuted.map((refuted) => [refuted.id, refuted.quote, refuted.verdict.verdict]), [['c1', 'a.py:1 x', 'REFUTED']])
   assert.match(result.report, /Refuted: 1/)
 })
 

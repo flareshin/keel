@@ -1,4 +1,5 @@
-import { compareCodePoints } from '../../measure/lib/measurekit/json.ts';
+import { compareCodePoints, isJsonObject, stringifySorted } from '../../measure/lib/measurekit/json.ts';
+import * as approver from './approver.ts';
 import { buildChains } from './chain.ts';
 import type { Chain } from './chain.ts';
 import * as codexReview from './codex_review.ts';
@@ -164,6 +165,14 @@ export function covers(repoRoot: string, tree: string, entries: PathEntry[]): bo
 export function boundEvidence(kind: string, rootRunId: string, repoKey: string, headId: string): Evidence | null {
   return store.load(kind).reverse()
     .find((evidence) => evidence['root_run_id'] === rootRunId && evidence['heads'][repoKey] === headId) ?? null;
+}
+
+export function boundApproval(chain: Chain, repoKey: string): Evidence | null {
+  const digests = stringifySorted(approver.chainDigests(chain));
+  return store.load(writers.APPROVAL_KIND).reverse().find((evidence) =>
+    evidence['root_run_id'] === chain.rootRunId && evidence['heads'][repoKey] === chain.head.evidence_id
+    && isJsonObject(evidence['chains']) && stringifySorted(evidence['chains'][repoKey]) === digests
+    && approver.isSealed(evidence)) ?? null;
 }
 
 function resolveReviews(outgoing: Outgoing, entries: PathEntry[]): [Chain | null, string[], Reason[]] {
@@ -416,7 +425,7 @@ function failureText(error: unknown): string {
 function approvalReasons(outgoing: Outgoing, chain: Chain): Reason[] {
   const headId = chain.head.evidence_id;
   if (outgoing.promote || !outgoing.needsApproval || registry.mergesWithoutApproval(outgoing.row)) return [];
-  if (boundEvidence('approval', chain.rootRunId, outgoing.repoKey, headId)) return [];
+  if (boundApproval(chain, outgoing.repoKey)) return [];
   return [{ ruleId: K1, text: `no approval bound to chain head ${headId}: run \`keel approve ${chain.rootRunId}\`` }];
 }
 
@@ -429,7 +438,8 @@ function promoteReasons(outgoing: Outgoing, uncovered: boolean): Reason[] {
         + `--repo ${outgoing.repoRoot} --base ${outgoing.mergeBase} --head ${outgoing.head}\` lists them`,
     });
   }
-  const approved = store.load('promote', outgoing.repoKey).some((evidence) => evidence['head'] === outgoing.head);
+  const approved = store.load('promote', outgoing.repoKey)
+    .some((evidence) => evidence['head'] === outgoing.head && approver.isSealed(evidence));
   if (!approved && !registry.mergesWithoutApproval(outgoing.row)) {
     reasons.push({ ruleId: K1, text: `no promote approval for ${outgoing.head}: run \`keel approve --promote ${outgoing.repoKey} ${outgoing.head}\`` });
   }

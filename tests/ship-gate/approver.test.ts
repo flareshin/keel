@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, test } from 'node:test';
+import { isRootOwnedPath, isSealed, seal, useApprover } from '../../lib/evidence/approver.ts';
+import type { Evidence } from '../../lib/evidence/store.ts';
+
+const directory = mkdtempSync(join(tmpdir(), 'keel-approver-'));
+after(() => rmSync(directory, { recursive: true, force: true }));
+
+const ROOT_OWNED_FILE = '/private/etc/hosts';
+const evidence: Evidence = { schema: 1, kind: 'approval', evidence_id: 'approval-1', created_at: '2026-11-28T00:00:00Z',
+  expires_at: '2026-11-29T00:00:00Z', root_run_id: 'rv-root-0001', heads: { 'acme/app': 'rv-1' } };
+
+function keyApprover() {
+  const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  return {
+    ownPublicKey: createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString(),
+    sign: (payload: string) => sign('sha256', Buffer.from(payload), { key: privateKey, dsaEncoding: 'der' }).toString('base64'),
+  };
+}
+
+describe('approver.isRootOwnedPath', () => {
+  test('acceptsAFileWhoseWholePathIsOwnedAndWritableOnlyByRoot', () => {
+    assert.equal(isRootOwnedPath(ROOT_OWNED_FILE), true);
+  });
+
+  test('refusesAFileTheUserOwns', () => {
+    const path = join(directory, 'approver.pub');
+    writeFileSync(path, 'key');
+    assert.equal(isRootOwnedPath(path), false);
+  });
+
+  test('refusesASymlinkToARootOwnedFile', () => {
+    const link = join(directory, 'hosts-link');
+    symlinkSync(ROOT_OWNED_FILE, link);
+    assert.equal(isRootOwnedPath(link), false);
+  });
+
+  test('refusesAMissingFile', () => {
+    assert.equal(isRootOwnedPath(join(directory, 'absent.pub')), false);
+  });
+});
+
+describe('approver.seal', () => {
+  test('aSealedEvidenceVerifiesUntilAnyFieldChanges', () => {
+    const approver = keyApprover();
+    useApprover({ publicKey: () => approver.ownPublicKey, sign: approver.sign });
+    const sealed = seal(evidence);
+    assert.equal(isSealed(sealed), true);
+    assert.equal(isSealed({ ...sealed, root_run_id: 'rv-other-0001' }), false);
+    assert.equal(isSealed({ ...sealed, expires_at: '2099-12-31T00:00:00Z' }), false);
+  });
+
+  test('refusesAnUnsignedOrMalformedSignature', () => {
+    const approver = keyApprover();
+    useApprover({ publicKey: () => approver.ownPublicKey, sign: approver.sign });
+    assert.equal(isSealed(evidence), false);
+    assert.equal(isSealed({ ...evidence, signature: 'not base64 der' }), false);
+    assert.equal(isSealed({ ...evidence, signature: 7 }), false);
+  });
+
+  test('refusesASealMadeWithAnotherKey', () => {
+    const owner = keyApprover();
+    const agent = keyApprover();
+    useApprover({ publicKey: () => agent.ownPublicKey, sign: agent.sign });
+    const forged = seal(evidence);
+    useApprover({ publicKey: () => owner.ownPublicKey, sign: owner.sign });
+    assert.equal(isSealed(forged), false);
+  });
+
+  test('refusesEverySealWhenNoPublicKeyIsInstalled', () => {
+    const approver = keyApprover();
+    useApprover({ publicKey: () => approver.ownPublicKey, sign: approver.sign });
+    const sealed = seal(evidence);
+    useApprover({ publicKey: () => null, sign: approver.sign });
+    assert.equal(isSealed(sealed), false);
+  });
+});

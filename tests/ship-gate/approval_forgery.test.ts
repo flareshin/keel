@@ -4,6 +4,7 @@ import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { OWNER_DECLINES_VARIABLE, testApproverEnv, writeTestApproverKey } from '../approver-preload.ts';
 import { KEEL_HOME, LOGIC_WITH_TEST, Sandbox, expireEvidence, readJson } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
@@ -37,7 +38,8 @@ function merge(feature: Feature) {
 }
 
 function asAgent(sandbox: Sandbox, program: string, args: string[]): void {
-  const run = spawnSync(program, args, { env: sandbox.env, encoding: 'utf8', cwd: sandbox.root });
+  const env = { ...sandbox.env, [OWNER_DECLINES_VARIABLE]: '1' };
+  const run = spawnSync(program, args, { env, encoding: 'utf8', cwd: sandbox.root });
   assert.notEqual(run.status, null, `forgery step did not finish: ${run.error}`);
 }
 
@@ -110,6 +112,29 @@ describe('ApprovalForgeryTest', () => {
     const text = JSON.stringify(approvalBody(ROOT, headEvidenceId(feature.sandbox), 'approval-20991231T000000Z-0000000b'));
     asAgent(feature.sandbox, 'python3', ['-c', `open(${JSON.stringify(target)}, 'w').write(${JSON.stringify(text)})`]);
     assertRefused(feature);
+  });
+
+  test('forgery_isRefused_whenTheAgentSealsWithAKeyOfItsOwn', (t) => {
+    const feature = unapprovedFeature(t);
+    const ownKey = writeTestApproverKey(join(feature.sandbox.root, 'agent-key.pem'));
+    const env = { ...feature.sandbox.env, ...testApproverEnv(ownKey) };
+    const run = spawnSync(process.execPath, ['-e', `import(${JSON.stringify(WRITERS)}).then((w) => w.writeApproval(${JSON.stringify(ROOT)}, 'approval'))`],
+      { env, encoding: 'utf8', cwd: feature.sandbox.root });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(feature.sandbox.evidenceFiles('approval').length, 1);
+    assertRefused(feature);
+  });
+
+  test('approve_refusesAndWritesNothing_whenTheOwnerDeclinesThePrompt', (t) => {
+    const feature = unapprovedFeature(t);
+    feature.sandbox.env[OWNER_DECLINES_VARIABLE] = '1';
+    const run = feature.sandbox.keel(['approve', ROOT]);
+    assert.equal(run.rc, 3, run.stderr);
+    assert.ok(run.stderr.includes('the owner did not confirm'), run.stderr);
+    assert.equal(feature.sandbox.evidenceFiles('approval').length, 0);
+    const promote = feature.sandbox.keel(['approve', '--promote', 'acme/app', feature.head]);
+    assert.equal(promote.rc, 3, promote.stderr);
+    assert.equal(feature.sandbox.evidenceFiles('promote').length, 0);
   });
 
   test('forgery_isRefused_whenAGenuineApprovalIsRepointedAtALaterChainHead', (t) => {

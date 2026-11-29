@@ -53,6 +53,16 @@ Specified in DESIGN.md (i):
 | `KEEL_OVERLAY_DIR` | `~/git/keel-overlay` | overlay checkout; missing means no overlay data |
 | `KEEL_DATA_DIR` | `~/.claude` | logs, state, evidence, link targets, settings |
 
+## Approval signing
+
+`keel approve` signs every approval with a Secure Enclave key that needs your Touch ID, and ship-gate accepts only signed approvals (`docs/DESIGN.md` 5.6a). Install the signer once, from the dedicated checkout, in your own terminal:
+
+```bash
+~/git/keel/bin/install-approver
+```
+
+It compiles `lib/approver/keel-approve-signer.swift` (needs `swiftc` from the Xcode command line tools), prints the sha-256 of the source and the binary, asks before it uses `sudo`, and installs the signer, the key handle and the public key, owned by root, under `/Library/Application Support/keel/`. It ends with one Touch ID prompt that signs a probe and checks it against the installed public key. Running it again makes a new key, and every earlier approval stops counting.
+
 ## Without an overlay
 
 The overlay (`~/git/keel-overlay`, or `KEEL_OVERLAY_DIR`) holds your own rules and data. Every file in it is optional, so you can start without one. Until you add one:

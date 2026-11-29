@@ -3,6 +3,7 @@ import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, r
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import type { TestContext } from 'node:test';
+import { testApproverEnv, useTestApproverKey, writeTestApproverKey } from '../approver-preload.ts';
 
 export const TESTS_DIR = import.meta.dirname;
 export const KEEL_HOME = dirname(dirname(TESTS_DIR));
@@ -156,6 +157,7 @@ export class Sandbox {
   runner: string[] = ['node', KEEL];
   ghLog: string;
   ghResponse: string;
+  approverKey: string;
   private lockedDirectories: string[] = [];
 
   constructor(t: TestContext, registry: string[] = DEFAULT_REGISTRY, rules: string[] = DEFAULT_RULES) {
@@ -183,11 +185,14 @@ export class Sandbox {
       KEEL_TEST_GH_LOG: this.ghLog, KEEL_TEST_GH_RESPONSE: this.ghResponse,
     };
     if (!this.env['KEEL_DATA_DIR']!.startsWith(this.root + sep)) throw new Error('KEEL_DATA_DIR must be inside the temp dir');
+    this.approverKey = writeTestApproverKey(join(this.root, 'approver-key.pem'));
+    Object.assign(this.env, testApproverEnv(this.approverKey));
     this.writeRegistry(registry);
     this.riskRules(rules);
   }
 
   patchProcessEnv(t: TestContext, extra: Record<string, string> = {}): void {
+    useTestApproverKey(this.approverKey);
     for (const [key, value] of Object.entries({ ...this.env, ...extra })) {
       const previous = process.env[key];
       process.env[key] = value;

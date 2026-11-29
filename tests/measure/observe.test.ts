@@ -37,14 +37,18 @@ describe("observe status in the ledger", () => {
     assert.ok(problems.some((problem) => problem.includes("C-isolation guards the live ledger and cannot observe")), problems.join("\n"))
   })
 
-  it("validateRow_rejectsObserve_onAHookThatCannotObserveYet", () => {
-    const problems = validateRow(rowOf(observing("C-demo", { enforced_at: "hook:ship-gate" })))
-    assert.ok(problems.some((problem) => problem.includes("only git-guard rows can observe")), problems.join("\n"))
+  it("validateRow_acceptsObserve_onAnEnvPreflightStackRow", () => {
+    assert.deepEqual(validateRow(rowOf(observing("S-demo", { scope: "stack:spring-maven", enforced_at: "hook:env-preflight" }))), [])
+  })
+
+  it("validateRow_rejectsObserve_onAHookThatCannotObserve", () => {
+    const problems = validateRow(rowOf(observing("C-demo", { enforced_at: "hook:report-gate" })))
+    assert.ok(problems.some((problem) => problem.includes("only git-guard, env-preflight rows can observe")), problems.join("\n"))
   })
 
   it("validateRow_rejectsObserve_onASkillRow", () => {
     const problems = validateRow(rowOf(observing("C-demo", { layer: "skill", enforced_at: "skill:demo", why_not_stronger: "Judgment." })))
-    assert.ok(problems.some((problem) => problem.includes("only git-guard rows can observe")), problems.join("\n"))
+    assert.ok(problems.some((problem) => problem.includes("only git-guard, env-preflight rows can observe")), problems.join("\n"))
   })
 })
 

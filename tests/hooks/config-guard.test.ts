@@ -109,6 +109,11 @@ describe("ConfigGuardLooseningTest", () => {
     assertBlocked(configChange("user_settings", userSettingsPath()), /git-guard/);
   });
 
+  it("change_readsTheLinkedUserFile_whenAUserSettingsPayloadNamesNoFilePath", () => {
+    writeJson(userSettingsPath(), withoutGitGuard(linkedSettings("full")));
+    assertBlocked(configChange("user_settings", null), /git-guard/);
+  });
+
   it("change_isBlocked_whenSettingsWrittenByLinkLoseAKeelHookEntry", () => {
     writeJson(userSettingsPath(), withoutGitGuard(runLinkWrite()));
     assertBlocked(configChange("user_settings", userSettingsPath()), /git-guard/);
@@ -207,6 +212,17 @@ describe("ConfigGuardUnrelatedChangeTest", () => {
     settings["hooks"]["PreToolUse"].push({ ...FOREIGN_HOOK, matcher: "Edit" });
     writeJson(userSettingsPath(), settings);
     assertPassed(configChange("user_settings", userSettingsPath()));
+  });
+
+  it("change_passes_whenAUserSettingsFileOtherThanTheLinkedOneLacksKeelsHooks", () => {
+    const other = writeJson(join(sandbox.home, ".claude", "settings.json"), withoutGitGuard(linkedSettings("full")));
+    assertPassed(configChange("user_settings", other));
+  });
+
+  it("change_passes_whenPluginModeProjectSettingsNameNoKeelPluginEntry", () => {
+    writeJson(userSettingsPath(), { ...linkedSettings("plugin"), enabledPlugins: { "keel@keel": true } });
+    writeJson(projectSettingsPath(), { enabledPlugins: { "other@market": true } });
+    assertPassed(configChange("project_settings", projectSettingsPath()));
   });
 
   it("change_passes_whenNoLinkWriteWasEverRecorded", () => {

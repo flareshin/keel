@@ -2,19 +2,41 @@ import assert from 'node:assert/strict';
 import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { SigningFailed, installedApprover, isRootOwnedPath, isSealed, seal, useApprover } from '../../lib/evidence/approver.ts';
+import type { Approver } from '../../lib/evidence/approver.ts';
 import type { Evidence } from '../../lib/evidence/store.ts';
 
 const directory = realpathSync(mkdtempSync(join(tmpdir(), 'keel-approver-')));
 after(() => rmSync(directory, { recursive: true, force: true }));
 
 const ROOT_OWNED_FILE = '/private/etc/hosts';
+const ROOT_OWNED_EXECUTABLE = '/usr/bin/true';
 const THROUGH_ROOT_OWNED_SYMLINK = '/etc/hosts';
 const ROOT_OWNED_WORLD_WRITABLE = '/private/tmp';
 const evidence: Evidence = { schema: 1, kind: 'approval', evidence_id: 'approval-1', created_at: '2026-11-28T00:00:00Z',
   expires_at: '2026-11-29T00:00:00Z', root_run_id: 'rv-root-0001', heads: { 'acme/app': 'rv-1' } };
+
+function userAnchor(name: string, publicKey: string): string {
+  const anchor = join(directory, name);
+  mkdirSync(anchor);
+  writeFileSync(join(anchor, 'approver.pub'), publicKey);
+  writeFileSync(join(anchor, 'keel-approve-signer'), '#!/bin/sh\n');
+  return anchor;
+}
+
+function assertRefusedAsNotInstalled(installed: Approver, anchor: string): void {
+  const terminal = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+  Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+  try {
+    assert.throws(() => installed.sign('{}'),
+      (error: unknown) => error instanceof SigningFailed && error.message.includes(`is not installed under ${anchor}`));
+  } finally {
+    if (terminal) Object.defineProperty(process.stdin, 'isTTY', terminal);
+    else delete (process.stdin as { isTTY?: boolean }).isTTY;
+  }
+}
 
 function keyApprover() {
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -83,26 +105,25 @@ describe('approver.seal', () => {
 
   test('refusesAKeyAndSignerInstalledInADirectoryTheUserOwns', () => {
     const approver = keyApprover();
-    const anchor = join(directory, 'user-anchor');
-    mkdirSync(anchor);
-    writeFileSync(join(anchor, 'approver.pub'), approver.ownPublicKey);
-    writeFileSync(join(anchor, 'keel-approve-signer'), '#!/bin/sh\n');
+    const anchor = userAnchor('user-anchor', approver.ownPublicKey);
     useApprover({ publicKey: () => approver.ownPublicKey, sign: approver.sign });
     const sealed = seal(evidence);
     assert.equal(isSealed(sealed), true);
-    const userInstalled = installedApprover(anchor);
+    const userInstalled = installedApprover(join(anchor, 'approver.pub'), join(anchor, 'keel-approve-signer'));
     useApprover(userInstalled);
     assert.equal(userInstalled.publicKey(), null);
     assert.equal(isSealed(sealed), false);
-    const terminal = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
-    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
-    try {
-      assert.throws(() => userInstalled.sign('{}'),
-        (error: unknown) => error instanceof SigningFailed && error.message.includes(`is not installed under ${anchor}`));
-    } finally {
-      if (terminal) Object.defineProperty(process.stdin, 'isTTY', terminal);
-      else delete (process.stdin as { isTTY?: boolean }).isTTY;
-    }
+    assertRefusedAsNotInstalled(userInstalled, anchor);
+  });
+
+  test('refusesToSignWhenOnlyThePublicKeyIsUserOwned', () => {
+    const anchor = userAnchor('user-key', keyApprover().ownPublicKey);
+    assertRefusedAsNotInstalled(installedApprover(join(anchor, 'approver.pub'), ROOT_OWNED_EXECUTABLE), dirname(ROOT_OWNED_EXECUTABLE));
+  });
+
+  test('refusesToSignWhenOnlyTheSignerIsUserOwned', () => {
+    const anchor = userAnchor('user-signer', keyApprover().ownPublicKey);
+    assertRefusedAsNotInstalled(installedApprover(ROOT_OWNED_FILE, join(anchor, 'keel-approve-signer')), anchor);
   });
 
   test('refusesEverySealWhenNoPublicKeyIsInstalled', () => {

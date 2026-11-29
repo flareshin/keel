@@ -31,16 +31,15 @@ export class SigningFailed extends Error {
 
 let current: Approver = installedApprover();
 
-export function installedApprover(anchorDirectory: string = ANCHOR_DIRECTORY): Approver {
-  const publicKeyPath = join(anchorDirectory, 'approver.pub');
-  const signerPath = join(anchorDirectory, 'keel-approve-signer');
+export function installedApprover(publicKeyPath: string = join(ANCHOR_DIRECTORY, 'approver.pub'),
+  signerPath: string = join(ANCHOR_DIRECTORY, 'keel-approve-signer')): Approver {
   const publicKey = () => isRootOwnedPath(publicKeyPath) ? readFileSync(publicKeyPath, 'utf8') : null;
   return {
     publicKey,
     sign(payload: string): string {
       if (!process.stdin.isTTY) throw new SigningFailed(`approval signing asks for Touch ID only from a terminal: ${TERMINAL_HINT}`);
       if (!isRootOwnedPath(signerPath) || publicKey() === null) {
-        throw new SigningFailed(`approval signing is not installed under ${anchorDirectory}: ${INSTALL_HINT}`);
+        throw new SigningFailed(`approval signing is not installed under ${dirname(signerPath)}: ${INSTALL_HINT}`);
       }
       const run = spawnSync(signerPath, ['sign'], { input: payload, encoding: 'utf8' });
       if (run.error) throw run.error;

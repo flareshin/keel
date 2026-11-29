@@ -80,7 +80,7 @@ export function gatedRepos(): Map<string, GatedRepo> {
       }
     }
     const production = row['production'] ?? NO_VALUE;
-    if (production !== NO_VALUE && !PLAIN_BRANCH_NAME.test(production)) {
+    if (!PLAIN_BRANCH_NAME.test(production)) {
       throw new RegistryError(`gated-repos.tsv: production must be - or a plain branch name, not ${JSON.stringify(production)}, for ${row['origin']}`);
     }
     if (production !== NO_VALUE && production === row['integration_base']) {

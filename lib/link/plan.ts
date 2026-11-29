@@ -15,7 +15,7 @@ import type { KeelPaths, LinkMode } from "./config.ts"
 import { OWNED_KEYS, activeStacks, loadFragments, loadPluginHooks, mergeFragments, pluginHooksPath } from "./fragments.ts"
 import type { SourcedFragment } from "./fragments.ts"
 import * as links from "./links.ts"
-import { member, objectMember } from "./members.ts"
+import { member } from "./members.ts"
 import * as settingsJson from "./settings_json.ts"
 
 export const BLOCKS_NEVER = "never"

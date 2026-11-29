@@ -1063,7 +1063,8 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
     );
     return;
   }
-  for (const spec of push.refspecs.length > 0 ? push.refspecs : [{ source: HEAD, destination: null }]) {
+  for (const target of pushDestination.pushTargets(push.remote, push.refspecs)) {
+    const { spec } = target;
     const head = gitcmd.commitSha(repoRoot, spec.source);
     if (head === null) {
       throw new GateError(`refspec source ${spec.source} does not name a commit`, createTheSource(repoRoot, gatedKey, spec.source));
@@ -1072,7 +1073,6 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
       report.passed(gatedKey, { head });
       continue;
     }
-    const target = { remote: push.remote, namesRefspecs: push.refspecs.length > 0, spec };
     const production = registry.productionBranch(gatedRow);
     if (production !== null && pushDestination.mayLandOn(repoRoot, production, target)) {
       report.deny([verify.productionPushReason(production)], `push of ${spec.source} onto ${production} in ${gatedKey} denied`, hint, { repo: gatedKey, head });

@@ -22,7 +22,7 @@ function gateReads(...args: string[]) {
 describe("PushReadersDisagreementTest", () => {
   it("noRefspec_guardAssumesHeadWithNoDestination_gateKeepsNoRefspec", () => {
     assert.deepEqual(guardReads("origin"), {
-      sources: ["HEAD"], targets: [{ source: "HEAD", destination: null }], force: false, forceWithLease: false, wholeRepo: false,
+      sources: ["HEAD"], targets: [{ remote: "origin", namesRefspecs: false, spec: { source: "HEAD", destination: null } }], force: false, forceWithLease: false, wholeRepo: false,
     });
     const gate = gateReads("origin");
     assert.deepEqual(gate.refspecs, []);
@@ -75,7 +75,7 @@ describe("PushReadersDisagreementTest", () => {
       ["HEAD:refs/heads/x", "refs/heads/x"],
     ];
     for (const [spec, destination] of cases) {
-      assert.equal(guardReads("origin", spec).targets[0]?.destination, destination, spec);
+      assert.equal(guardReads("origin", spec).targets[0]?.spec.destination, destination, spec);
       assert.equal(gateReads("origin", spec).refspecs[0]?.destination, destination, spec);
     }
   });

@@ -13,6 +13,11 @@ const DEFAULT_PUSH_MODE = 'simple';
 
 export const PUSH_OF_HEAD: PushTarget = { remote: gitcmd.DEFAULT_REMOTE, namesRefspecs: true, spec: { source: 'HEAD', destination: null } };
 
+export function pushTargets(remote: string | null, refspecs: readonly PushedRef[]): PushTarget[] {
+  if (refspecs.length === 0) return [{ remote, namesRefspecs: false, spec: { source: 'HEAD', destination: null } }];
+  return refspecs.map(({ source, destination }) => ({ remote, namesRefspecs: true, spec: { source, destination } }));
+}
+
 export function mayLandOn(repoRoot: string, branch: string, target: PushTarget, view?: ConfigView): boolean {
   return pushedBranches(repoRoot, target, view).some((pushed) => pushed === null || pushed === branch);
 }

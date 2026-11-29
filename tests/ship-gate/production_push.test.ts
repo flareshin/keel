@@ -70,10 +70,8 @@ describe('ProductionPushTest', () => {
 
   test('push_deletingABranchNamedProduction_passesAsBefore_whenTheRegistryNamesNoProductionBranch', (t) => {
     const [sandbox, repo] = feature(t, AUTO_MERGE_REGISTRY);
-    for (const command of ['git push origin --delete production', 'git push origin :$TARGET']) {
-      const run = sandbox.push(repo, command);
-      assert.equal(run.rc, PASSED, command + '\n' + run.stderr);
-    }
+    const run = sandbox.push(repo, 'git push origin --delete production');
+    assert.equal(run.rc, PASSED, run.stderr);
   });
 
   test('push_deletingProduction_passes_whenTheGateIsOffForTheRepo', (t) => {

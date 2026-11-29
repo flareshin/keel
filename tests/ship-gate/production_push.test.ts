@@ -24,6 +24,12 @@ function assertDeniedAsAProductionPush(run: Run, command: string): void {
   assert.ok(run.stderr.includes('production is reached only by merging a pull request'), command + '\n' + run.stderr);
 }
 
+function assertDeniedAsAProductionDelete(run: Run, command: string): void {
+  assert.equal(run.rc, DENIED, command + '\n' + run.stderr);
+  assert.ok(run.stderr.includes('[F-irreversible]'), command + '\n' + run.stderr);
+  assert.ok(run.stderr.includes('production is never deleted by a push'), command + '\n' + run.stderr);
+}
+
 describe('ProductionPushTest', () => {
   test('push_isDenied_whenItNamesTheProductionBranch_evenWithReviewTestsApprovalAndAutoMerge', (t) => {
     const [sandbox, repo] = feature(t, PRODUCTION_REGISTRY);
@@ -35,6 +41,34 @@ describe('ProductionPushTest', () => {
     ]) {
       assertDeniedAsAProductionPush(sandbox.push(repo, command), command);
     }
+  });
+
+  test('push_isDenied_whenItDeletesTheProductionBranch_inEverySpelling', (t) => {
+    const [sandbox, repo] = feature(t, PRODUCTION_REGISTRY);
+    for (const command of [
+      'git push origin :production',
+      'git push origin :refs/heads/production',
+      'git push origin --delete production',
+      'git push --delete origin production',
+      'git push -d origin refs/heads/production',
+      'git push origin feature :production',
+    ]) {
+      assertDeniedAsAProductionDelete(sandbox.push(repo, command), command);
+    }
+  });
+
+  test('push_deletingAnotherBranch_passesAsBefore_whenTheRegistryNamesAProductionBranch', (t) => {
+    const [sandbox, repo] = feature(t, PRODUCTION_REGISTRY);
+    for (const command of ['git push origin :old-feature', 'git push origin --delete old-feature', 'git push origin --delete refs/tags/production', 'git push -n origin :production']) {
+      const run = sandbox.push(repo, command);
+      assert.equal(run.rc, PASSED, command + '\n' + run.stderr);
+    }
+  });
+
+  test('push_deletingABranchNamedProduction_passesAsBefore_whenTheRegistryNamesNoProductionBranch', (t) => {
+    const [sandbox, repo] = feature(t, AUTO_MERGE_REGISTRY);
+    const run = sandbox.push(repo, 'git push origin --delete production');
+    assert.equal(run.rc, PASSED, run.stderr);
   });
 
   test('push_isDenied_whenThePushMappingSendsTheBranchToProduction', (t) => {

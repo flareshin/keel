@@ -174,6 +174,7 @@ export interface Push {
   words: string[];
   remote: string | null;
   refspecs: Refspec[];
+  deletedRefs: string[];
   deletesOnly: boolean;
   tagsOnly: boolean;
   wholeRepo: boolean;
@@ -837,6 +838,7 @@ export function parsePush(words: string[], args: string[], workdir: string): Pus
     .map((spec): Refspec => ({ source: spec.source, destination: spec.destination }));
   return {
     kind: "push", workdir, words, remote: push.remote, refspecs,
+    deletedRefs: push.refspecs.filter((spec) => push.deletes || spec.deletesDestination).map((spec) => spec.destination ?? spec.source),
     deletesOnly: push.deletes || (push.refspecs.length > 0 && refspecs.length === 0),
     tagsOnly: push.tags && push.refspecs.length === 0,
     wholeRepo: push.wholeRepo,
@@ -1038,6 +1040,11 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
       }],
       `push into submodules of ${gatedBySubmodulePush.join(", ")} denied`, hint, { repo: gatedBySubmodulePush[0]! },
     );
+    return;
+  }
+  const production = registry.isGated(row) && !push.dryRun ? registry.productionBranch(row!) : null;
+  if (production !== null && push.deletedRefs.some((ref) => pushDestination.deletesBranch(ref, production))) {
+    report.deny([verify.productionDeleteReason(production)], `delete of ${production} in ${repoKey} denied`, hint, { repo: repoKey! });
     return;
   }
   if (!registry.isGated(row) || push.deletesOnly || push.tagsOnly || push.dryRun) {

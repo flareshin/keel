@@ -17,7 +17,7 @@ import type { KeelPaths, LinkMode } from "./config.ts"
 import { OWNED_KEYS, activeStacks, loadFragments, loadPluginHooks, mergeFragments, pluginHooksPath } from "./fragments.ts"
 import type { SourcedFragment } from "./fragments.ts"
 import * as links from "./links.ts"
-import { member, objectMember } from "./members.ts"
+import { member } from "./members.ts"
 import * as settingsJson from "./settings_json.ts"
 
 export const BLOCKS_NEVER = "never"
@@ -39,7 +39,6 @@ export const LIFTING_FLAGS: Record<BlockLevel, readonly string[] | null> = {
 const CLAUDE_MD_MODE = 0o644
 const HOOKS_PATH = "githooks"
 const FAIL_CLOSED = "block"
-const KEEL_PLUGIN_ID = "keel@keel"
 const SHIP_GATE = "ship-gate"
 const GATED_TOOLS: Record<string, readonly string[]> = {
   [SHIP_GATE]: ["Bash", AUTO_MERGE_TOOL, TERMINAL_TOOL, ...GIT_HOSTING_WRITE_SAMPLES],
@@ -227,9 +226,9 @@ function planSettings(plan: Plan, paths: KeelPaths, backupRoot: string): void {
 }
 
 function checkPluginEnabled(plan: Plan, live: settingsJson.LiveSettings): void {
-  const enabled = member(objectMember(live.values, "enabledPlugins"), KEEL_PLUGIN_ID)
+  const enabled = settingsJson.keelPluginSetting(live.values)
   if (enabled === true) return
-  const detail = `plugin mode needs enabledPlugins "${KEEL_PLUGIN_ID}": true; install and enable the keel plugin first, or the core hooks would run nowhere`
+  const detail = `plugin mode needs enabledPlugins "${settingsJson.KEEL_PLUGIN_ID}": true; install and enable the keel plugin first, or the core hooks would run nowhere`
   addProblem(plan, "plugin-not-enabled", live.path, detail, BLOCKS_ALWAYS)
 }
 

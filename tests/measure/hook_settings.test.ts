@@ -36,6 +36,11 @@ describe("hook registration matcher", () => {
   const covers = (matcher: string, toolName: string) =>
     new Registration("PreToolUse", matcher, { type: "command", command: "node /k/hooks/x/x.ts" }).coversTool(toolName)
 
+  it("coversTool_coversEveryTool_whenTheMatcherIsAStarOrEmpty", () => {
+    assert.equal(covers("*", "mcp__x__y"), true)
+    assert.equal(covers("", "Bash"), true)
+  })
+
   it("coversTool_readsALetterDigitUnderscoreAndBarMatcher_asAnExactList", () => {
     assert.equal(covers("Bash|Edit", "Edit"), true)
     assert.equal(covers("Bash|Edit", "BashOutput"), false)

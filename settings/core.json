@@ -13,6 +13,17 @@
         ]
       },
       {
+        "matcher": "^mcp__.+__(?:.+_)?(?:merge_pull_request|merge_merge_request|update_pull_request_branch|push_files|git_push|create_or_update_file|delete_file|create_branch|delete_branch|create_tag|delete_tag|create_ref|update_ref|delete_ref|branch_write|tag_write|pull_request_write)$|^mcp__ccd_pr__set_auto_merge$|^mcp__terminal__run_in_terminal$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/hooks/ship-gate/ship-gate.ts",
+            "timeout": 60,
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Edit|Write|NotebookEdit",
         "hooks": [
           {
@@ -62,6 +73,19 @@
             "type": "command",
             "command": "node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/hooks/report-gate/report-gate.ts",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "ConfigChange": [
+      {
+        "matcher": "user_settings|project_settings|local_settings",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/hooks/config-guard/config-guard.ts",
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }

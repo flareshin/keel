@@ -57,6 +57,7 @@ export const REPORT_GATE = "hooks/report-gate/report-gate.ts";
 export const SHIP_GATE = "hooks/ship-gate/ship-gate.ts";
 export const GIT_GUARD = "hooks/git-guard/git-guard.ts";
 export const MODEL_ASSIGN = "hooks/model-assign/model-assign.ts";
+export const CONFIG_GUARD = "hooks/config-guard/config-guard.ts";
 export const HANDOFF = "hooks/handoff/handoff.ts";
 export const PRINCIPLES = "hooks/principles/principles.ts";
 export const ENV_PREFLIGHT = "stacks/spring-maven/hooks/env-preflight.ts";

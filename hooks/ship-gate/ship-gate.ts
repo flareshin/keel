@@ -35,6 +35,7 @@ import { runCaptured } from "../../lib/evidence/subprocess.ts";
 import * as verify from "../../lib/evidence/verify.ts";
 import type { Decision, Reason } from "../../lib/evidence/verify.ts";
 import { judgeStop } from "./stop-turn.ts";
+import * as mcpWrites from "./mcp-writes.ts";
 
 const HOOK = "ship-gate";
 const FIRES_DETAIL_LIMIT = 200;
@@ -239,9 +240,9 @@ class Report {
     this.event = event;
   }
 
-  deny(reasons: readonly Reason[], summary: string, hint: string, where: Where = {}): void {
+  deny(reasons: readonly Reason[], summary: string, hint: string | null, where: Where = {}): void {
     this.logEach(reasons, "deny", where);
-    this.blocks.push(message(summary, reasons, hint));
+    this.blocks.push(denyMessage(summary, reasons, hint));
   }
 
   warn(reasons: readonly Reason[], summary: string, where: Where = {}): void {
@@ -270,11 +271,11 @@ class Report {
     this.fire(K1, contract.OUTCOME, { detail: contract.missDetail(payload, missing) });
   }
 
-  error(error: unknown, failClosed: boolean, hint: string, repo: string | null = null, nextStep: string | null = null): void {
+  error(error: unknown, failClosed: boolean, hint: string | null, repo: string | null = null, nextStep: string | null = null): void {
     const detail = describeError(error);
     if (failClosed) {
       const reasons = [...(nextStep === null ? [] : [{ ruleId: K1, text: "next step: " + nextStep }]), { ruleId: K1, text: detail }];
-      this.blocks.push(message("internal error; failing closed for a gated repo", reasons, hint));
+      this.blocks.push(denyMessage("internal error; failing closed for a gated repo", reasons, hint));
     }
     this.fire(K1, "error", { repo, detail });
   }
@@ -322,8 +323,44 @@ function dispatch(payload: unknown): number {
   const event = typeof eventField === "string" ? eventField : "";
   if (event === "Stop") return judgeStop(payload);
   const report = new Report(payload, event);
-  if (event === "PreToolUse" && getField(payload, "tool_name") === "Bash") guardBash(payload, report);
+  if (event === "PreToolUse") guardTool(payload, report);
   return report.emit();
+}
+
+function guardTool(payload: Payload, report: Report): void {
+  const toolName = getField(payload, "tool_name");
+  if (toolName === "Bash") guardBash(payload, report);
+  else if (toolName === mcpWrites.TERMINAL_TOOL) guardBash(inTerminalCwd(payload), report);
+  else if (toolName === mcpWrites.AUTO_MERGE_TOOL) guardAutoMerge(protocol.toolInput(payload), report);
+  else if (typeof toolName === "string" && mcpWrites.isGitHostingWrite(toolName) && mcpWrites.writesARef(toolName, protocol.toolInput(payload))) {
+    judgeMcpWrite(mcpWrites.gitHostingWrite(toolName, protocol.toolInput(payload)), report);
+  }
+}
+
+function inTerminalCwd(payload: Payload): Payload {
+  const cwd = getField(protocol.toolInput(payload), "cwd");
+  return isNonEmptyString(cwd) ? { ...payload, cwd } : payload;
+}
+
+function guardAutoMerge(input: Payload, report: Report): void {
+  if (mcpWrites.enablesAutoMerge(input)) judgeMcpWrite(mcpWrites.autoMergeWrite(input), report);
+}
+
+function judgeMcpWrite(write: mcpWrites.McpWrite, report: Report): void {
+  let gated: boolean;
+  try {
+    gated = write.repoKey === null ? registry.gatesAnyRepo() : registry.isGated(registry.lookup(write.repoKey));
+  } catch (error) {
+    report.error(error, true, write.ownerCommand, write.repoKey);
+    return;
+  }
+  if (!gated) return;
+  const target = write.repoKey === null
+    ? `a repo the gate cannot name (no owner and repo, or project_id, in its input)`
+    : write.repoKey;
+  const text = `\`${write.tool}\` pushes, merges or moves a ref of ${target} through an MCP server, where ship-gate ` +
+    "cannot check review, tests and approval; change a branch through `git push` or `gh pr merge`";
+  report.deny([{ ruleId: F_IRREVERSIBLE, text }], `MCP write to ${write.repoKey ?? "an unnamed repo"} denied`, write.ownerCommand, { repo: write.repoKey });
 }
 
 export function isRecursionError(error: unknown): boolean {
@@ -340,7 +377,7 @@ function failClosedIfGuarded(raw: string, error: unknown): number {
     if (isRecursionError(inner)) return denyTooDeep(raw, inner);
     throw inner;
   }
-  if (!mayPushOrMerge(command)) {
+  if (!mayPushOrMerge(command) && !mcpWrites.spellsMcpWrite(raw)) {
     writeStderr(backslashReplaced(`ship-gate: internal error on a command that is not a push or merge: ${detail}\n`));
     return protocol.EXIT_PASS;
   }
@@ -360,7 +397,8 @@ function bashCommandOf(raw: string): string {
     throw error;
   }
   if (!isRecord(payload)) return "";
-  if (getField(payload, "hook_event_name") !== "PreToolUse" || getField(payload, "tool_name") !== "Bash") return "";
+  const toolName = getField(payload, "tool_name");
+  if (getField(payload, "hook_event_name") !== "PreToolUse" || (toolName !== "Bash" && toolName !== mcpWrites.TERMINAL_TOOL)) return "";
   const command = getField(protocol.toolInput(payload), "command");
   if (command === null) return "";
   return typeof command === "string" ? command : raw;
@@ -1315,9 +1353,17 @@ function touch(path: string): void {
 }
 
 function message(summary: string, reasons: readonly Reason[], userCommandText: string | null = null): string {
-  const bullets = reasons.map((reason): protocol.Bullet => [reason.ruleId, reason.text]);
-  if (userCommandText === null) return protocol.formatWarning(HOOK, summary, bullets);
-  return protocol.formatMessage(HOOK, summary, bullets, protocol.runYourself(userCommandText));
+  if (userCommandText === null) return protocol.formatWarning(HOOK, summary, bulletsOf(reasons));
+  return denyMessage(summary, reasons, userCommandText);
+}
+
+function denyMessage(summary: string, reasons: readonly Reason[], userCommandText: string | null): string {
+  const nextStep = userCommandText === null ? protocol.ASK_USER : protocol.runYourself(userCommandText);
+  return protocol.formatMessage(HOOK, summary, bulletsOf(reasons), nextStep);
+}
+
+function bulletsOf(reasons: readonly Reason[]): protocol.Bullet[] {
+  return reasons.map((reason): protocol.Bullet => [reason.ruleId, reason.text]);
 }
 
 if (import.meta.main) process.exitCode = main();

@@ -44,8 +44,17 @@ export class Registration {
 
   coversTool(toolName: string): boolean {
     if (MATCH_ALL.has(this.matcher)) return true
-    if (EXACT_LIST_MATCHER.test(this.matcher)) return this.matcher.trim().split(EXACT_LIST_SEPARATOR).includes(toolName)
+    if (this.isExactList()) return this.listedTools().includes(toolName)
     return matchesAsRegex(this.matcher, toolName)
+  }
+
+  listedTools(): string[] {
+    if (MATCH_ALL.has(this.matcher) || !this.isExactList()) return []
+    return this.matcher.trim().split(EXACT_LIST_SEPARATOR)
+  }
+
+  private isExactList(): boolean {
+    return EXACT_LIST_MATCHER.test(this.matcher)
   }
 }
 

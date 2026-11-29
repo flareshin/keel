@@ -63,4 +63,19 @@ describe("hook registration matcher", () => {
   it("coversTool_coversNoTool_whenTheMatcherIsNotAValidRegex", () => {
     assert.equal(covers("mcp__(", "mcp__("), false)
   })
+
+  it("coversTool_trimsWhitespaceAroundAnExactList", () => {
+    assert.equal(covers(" Bash | Edit ", "Bash"), true)
+    assert.equal(covers(" Bash | Edit ", "Edit"), true)
+  })
+
+  it("listedTools_returnsTheNamesOfAnExactList", () => {
+    assert.deepEqual(new Registration("PreToolUse", " Bash | mcp__gitea__push_files ", {}).listedTools(), ["Bash", "mcp__gitea__push_files"])
+  })
+
+  it("listedTools_returnsNoName_whenTheMatcherMatchesAllOrIsARegex", () => {
+    assert.deepEqual(new Registration("PreToolUse", "*", {}).listedTools(), [])
+    assert.deepEqual(new Registration("PreToolUse", "", {}).listedTools(), [])
+    assert.deepEqual(new Registration("PreToolUse", "^mcp__gitea__push_files$", {}).listedTools(), [])
+  })
 })

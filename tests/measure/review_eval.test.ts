@@ -700,6 +700,15 @@ describe("shipped cases", () => {
     }
   })
 
+  it("everyDefectCaseHasMustMention_andNoKeywordIsInItsChange_soQuotedCodeCannotDescribeTheBug", () => {
+    for (const reviewCase of loadReviewCases([CHECKOUT]).filter((c) => !c.isClean)) {
+      assert.ok(reviewCase.mustMention !== null, `${reviewCase.id} has no must_mention`)
+      const change = readText(reviewCase.changePath).toLowerCase()
+      const inChange = reviewCase.mustMention.flat().filter((keyword) => change.includes(keyword.toLowerCase()))
+      assert.deepEqual(inChange, [], reviewCase.id)
+    }
+  })
+
   it("everyBaseFileOfAShippedCase_isTypeScript", () => {
     for (const reviewCase of loadReviewCases([CHECKOUT]).filter((c) => c.id !== "sample-pagination-1")) {
       const files = fs.readdirSync(reviewCase.baseDir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile())

@@ -9,6 +9,7 @@ import { isFile } from "./lib/measurekit/files.ts"
 import { runGitOrThrow } from "./lib/measurekit/gitutil.ts"
 import type { JsonValue } from "./lib/measurekit/json.ts"
 import { summarizeHarnessVersions } from "./lib/measurekit/harness_versions.ts"
+import { observedRuleIds } from "./lib/measurekit/ledger.ts"
 import { collectMetricItems, defectRunnerNames, MetricError } from "./lib/measurekit/metrics.ts"
 import { summarizeRecurringFindings } from "./lib/measurekit/recurring_findings.ts"
 import { summarizeReviewRounds } from "./lib/measurekit/review_rounds.ts"
@@ -50,7 +51,7 @@ function buildWeeklyReport(ctx: SmokeContext): object {
     harness_versions: summarizeHarnessVersions(ctx.keelHome),
     recurring_findings: summarizeRecurringFindings(),
     ungated_landings: summarizeUngatedLandings([ctx.keelHome, ctx.overlayDir], ctx.metricWindowStart),
-    would_deny: summarizeWouldDeny(rows, ctx.metricWindowStart),
+    would_deny: summarizeWouldDeny(observedRuleIds(ctx.keelHome, ctx.overlayDir), ctx.metricWindowStart),
   }
 }
 

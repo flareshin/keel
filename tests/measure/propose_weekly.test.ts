@@ -392,6 +392,14 @@ describe("weekly", () => {
     assert.deepEqual(report.would_deny.observing, ["C-demo"])
   })
 
+  it("weekly_listsNothingAsObserving_whenALedgerHasAMalformedLine", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" })])
+    fs.appendFileSync(path.join(box.keel, "ledger.tsv"), "C-short\tcore\n")
+    const [completed, report] = box.runJson("weekly")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(report.would_deny.observing, [])
+  })
+
   it("weekly_reportsAnUnreadableFiresLogAsAWouldDenyError_andStillPrintsTheReport", () => {
     box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo")])
     fs.mkdirSync(path.join(box.data, "logs", "keel-fires.jsonl"), { recursive: true })

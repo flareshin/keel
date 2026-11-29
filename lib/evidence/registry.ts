@@ -12,6 +12,7 @@ const GATE_OFF = 'off';
 const GATE_VALUES = ['code', 'smoke', GATE_OFF];
 const RISK_CLASSES = ['heavy', 'smoke-only'];
 const FLAG_VALUES = ['true', 'false'];
+const PLAIN_BRANCH_NAME = /^(?!refs\/|heads\/)[^\s~^:?*[\\]+$/;
 export const NO_VALUE = '-';
 
 export class RegistryError extends Error {
@@ -79,6 +80,9 @@ export function gatedRepos(): Map<string, GatedRepo> {
       }
     }
     const production = row['production'] ?? NO_VALUE;
+    if (production !== NO_VALUE && !PLAIN_BRANCH_NAME.test(production)) {
+      throw new RegistryError(`gated-repos.tsv: production must be - or a plain branch name, not ${JSON.stringify(production)}, for ${row['origin']}`);
+    }
     if (production !== NO_VALUE && production === row['integration_base']) {
       throw new RegistryError(`gated-repos.tsv: production must differ from integration_base for ${row['origin']}`);
     }

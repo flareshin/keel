@@ -12,8 +12,9 @@ const SETTINGS_PATH = join(KEEL_HOME, 'settings', 'core.json');
 export const DEFAULT_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired'];
 export const PUSH_APPROVAL_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired\ttrue'];
 export const AUTO_MERGE_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired\ttrue\ttrue'];
+export const PRODUCTION_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired\ttrue\ttrue\tproduction'];
 const REGISTRY_HEADER = 'origin\tgate\tintegration_base\trisk_rules\ttests';
-const REGISTRY_OPTIONAL_COLUMNS = ['push_approval', 'auto_merge'];
+const REGISTRY_OPTIONAL_COLUMNS: Array<[column: string, absent: string]> = [['push_approval', 'false'], ['auto_merge', 'false'], ['production', '-']];
 export const DEFAULT_RULES = ['acme\tsrc/*/billing/*\theavy',
   'overlay\tsettings/*\tsmoke-only', 'overlay\tledger.tsv\tsmoke-only'];
 export const LOGIC_WITH_TEST = { 'src/a.py': 'print(1)\n', 'tests/test_a.py': 'def test_a():\n    assert True\n' };
@@ -44,8 +45,8 @@ export function expireEvidence(path: string): void {
 export function shipGateTimeout(): number {
   const registered: number[] = readJson(SETTINGS_PATH).hooks.PreToolUse.flatMap((entry: any) => entry.hooks)
     .filter((registration: any) => registration.command.includes('ship-gate.')).map((registration: any) => registration.timeout);
-  if (registered.length !== 1) throw new Error(`expected one ship-gate registration, found ${registered.length}`);
-  return registered[0]!;
+  if (registered.length === 0) throw new Error('expected a ship-gate registration, found none');
+  return Math.min(...registered);
 }
 
 export class Run {
@@ -200,8 +201,9 @@ export class Sandbox {
   writeRegistry(rows: string[]): void {
     const required = REGISTRY_HEADER.split('\t').length;
     const optional = Math.max(...rows.map((row) => row.split('\t').length - required), 0);
-    const header = [REGISTRY_HEADER, ...REGISTRY_OPTIONAL_COLUMNS.slice(0, optional)].join('\t');
-    const lines = rows.map((row) => [row, ...Array(required + optional - row.split('\t').length).fill('false')].join('\t'));
+    const columns = REGISTRY_OPTIONAL_COLUMNS.slice(0, optional);
+    const header = [REGISTRY_HEADER, ...columns.map(([column]) => column)].join('\t');
+    const lines = rows.map((row) => [row, ...columns.slice(row.split('\t').length - required).map(([, absent]) => absent)].join('\t'));
     this.writeTsv('gated-repos.tsv', header, lines);
   }
 

@@ -5,6 +5,7 @@ import { expandHome } from "./files.ts"
 export const FIRES_LOG = "keel-fires.jsonl"
 export const SYNTHETIC_FIRES_LOG = "keel-fires-synthetic.jsonl"
 export const PROCEDURAL_KIND = "procedural"
+export const WOULD_DENY = "would-deny"
 const REAL_DATA_DIR = "~/.claude"
 export const NO_SESSION = "-"
 const AGENT_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

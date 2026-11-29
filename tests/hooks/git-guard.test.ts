@@ -2157,6 +2157,65 @@ describe("ForcePushTest", () => {
   });
 });
 
+describe("ObserveModeTest", () => {
+  const LEDGER_HEADER = "id\tscope\ttype\tstatement\tlayer\tenforced_at\twhy_not_stronger\tjustification\tincidents\tmetric\treview_by\tgrace_until\tstatus\n";
+
+  function givenOverlayRow(ruleId: string, status: string): void {
+    const row = [ruleId, "overlay", "incentive", "A demo overlay rule.", "hook", "hook:git-guard", "-", "-", "private:a,private:b", `fires:${ruleId}`, "2099-01-01", "-", status];
+    sandbox.write(join(sandbox.overlay, "ledger.tsv"), LEDGER_HEADER + row.join("\t") + "\n");
+  }
+
+  beforeEach(() => {
+    sandbox.useExampleOverlay("git-guard/repo-rules.tsv");
+  });
+
+  it("commit_passesAndLogsWouldDeny_whenTheOnlyViolatedRowObserves", () => {
+    givenOverlayRow("O-files", "observe");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    assertPassed(guard('git commit -m "Add a"', repo));
+    const [fire] = assertFired(sandbox, "O-files", "would-deny", "git-guard");
+    assert.ok(String(fire?.detail).includes("a.sql"), JSON.stringify(fire));
+    assert.equal(sandbox.fires().filter((logged) => logged.outcome === "deny").length, 0);
+  });
+
+  it("commit_deniesOnlyTheEnforcedRow_whenAnObservedRowIsViolatedInTheSameCall", () => {
+    givenOverlayRow("O-files", "observe");
+    const repo = sandbox.makeRepo("acmecorp", "platform-root");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    const result = guard('git commit -m "Add a"', repo);
+    assertDenied(result, "O-parent");
+    assert.ok(!result.stderr.includes("[O-files]"), result.stderr);
+    assertFired(sandbox, "O-files", "would-deny", "git-guard");
+    assertFired(sandbox, "O-parent", "deny", "git-guard");
+  });
+
+  it("commit_denied_whenTheViolatedRowIsActive", () => {
+    givenOverlayRow("O-files", "active");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    assertDenied(guard('git commit -m "Add a"', repo), "O-files");
+  });
+
+  it("commit_deniedWithFAttribution_whenTheOverlayLedgerMarksTheFloorRowObserve", () => {
+    givenOverlayRow("F-attribution", "observe");
+    const repo = sandbox.makeRepo("example", "app");
+    assertDenied(guard(`git commit -m "Fix parser" -m "${ATTRIBUTION_TRAILER}"`, repo), "F-attribution");
+    assert.equal(sandbox.fires().filter((logged) => logged.outcome === "would-deny").length, 0);
+  });
+
+  it("commit_denied_whenTheOverlayLedgerIsMalformed", () => {
+    sandbox.write(join(sandbox.overlay, "ledger.tsv"), LEDGER_HEADER + "O-files\toverlay\tobserve\n");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    assertDenied(guard('git commit -m "Add a"', repo), "O-files");
+  });
+});
+
 describe("RepoRulesTest", () => {
   beforeEach(() => {
     sandbox.useExampleOverlay("git-guard/repo-rules.tsv");

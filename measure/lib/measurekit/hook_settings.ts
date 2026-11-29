@@ -44,17 +44,17 @@ export class Registration {
 
   coversTool(toolName: string): boolean {
     if (MATCH_ALL.has(this.matcher)) return true
-    if (this.isExactList()) return this.listedTools().includes(toolName)
-    return matchesAsRegex(this.matcher, toolName)
+    if (this.readsAsRegex()) return matchesAsRegex(this.matcher, toolName)
+    return this.listedTools().includes(toolName)
   }
 
   listedTools(): string[] {
-    if (MATCH_ALL.has(this.matcher) || !this.isExactList()) return []
+    if (MATCH_ALL.has(this.matcher) || this.readsAsRegex()) return []
     return this.matcher.trim().split(EXACT_LIST_SEPARATOR)
   }
 
-  private isExactList(): boolean {
-    return EXACT_LIST_MATCHER.test(this.matcher)
+  readsAsRegex(): boolean {
+    return !MATCH_ALL.has(this.matcher) && !EXACT_LIST_MATCHER.test(this.matcher)
   }
 }
 

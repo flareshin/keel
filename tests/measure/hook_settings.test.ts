@@ -78,4 +78,12 @@ describe("hook registration matcher", () => {
     assert.deepEqual(new Registration("PreToolUse", "", {}).listedTools(), [])
     assert.deepEqual(new Registration("PreToolUse", "^mcp__gitea__push_files$", {}).listedTools(), [])
   })
+
+  it("readsAsRegex_isTrue_onlyForAMatcherClaudeCodeReadsAsARegex", () => {
+    assert.equal(new Registration("PreToolUse", "^mcp__gitea__.+$", {}).readsAsRegex(), true)
+    assert.equal(new Registration("PreToolUse", "mcp__(", {}).readsAsRegex(), true)
+    assert.equal(new Registration("PreToolUse", "Bash|Edit", {}).readsAsRegex(), false)
+    assert.equal(new Registration("PreToolUse", "*", {}).readsAsRegex(), false)
+    assert.equal(new Registration("PreToolUse", "", {}).readsAsRegex(), false)
+  })
 })

@@ -530,6 +530,14 @@ export function productionDeleteReason(production: string): Reason {
   };
 }
 
+export function baseDeleteReason(base: string): Reason {
+  return {
+    ruleId: F_IRREVERSIBLE,
+    text: `this push deletes ${base}, the integration base, which is never deleted by a push; review and test evidence cannot lift this. `
+      + `Delete it on the hosting service yourself if that is really meant`,
+  };
+}
+
 export function productionPushReason(production: string): Reason {
   return {
     ruleId: F_IRREVERSIBLE,

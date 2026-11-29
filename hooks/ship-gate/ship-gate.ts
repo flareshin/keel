@@ -1042,9 +1042,9 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
     );
     return;
   }
-  const production = registry.isGated(row) && !push.dryRun ? registry.productionBranch(row!) : null;
-  if (production !== null && push.deletedRefs.some((ref) => pushDestination.deletesBranch(ref, production))) {
-    report.deny([verify.productionDeleteReason(production)], `delete of ${production} in ${repoKey} denied`, hint, { repo: repoKey! });
+  const protectedDelete = registry.isGated(row) && !push.dryRun ? protectedBranchDeleted(push, row!) : null;
+  if (protectedDelete !== null) {
+    report.deny([protectedDelete.reason], `delete of ${protectedDelete.branch} in ${repoKey} denied`, hint, { repo: repoKey! });
     return;
   }
   if (!registry.isGated(row) || push.deletesOnly || push.tagsOnly || push.dryRun) {
@@ -1085,6 +1085,14 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
     const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, needsApproval, false);
     report.decide(verify.judge(outgoing), `push of ${spec.source} in ${gatedKey} denied`, hint, gatedKey, head, outgoing.mergeBase);
   }
+}
+
+function protectedBranchDeleted(push: Push, row: GatedRepo): { branch: string; reason: Reason } | null {
+  const deletes = (branch: string) => push.deletedRefs.some((ref) => pushDestination.deletesBranch(ref, branch));
+  const production = registry.productionBranch(row);
+  if (production !== null && deletes(production)) return { branch: production, reason: verify.productionDeleteReason(production) };
+  if (deletes(row.integrationBase)) return { branch: row.integrationBase, reason: verify.baseDeleteReason(row.integrationBase) };
+  return null;
 }
 
 function createTheSource(repoRoot: string, repoKey: string, source: string): string {

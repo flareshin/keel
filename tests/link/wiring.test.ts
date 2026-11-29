@@ -155,6 +155,12 @@ describe("link gate on failure", () => {
     "mcp__gitea__create_branch",
     "Read|mcp__gitlab__merge_merge_request",
     "^mcp__github__delete_ref$",
+    "^mcp__gitea__push_files$",
+    "^mcp__bitbucket__(push_files|create_branch)$",
+    "^mcp__gitea__.+$",
+    "^mcp__notion__.+$",
+    "^mcp__notion__(search|fetch)$",
+    "mcp__(",
   ]) {
     it(`check_reportsGateOnFailureMissing_whenShipGateOn_${matcher}_LacksOnFailure`, () => {
       writeCoreHook(matcher, { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 60 })
@@ -167,8 +173,8 @@ describe("link gate on failure", () => {
     assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
   })
 
-  it("check_skipsGateHookOnARegexMatcherThatCoversNoGatedTool", () => {
-    writeCoreHook("^mcp__notion__.+$", { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 30 })
+  it("check_skipsGitGuardOnARegexMatcherThatCoversNoGatedTool", () => {
+    writeCoreHook("^mcp__notion__.+$", without(GATE_HOOK, "onFailure"))
     assertExit(box.runLink("--write"), 0)
     assertExit(box.runLink("--check"), 0)
   })

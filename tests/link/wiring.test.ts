@@ -224,7 +224,7 @@ describe("shipped settings", () => {
         entry.hooks.filter((hook) => hook.onFailure === "block").map((hook) => [entry.matcher, hook.command.slice(hook.command.lastIndexOf("/") + 1)]),
       )
       .sort()
-    assert.deepEqual(blocking, [["Bash", "ship-gate.ts"], ["Bash|Edit|Write|NotebookEdit", "git-guard.ts"], [MCP_WRITE_MATCHER, "ship-gate.ts"]].sort())
+    assert.deepEqual(blocking, [["Bash", "ship-gate.ts"], ["Bash|Edit|Write|NotebookEdit|mcp__terminal__run_in_terminal", "git-guard.ts"], [MCP_WRITE_MATCHER, "ship-gate.ts"]].sort())
   })
 
   it("shippedFragments_preloadTheCompileCacheInEveryNodeHook", () => {
@@ -233,7 +233,7 @@ describe("shipped settings", () => {
         entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
       ),
     )
-    assert.equal(commands.length, 8)
+    assert.equal(commands.length, 9)
     const uncached = commands.filter((command) => !command.startsWith("node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/"))
     assert.deepEqual(uncached, [])
   })

@@ -57,6 +57,14 @@ function result(blocking: JsonObject[] = [], nonBlocking: JsonObject[] = []): Js
   return { verdict: blocking.length > 0 ? "NEEDS_FIXES" : "PASS", blocking, nonBlocking }
 }
 
+function stagedResult(lists: { [list: string]: JsonObject[] | number }): JsonObject {
+  return { ...result(), ...lists }
+}
+
+function stageHits(grade: { rawHit: boolean | null; verifiedHit: boolean; hit: boolean }): [boolean | null, boolean, boolean] {
+  return [grade.rawHit, grade.verifiedHit, grade.hit]
+}
+
 describe("cases", () => {
   let root: string
   let keel: string
@@ -230,6 +238,57 @@ describe("grade", () => {
     assert.equal(gradeResult(defect, 1, result([finding("calc.ts:\u0666")])).hit, false)
   })
 
+  it("refutedFindingAtTheLine_isFoundRaw_andLostAtVerification", () => {
+    const grade = gradeResult(defect, 1, stagedResult({ refuted: [finding("calc.ts:6")], refutedCount: 1 }))
+    assert.deepEqual(stageHits(grade), [true, false, false])
+  })
+
+  it("unverifiedFindingAtTheLine_isFoundRaw_butNotVerified", () => {
+    const merged = gradeResult(defect, 1, stagedResult({ unverified: [finding("calc.ts:6")], refuted: [] }))
+    const unverifiedLow = { ...finding("calc.ts:6", "{{REPO}}/calc.ts", "low"), verdict: { verdict: "UNVERIFIED", evidence: "verifier failed" } }
+    const demoted = gradeResult(defect, 1, stagedResult({ nonBlocking: [unverifiedLow], refuted: [] }))
+    assert.deepEqual([stageHits(merged), stageHits(demoted)], [[true, false, false], [true, false, false]])
+  })
+
+  it("verifiedNonBlockingOrPreExistingFindingAtTheLine_isLostAtReport", () => {
+    const low = { ...finding("calc.ts:6", "{{REPO}}/calc.ts", "low"), verdict: { verdict: "UNVERIFIED_LOW", evidence: "impact low" } }
+    const nonBlocking = gradeResult(defect, 1, stagedResult({ nonBlocking: [low], refuted: [] }))
+    const preExisting = gradeResult(defect, 1, stagedResult({ preExisting: [finding("calc.ts:6")], refuted: [] }))
+    assert.deepEqual([stageHits(nonBlocking), stageHits(preExisting)], [[true, true, false], [true, true, false]])
+  })
+
+  it("blockingFindingAtTheLine_isAHitAtEveryStage", () => {
+    assert.deepEqual(stageHits(gradeResult(defect, 1, stagedResult({ blocking: [finding("calc.ts:6")], refuted: [] }))), [true, true, true])
+  })
+
+  it("recordWithoutRefutedFindings_leavesRawUnmeasured_unlessNoneWasRefutedOrAKnownFindingHits", () => {
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 2 })).rawHit, null)
+    assert.equal(gradeResult(defect, 1, result()).rawHit, null)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 0 })).rawHit, false)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 2, preExisting: [finding("calc.ts:6")] })).rawHit, true)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 1, refuted: [finding("calc.ts:1")] })).rawHit, false)
+  })
+
+  it("suiteNumbers_reportRecallPerStage_andTheRunsEachStageLost", () => {
+    const grades = [
+      gradeResult(defect, 1, stagedResult({ blocking: [finding("calc.ts:6")], refuted: [] })),
+      gradeResult(defect, 2, stagedResult({ refuted: [finding("calc.ts:6")] })),
+      gradeResult(defect, 3, stagedResult({ preExisting: [finding("calc.ts:6")], refuted: [] })),
+      gradeResult(defect, 4, stagedResult({ refutedCount: 1 })),
+      gradeResult(clean, 1, stagedResult({ refuted: [finding("calc.ts:6")] })),
+    ]
+    const train = suiteNumbers(grades).train
+    assert.deepEqual(train.stages, {
+      raw: { defect_runs: 3, hits: 3, recall: 1, unmeasured_runs: 1 },
+      verified: { defect_runs: 4, hits: 2, recall: 0.5 },
+      blocking: { defect_runs: 4, hits: 1, recall: 0.25 },
+      lost_at_verification: 1,
+      lost_at_report: 1,
+    })
+    assert.deepEqual(Object.keys(train).slice(0, 3), ["defect_runs", "hits", "recall"])
+    assert.deepEqual([train.defect_runs, train.hits, train.recall], [4, 1, 0.25])
+  })
+
   it("suiteNumbers_recallNoiseVarianceAgreement", () => {
     const grades = [
       gradeResult(defect, 1, result([finding("calc.ts:6")])),
@@ -320,6 +379,8 @@ describe("review-eval cli", () => {
     assert.deepEqual([numbers.train.recall, numbers.train.noise_rate, numbers.holdout.recall, numbers.holdout.recall_stdev], [1.0, 0.0, 0.5, 0.5])
     assert.deepEqual([numbers.case_agreement, numbers.headroom, report.faults], [Math.round((2 / 3) * 10000) / 10000, false, []])
     assert.ok(completed.stderr.includes("review-eval train: recall 1 (2/2), noise 0 (0/2 clean runs)"), completed.stderr)
+    assert.ok(completed.stderr.includes("review-eval train stages: raw 1 (2/2, 0 unmeasured), verified 1 (2/2), blocking 1 (2/2); lost at verification 0, at report 0"), completed.stderr)
+    assert.ok(completed.stderr.includes("review-eval holdout stages: raw 1 (1/1, 1 unmeasured), verified 0.5 (1/2), blocking 0.5 (1/2); lost at verification 0, at report 0"), completed.stderr)
     assert.deepEqual(summaryLines().map((line) => line.numbers), [numbers])
     assert.deepEqual(fs.readdirSync(path.join(box.data, "projects")), [])
   })
@@ -426,6 +487,7 @@ describe("review-eval cli", () => {
     const [changed, changedReport] = runEval("--regrade", rawDir)
     assert.deepEqual([same.status, sameReport.same_grade, sameReport.runs], [0, 1, 1])
     assert.deepEqual([changed.status, changedReport.same_grade], [1, 0])
+    assert.deepEqual(sameReport.numbers.train.stages.raw, { defect_runs: 1, hits: 1, recall: 1, unmeasured_runs: 0 })
     assert.equal(calls().length, 1)
   })
 

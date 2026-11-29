@@ -14,6 +14,7 @@ const REGISTRATION_FILES = ["hooks/hooks.json", "settings/core.json"];
 const DECISION_MARGIN_SECONDS = 1;
 
 const LONGEST_WAIT_SECONDS: ReadonlyMap<string, number> = new Map([
+  ["config-guard", 0],
   ["git-guard", Math.max(BOUNDARY_TIMEOUT_SECONDS, HOOK_GIT_TIMEOUT_SECONDS)],
   ["model-assign", 0],
   ["principles", 0],

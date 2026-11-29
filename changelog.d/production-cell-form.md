@@ -1,0 +1,1 @@
+- ship-gate: a gated-repos.tsv `production` cell must be `-` or a plain branch name; a `refs/heads/` or `heads/` ref, an empty or padded cell, or a glob is a RegistryError, so a misspelled production branch fails closed instead of silently disabling the production push deny.

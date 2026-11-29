@@ -9,6 +9,7 @@ export const MESSAGE_LIMIT = 2000;
 export const LIST_LIMIT = 10;
 export const RUN_YOURSELF = "Run it yourself in your terminal: ";
 export const ASK_USER = "Stop and ask the user.";
+export const TERMINAL_TOOL = "mcp__terminal__run_in_terminal";
 export const FILE_EDIT_TOOLS: ReadonlySet<string> = new Set(["edit", "multiedit", "write", "notebookedit"]);
 
 export type Payload = Record<string, unknown>;
@@ -17,6 +18,12 @@ export type Bullet = readonly [ruleId: string, text: string];
 export function toolName(payload: Payload): string {
   const name = getField(payload, "tool_name");
   return typeof name === "string" ? name.toLowerCase() : "";
+}
+
+export function asBashCall(payload: Payload): Payload {
+  if (getField(payload, "tool_name") !== TERMINAL_TOOL) return payload;
+  const cwd = getField(toolInput(payload), "cwd");
+  return { ...payload, tool_name: "Bash", ...(isNonEmptyString(cwd) ? { cwd } : {}) };
 }
 
 export function cwdOrProcessDirectory(payload: Payload): string {

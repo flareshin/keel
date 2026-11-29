@@ -330,16 +330,11 @@ function dispatch(payload: unknown): number {
 function guardTool(payload: Payload, report: Report): void {
   const toolName = getField(payload, "tool_name");
   if (toolName === "Bash") guardBash(payload, report);
-  else if (toolName === mcpWrites.TERMINAL_TOOL) guardBash(inTerminalCwd(payload), report);
+  else if (toolName === protocol.TERMINAL_TOOL) guardBash(protocol.asBashCall(payload), report);
   else if (toolName === mcpWrites.AUTO_MERGE_TOOL) guardAutoMerge(protocol.toolInput(payload), report);
   else if (typeof toolName === "string" && mcpWrites.isGitHostingWrite(toolName) && mcpWrites.writesARef(toolName, protocol.toolInput(payload))) {
     judgeMcpWrite(mcpWrites.gitHostingWrite(toolName, protocol.toolInput(payload)), report);
   }
-}
-
-function inTerminalCwd(payload: Payload): Payload {
-  const cwd = getField(protocol.toolInput(payload), "cwd");
-  return isNonEmptyString(cwd) ? { ...payload, cwd } : payload;
 }
 
 function guardAutoMerge(input: Payload, report: Report): void {
@@ -398,7 +393,7 @@ function bashCommandOf(raw: string): string {
   }
   if (!isRecord(payload)) return "";
   const toolName = getField(payload, "tool_name");
-  if (getField(payload, "hook_event_name") !== "PreToolUse" || (toolName !== "Bash" && toolName !== mcpWrites.TERMINAL_TOOL)) return "";
+  if (getField(payload, "hook_event_name") !== "PreToolUse" || (toolName !== "Bash" && toolName !== protocol.TERMINAL_TOOL)) return "";
   const command = getField(protocol.toolInput(payload), "command");
   if (command === null) return "";
   return typeof command === "string" ? command : raw;
@@ -1063,7 +1058,8 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
     );
     return;
   }
-  for (const spec of push.refspecs.length > 0 ? push.refspecs : [{ source: HEAD, destination: null }]) {
+  for (const target of pushDestination.pushTargets(push.remote, push.refspecs)) {
+    const { spec } = target;
     const head = gitcmd.commitSha(repoRoot, spec.source);
     if (head === null) {
       throw new GateError(`refspec source ${spec.source} does not name a commit`, createTheSource(repoRoot, gatedKey, spec.source));
@@ -1072,7 +1068,6 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
       report.passed(gatedKey, { head });
       continue;
     }
-    const target = { remote: push.remote, namesRefspecs: push.refspecs.length > 0, spec };
     const production = registry.productionBranch(gatedRow);
     if (production !== null && pushDestination.mayLandOn(repoRoot, production, target)) {
       report.deny([verify.productionPushReason(production)], `push of ${spec.source} onto ${production} in ${gatedKey} denied`, hint, { repo: gatedKey, head });

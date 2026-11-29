@@ -185,6 +185,58 @@ describe("KeelOwnedFilesTest", () => {
   });
 });
 
+describe("TerminalToolTest", () => {
+  const TERMINAL_TOOL = "mcp__terminal__run_in_terminal";
+  let repo: string;
+
+  beforeEach(() => {
+    repo = sandbox.makeRepo("example", "app");
+  });
+
+  function typed(command: string, terminalCwd: string | undefined, sessionCwd = sandbox.root): HookResult {
+    const input = terminalCwd === undefined ? { command } : { command, cwd: terminalCwd };
+    return sandbox.runHook(GIT_GUARD, { payload: preToolUse(TERMINAL_TOOL, input, sessionCwd) });
+  }
+
+  it("aCommandTypedIntoTheTerminal_isJudgedLikeBash", () => {
+    const viaTerminal = typed("git commit --no-verify -m wip", repo);
+    assertDenied(viaTerminal, "F-hookskip");
+    assert.equal(viaTerminal.stderr, guard("git commit --no-verify -m wip", repo).stderr);
+  });
+
+  it("theTerminalCwdDecidesWhereTheCommandRuns_notTheSessionCwd", () => {
+    const result = typed("git commit --no-verify -m wip", repo, sandbox.root);
+    assert.equal(lastLine(result.stderr), `${RUN_YOURSELF}cd ${repo} && git commit --no-verify -m wip`);
+  });
+
+  it("aTerminalCallWithNoCwd_runsInTheSessionCwd", () => {
+    const result = typed("git commit --no-verify -m wip", undefined, repo);
+    assert.equal(lastLine(result.stderr), `${RUN_YOURSELF}cd ${repo} && git commit --no-verify -m wip`);
+  });
+
+  it("aTerminalCwdOutsideEveryRepository_isJudgedLikeBashThere", () => {
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "keel-terminal-cwd-")));
+    try {
+      const viaTerminal = typed("git commit --no-verify -m wip", elsewhere, repo);
+      const viaBash = guard("git commit --no-verify -m wip", elsewhere);
+      assert.deepEqual([viaTerminal.code, viaTerminal.stderr], [viaBash.code, viaBash.stderr]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("aTerminalCommandThatTouchesNoGuardedState_passes", () => {
+    assertPassed(typed("npm run dev", repo));
+  });
+
+  it("theRegisteredMatcher_startsGitGuardForTheTerminalTool", () => {
+    const settings = JSON.parse(readFileSync(SETTINGS_PATH, "utf8"));
+    const matchers = settings.hooks.PreToolUse.filter((entry: any) => entry.hooks.some((hook: any) => String(hook.command).includes("git-guard.ts")))
+      .map((entry: any) => entry.matcher as string);
+    assert.ok(matchers.some((matcher: string) => matcher.split("|").includes(TERMINAL_TOOL)), matchers.join(", "));
+  });
+});
+
 describe("HookSkipTest", () => {
   let repo: string;
 

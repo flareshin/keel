@@ -115,9 +115,18 @@ export function restorePreKeelSettings(paths: KeelPaths): JsonObject | null {
 }
 
 export function changedSinceLastWrite(paths: KeelPaths, live: LiveSettings): string[] {
-  const recordedDigests = member(readLinkState(paths), "settings_owned_sha256")
-  const recorded = recordedDigests === undefined ? {} : asLinkStateObject(recordedDigests, "settings_owned_sha256")
+  const recorded = recordedOwnedDigests(paths)
   return Object.keys(recorded).filter((key) => digest(member(live.values, key)) !== recorded[key]).sort()
+}
+
+export function keysStillAsLastWritten(paths: KeelPaths, merged: JsonObject): string[] {
+  const recorded = recordedOwnedDigests(paths)
+  return Object.keys(recorded).filter((key) => digest(member(merged, key)) === recorded[key]).sort()
+}
+
+function recordedOwnedDigests(paths: KeelPaths): JsonObject {
+  const recordedDigests = member(readLinkState(paths), "settings_owned_sha256")
+  return recordedDigests === undefined ? {} : asLinkStateObject(recordedDigests, "settings_owned_sha256")
 }
 
 export function recordLastWrite(paths: KeelPaths, mode: LinkMode, merged: JsonObject, backupPath: string | null, claudeMdBackup: string | null): void {
@@ -267,10 +276,13 @@ function droppedEnv(live: JsonObject, merged: JsonObject): string[] {
   return [...removed, ...changed]
 }
 
+export function hooksMissingFrom(settings: JsonObject, wanted: JsonObject): Registration[] {
+  const present = new Set(iterHookEntries(member(settings, "hooks")).map(hookIdentity))
+  return iterHookEntries(member(wanted, "hooks")).filter((entry) => !present.has(hookIdentity(entry)))
+}
+
 function droppedHooks(live: JsonObject, merged: JsonObject): string[] {
-  const kept = new Set(iterHookEntries(member(merged, "hooks")).map(hookIdentity))
-  const dropped = iterHookEntries(member(live, "hooks")).filter((entry) => !kept.has(hookIdentity(entry))).map(hookLabel)
-  return [...new Set(dropped)]
+  return [...new Set(hooksMissingFrom(merged, live).map(hookLabel))]
 }
 
 function hookIdentity(entry: Registration): string {

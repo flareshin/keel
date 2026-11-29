@@ -55,6 +55,9 @@ describe('ActivationTest', () => {
     const f = new ActivationFixture(t);
     f.approveTarget();
     assert.equal(approvedFastForward(f.repo.path, f.target), true);
+    f.repo.git('checkout', '--detach', f.target);
+    assert.equal(approvedFastForward(f.repo.path, f.target), true);
+    f.repo.git('checkout', '--detach', f.before);
     const path = f.box.evidenceFiles('approval').at(-1)!;
     const { signature, ...unsigned } = JSON.parse(readFileSync(path, 'utf8'));
     assert.equal(typeof signature, 'string');
@@ -67,6 +70,8 @@ describe('ActivationTest', () => {
     });
     assert.equal(guard.status, 2, guard.stderr);
     assert.match(guard.stderr, /\[C-isolation\]/);
+    f.repo.git('checkout', '--detach', f.target);
+    assert.equal(approvedFastForward(f.repo.path, f.target), false);
   });
 
   test('activation_guardAllowsOnlyApprovedLiteralFastForward', (t) => {

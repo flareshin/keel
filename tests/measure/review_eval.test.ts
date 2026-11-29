@@ -266,6 +266,7 @@ describe("grade", () => {
     assert.equal(gradeResult(defect, 1, result()).rawHit, null)
     assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 0 })).rawHit, false)
     assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 2, preExisting: [finding("calc.ts:6")] })).rawHit, true)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 1, refuted: [finding("calc.ts:1")] })).rawHit, false)
   })
 
   it("suiteNumbers_reportRecallPerStage_andTheRunsEachStageLost", () => {

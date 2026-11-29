@@ -72,7 +72,7 @@ export function gradeResult(gradedCase: ReviewCase, run: number, result: JsonVal
   const nonBlocking = listOf(record, "nonBlocking")
   const verified = [...blocking, ...listOf(record, "preExisting"), ...nonBlocking.filter((finding) => !isLeftUnverified(finding))]
   const raw = [...verified, ...nonBlocking.filter(isLeftUnverified), ...listOf(record, "unverified"), ...listOf(record, "refuted")]
-  const names = (findings: JsonValue[]) => !gradedCase.isClean && findings.some((finding) => gradedCase.locations.some((location) => atLocation(finding, location)))
+  const names = (findings: JsonValue[]) => findings.some((finding) => gradedCase.locations.some((location) => atLocation(finding, location)))
   const isRawComplete = Array.isArray(record["refuted"]) || record["refutedCount"] === 0
   const rawHit = names(raw) ? true : isRawComplete ? false : null
   return new RunGrade(gradedCase, run, blocking.length, names(blocking), names(verified), rawHit)

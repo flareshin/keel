@@ -52,6 +52,9 @@ describe('ProductionPushTest', () => {
       'git push --delete origin production',
       'git push -d origin refs/heads/production',
       'git push origin feature :production',
+      'git push --delet origin production',
+      'git push -ud origin production',
+      'git push origin :$TARGET',
     ]) {
       assertDeniedAsAProductionDelete(sandbox.push(repo, command), command);
     }
@@ -68,6 +71,12 @@ describe('ProductionPushTest', () => {
   test('push_deletingABranchNamedProduction_passesAsBefore_whenTheRegistryNamesNoProductionBranch', (t) => {
     const [sandbox, repo] = feature(t, AUTO_MERGE_REGISTRY);
     const run = sandbox.push(repo, 'git push origin --delete production');
+    assert.equal(run.rc, PASSED, run.stderr);
+  });
+
+  test('push_deletingProduction_passes_whenTheGateIsOffForTheRepo', (t) => {
+    const [sandbox, repo] = feature(t, ['acme/app\toff\tmain\t-\tnone\tfalse\tfalse\tproduction']);
+    const run = sandbox.push(repo, 'git push origin :production');
     assert.equal(run.rc, PASSED, run.stderr);
   });
 

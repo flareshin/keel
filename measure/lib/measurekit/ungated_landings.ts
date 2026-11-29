@@ -4,14 +4,13 @@ import * as registry from "../../../lib/evidence/registry.ts"
 import { readJsonl } from "./datafiles.ts"
 import * as env from "./env.ts"
 import { InvalidUtf8Error, isSystemError } from "./files.ts"
-import { FIRES_LOG, isSyntheticSession } from "./fireslog.ts"
+import { DENY, FIRES_LOG, isSyntheticSession } from "./fireslog.ts"
 import { isWithinWindow } from "./metrics.ts"
 import { GitError, repoKey, runGitOrThrow } from "./gitutil.ts"
 import type { JsonObject } from "./json.ts"
 
 const SHIP_GATE = "ship-gate"
 const PASS = "pass"
-const DENY = "deny"
 const WARN = "warn"
 const EXAMPLES = 5
 const SHORT_SHA = 12

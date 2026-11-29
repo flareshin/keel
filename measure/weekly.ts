@@ -9,12 +9,14 @@ import { isFile } from "./lib/measurekit/files.ts"
 import { runGitOrThrow } from "./lib/measurekit/gitutil.ts"
 import type { JsonValue } from "./lib/measurekit/json.ts"
 import { summarizeHarnessVersions } from "./lib/measurekit/harness_versions.ts"
+import { observedRuleIds } from "./lib/measurekit/ledger.ts"
 import { collectMetricItems, defectRunnerNames, MetricError } from "./lib/measurekit/metrics.ts"
 import { summarizeRecurringFindings } from "./lib/measurekit/recurring_findings.ts"
 import { summarizeReviewRounds } from "./lib/measurekit/review_rounds.ts"
 import { summarizeReviewTokens } from "./lib/measurekit/review_tokens.ts"
 import { SmokeContext } from "./lib/measurekit/smoke_context.ts"
 import { summarizeUngatedLandings } from "./lib/measurekit/ungated_landings.ts"
+import { summarizeWouldDeny } from "./lib/measurekit/would_deny.ts"
 
 const COMMAND: CommandSpec = {
   prog: "measure/weekly",
@@ -49,6 +51,7 @@ function buildWeeklyReport(ctx: SmokeContext): object {
     harness_versions: summarizeHarnessVersions(ctx.keelHome),
     recurring_findings: summarizeRecurringFindings(),
     ungated_landings: summarizeUngatedLandings([ctx.keelHome, ctx.overlayDir], ctx.metricWindowStart),
+    would_deny: summarizeWouldDeny(observedRuleIds(ctx.keelHome, ctx.overlayDir), ctx.metricWindowStart),
   }
 }
 

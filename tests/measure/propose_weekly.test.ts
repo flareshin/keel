@@ -8,6 +8,7 @@ import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts"
 import { FUTURE, PAST, TODAY, MeasureSandbox, charterRow, ledgerRow } from "./helpers.ts"
 
 const EXTENDED = addDays(TODAY, 60)
+const SESSIONS = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
 
 describe("propose", () => {
   let box: MeasureSandbox
@@ -59,6 +60,12 @@ describe("propose", () => {
     assert.equal(proposals[0].reason, "metric errored, nothing counted: runner crashes exited 3: boom")
   })
 
+  it("propose_reviewsAnObservedRow_likeAnActiveOne", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST, enforced_at: "hook:git-guard", status: "observe" })])
+    box.fire("C-demo", undefined, "would-deny")
+    assert.deepEqual(propose().map((p) => [p.id, p.action]), [["C-demo", "extend"]])
+  })
+
   it("propose_ignoresRowsNotYetExpiredAndCharterRows", () => {
     box.writeLedger("keel/ledger.tsv", [charterRow("K1"), ledgerRow("C-fresh", { review_by: FUTURE }), ledgerRow("C-done", { review_by: PAST, status: "retired" })])
     assert.deepEqual(propose(), [])
@@ -69,6 +76,11 @@ describe("propose", () => {
     const proposals = propose("--model-upgrade", "model-next")
     assert.deepEqual(proposals.map((p) => [p.id, p.action]), [["K1", "rereview"], ["C-demo", "rereview"]])
     assert.ok(proposals[0].reason.includes("model-next"))
+  })
+
+  it("propose_emitsARereviewForAnObservedRow_onModelUpgrade", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" })])
+    assert.deepEqual(propose("--model-upgrade", "model-next").map((p) => [p.id, p.action]), [["C-demo", "rereview"]])
   })
 })
 
@@ -92,7 +104,7 @@ describe("weekly", () => {
     box.write("data/projects/b/memory/MEMORY.md", "z".repeat(20))
     const [completed, report] = box.runJson("weekly")
     assert.equal(completed.status, 0, completed.stderr)
-    assert.deepEqual(Object.keys(report).sort(), ["always_loaded", "core_size", "defects", "harness_versions", "recurring_findings", "repo_layer_rules", "review_rounds", "review_tokens", "ungated_landings"])
+    assert.deepEqual(Object.keys(report).sort(), ["always_loaded", "core_size", "defects", "harness_versions", "recurring_findings", "repo_layer_rules", "review_rounds", "review_tokens", "ungated_landings", "would_deny"])
     assert.deepEqual(report.repo_layer_rules, { count: 1, ids: ["C-repo"] })
     assert.deepEqual(report.always_loaded, { claude_md: 100, memory_indexes: 50 })
     assert.deepEqual(report.defects, {})
@@ -352,6 +364,48 @@ describe("weekly", () => {
     const [completed, report] = box.runJson("weekly")
     assert.equal(completed.status, 0, completed.stderr)
     assert.ok(report.recurring_findings.error.startsWith("unreadable keel-findings.jsonl: "), report.recurring_findings.error)
+  })
+
+  it("weekly_listsWouldDenyFiresPerRule_withSessionsAndNewestExamples", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" }), ledgerRow("C-other")])
+    for (let index = 0; index < 7; index += 1) {
+      box.appendLog("keel-fires.jsonl", { ts: `${TODAY}T0${index}:00:00Z`, rule_id: "C-demo", hook: "git-guard", outcome: "would-deny", session: SESSIONS[index % 2], repo: "acme/app", detail: `case ${index}` })
+    }
+    box.fire("C-other", undefined, "deny")
+    box.appendLog("keel-fires.jsonl", { ts: "2000-01-01T00:00:00Z", rule_id: "C-demo", hook: "git-guard", outcome: "would-deny", session: SESSIONS[0] })
+    box.appendLog("keel-fires.jsonl", { ts: `${TODAY}T08:00:00Z`, rule_id: "C-demo", hook: "git-guard", outcome: "would-deny", session: "probe-1" })
+    const [completed, report] = box.runJson("weekly")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(report.would_deny.observing, ["C-demo"])
+    assert.deepEqual(Object.keys(report.would_deny.rules), ["C-demo"])
+    const demo = report.would_deny.rules["C-demo"]
+    assert.equal(demo.count, 7)
+    assert.equal(demo.sessions, 2)
+    assert.deepEqual(demo.examples.map((example: any) => example.detail), ["case 6", "case 5", "case 4", "case 3", "case 2"])
+    assert.deepEqual(demo.examples[0], { ts: `${TODAY}T06:00:00Z`, hook: "git-guard", session: SESSIONS[0], repo: "acme/app", detail: "case 6" })
+  })
+
+  it("weekly_leavesOutOfObservingARowTheHookStillEnforces", () => {
+    box.writeLedger("keel/ledger.tsv", [charterRow("K1", { enforced_at: "hook:git-guard", status: "observe" }), ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" })])
+    const [completed, report] = box.runJson("weekly")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(report.would_deny.observing, ["C-demo"])
+  })
+
+  it("weekly_listsNothingAsObserving_whenALedgerHasAMalformedLine", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" })])
+    fs.appendFileSync(path.join(box.keel, "ledger.tsv"), "C-short\tcore\n")
+    const [completed, report] = box.runJson("weekly")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(report.would_deny.observing, [])
+  })
+
+  it("weekly_reportsAnUnreadableFiresLogAsAWouldDenyError_andStillPrintsTheReport", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo")])
+    fs.mkdirSync(path.join(box.data, "logs", "keel-fires.jsonl"), { recursive: true })
+    const [completed, report] = box.runJson("weekly")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.match(report.would_deny.error, /keel-fires\.jsonl/)
   })
 
   function givenFinding(fields: Record<string, unknown>): void {

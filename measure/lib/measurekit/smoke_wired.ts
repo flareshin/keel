@@ -7,12 +7,12 @@ import { loadPluginHooks, pluginHooksPath } from "../../../lib/link/fragments.ts
 import { LinkStateError, readRecordedMode } from "../../../lib/link/settings_json.ts"
 import { readJsonl } from "./datafiles.ts"
 import { InvalidUtf8Error, isFile, isSystemError, readUtf8, resolveLinks } from "./files.ts"
-import { NO_SESSION } from "./fireslog.ts"
+import { DENY, NO_SESSION, WOULD_DENY } from "./fireslog.ts"
 import { iterRegistrations } from "./hook_settings.ts"
 import type { Registration } from "./hook_settings.ts"
 import { displayText, isJsonObject, parseJson } from "./json.ts"
 import type { JsonObject, JsonValue } from "./json.ts"
-import { activeStackNames, hookRowsInForce, KEEL_SOURCE, StackNameError } from "./ledger.ts"
+import { activeStackNames, hookRowsInForce, KEEL_SOURCE, OBSERVE, StackNameError } from "./ledger.ts"
 import type { LedgerRow } from "./ledger.ts"
 import { FAIL, PASS } from "./metrics.ts"
 import { isUnder, mainWorktreeOverlay } from "./overlay_checkout.ts"
@@ -84,8 +84,13 @@ function badFixtureProblem(row: LedgerRow, ctx: SmokeContext, live: LiveHooks, f
     throw error
   }
   const expected = run.fixture["expect"]
-  if (run.fires.some((fire) => fire["rule_id"] === row.id && fire["outcome"] === expected)) return null
+  const accepted = acceptedOutcomes(row, expected)
+  if (run.fires.some((fire) => fire["rule_id"] === row.id && accepted.includes(fire["outcome"]))) return null
   return `${row.id}: bad fixture logged no ${displayText(expected)} fires line for ${row.id} (exit ${run.exitCode})`
+}
+
+export function acceptedOutcomes(row: LedgerRow, expected: JsonValue | undefined): (JsonValue | undefined)[] {
+  return row.status === OBSERVE && expected === DENY ? [expected, WOULD_DENY] : [expected]
 }
 
 function goodFixtureProblem(hook: string, ctx: SmokeContext, live: LiveHooks, fixtureSessions: Set<string>): string | null {

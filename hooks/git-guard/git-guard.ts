@@ -13,7 +13,8 @@ import { basename, environmentValue, expandUser, joinPath, normalizePath } from 
 import { editTarget, FieldTypeError, getField, isNonEmptyString, isRecord, jsonTypeName, textField } from "../lib/hookkit/fields.ts";
 import { partition, SPACE_CHARS, SPACE_CLASS, splitlines, testCaseFolded, trimSpace, truncate, WORD_BOUNDARY } from "../lib/hookkit/text.ts";
 import { compareCodePoints } from "../../measure/lib/measurekit/json.ts";
-import { PROCEDURAL_KIND } from "../../measure/lib/measurekit/fireslog.ts";
+import { PROCEDURAL_KIND, WOULD_DENY } from "../../measure/lib/measurekit/fireslog.ts";
+import { observedRuleIds } from "../../measure/lib/measurekit/ledger.ts";
 import { globMatches } from "../../lib/evidence/glob.ts";
 import { parseJson, parseJsonReadingNonFiniteNumbersAsZero, parsePayload } from "../lib/hookkit/json.ts";
 import { isDirectory, isFile, isSymlink, isSystemError, resolveSymlinksKeepingMissingTail, tryReadText } from "../lib/hookkit/files.ts";
@@ -216,9 +217,15 @@ function main(): number {
     return failClosedIfGuarded(raw, error);
   }
   if (violations.length === 0) return protocol.EXIT_PASS;
-  for (const violation of violations) fires.append(violation.ruleId, "deny", { repo: violation.repo, detail: violation.text, kind: violation.kind });
-  const bullets = violations.map((violation): protocol.Bullet => [violation.ruleId, violation.text]);
-  return protocol.deny(protocol.formatMessage(HOOK, "blocked", bullets, nextStepFor(payload, violations)));
+  const observed = observedRuleIds(keelHome(), overlayDir());
+  const enforced = violations.filter((violation) => !observed.has(violation.ruleId));
+  for (const violation of violations) {
+    const outcome = observed.has(violation.ruleId) ? WOULD_DENY : "deny";
+    fires.append(violation.ruleId, outcome, { repo: violation.repo, detail: violation.text, kind: violation.kind });
+  }
+  if (enforced.length === 0) return protocol.EXIT_PASS;
+  const bullets = enforced.map((violation): protocol.Bullet => [violation.ruleId, violation.text]);
+  return protocol.deny(protocol.formatMessage(HOOK, "blocked", bullets, nextStepFor(payload, enforced)));
 }
 
 function nextStepFor(payload: Payload, violations: readonly Violation[]): string {

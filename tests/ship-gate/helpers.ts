@@ -43,7 +43,7 @@ export function expireEvidence(path: string): void {
 }
 
 export function shipGateTimeout(): number {
-  const registered: number[] = readJson(SETTINGS_PATH).hooks.PreToolUse.flatMap((entry: any) => entry.hooks)
+  const registered: number[] = readJson(SETTINGS_PATH).hooks.PreToolUse.filter((entry: any) => entry.matcher === 'Bash').flatMap((entry: any) => entry.hooks)
     .filter((registration: any) => registration.command.includes('ship-gate.')).map((registration: any) => registration.timeout);
   if (registered.length !== 1) throw new Error(`expected one ship-gate registration, found ${registered.length}`);
   return registered[0]!;

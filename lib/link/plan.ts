@@ -1,6 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { TERMINAL_TOOL } from "../../hooks/lib/hookkit/protocol.ts"
+import { AUTO_MERGE_TOOL, GIT_HOSTING_WRITE_SAMPLES, isGitHostingWrite } from "../../hooks/ship-gate/mcp-writes.ts"
 import { entryExists, isFile, isSymlink, readUtf8, resolveLinks } from "../../measure/lib/measurekit/files.ts"
 import { iterRegistrations } from "../../measure/lib/measurekit/hook_settings.ts"
 import type { Registration } from "../../measure/lib/measurekit/hook_settings.ts"
@@ -37,9 +39,10 @@ export const LIFTING_FLAGS: Record<BlockLevel, readonly string[] | null> = {
 const CLAUDE_MD_MODE = 0o644
 const HOOKS_PATH = "githooks"
 const FAIL_CLOSED = "block"
-const GATED_TOOLS: Record<string, string[]> = {
-  "ship-gate": ["Bash"],
-  "git-guard": ["Bash", "Edit", "Write", "NotebookEdit"],
+const SHIP_GATE = "ship-gate"
+const GATED_TOOLS: Record<string, readonly string[]> = {
+  [SHIP_GATE]: ["Bash", AUTO_MERGE_TOOL, TERMINAL_TOOL, ...GIT_HOSTING_WRITE_SAMPLES],
+  "git-guard": ["Bash", "Edit", "Write", "NotebookEdit", TERMINAL_TOOL],
 }
 
 export class CalledProcessError extends Error {}
@@ -256,8 +259,10 @@ function sourcedFrom(source: string, registrations: Registration[]): [Registrati
 }
 
 function isGate(registration: Registration): boolean {
-  const tools = Object.hasOwn(GATED_TOOLS, registration.hookName) ? (GATED_TOOLS[registration.hookName] as string[]) : []
-  return registration.event === "PreToolUse" && tools.some((tool) => registration.coversTool(tool))
+  if (registration.event !== "PreToolUse") return false
+  if (registration.hookName === SHIP_GATE && registration.listedTools().some(isGitHostingWrite)) return true
+  const tools = Object.hasOwn(GATED_TOOLS, registration.hookName) ? (GATED_TOOLS[registration.hookName] as readonly string[]) : []
+  return tools.some((tool) => registration.coversTool(tool))
 }
 
 function failsClosed(hook: JsonObject): boolean {

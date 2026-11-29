@@ -438,7 +438,7 @@ function promoteReasons(outgoing: Outgoing, uncovered: boolean): Reason[] {
     });
   }
   const approved = store.load('promote', outgoing.repoKey)
-    .some((evidence) => evidence['head'] === outgoing.head && approver.isSealed(evidence));
+    .some((evidence) => evidence['repo'] === outgoing.repoKey && evidence['head'] === outgoing.head && approver.isSealed(evidence));
   if (!approved && !registry.mergesWithoutApproval(outgoing.row)) {
     reasons.push({ ruleId: K1, text: `no promote approval for ${outgoing.head}: run \`keel approve --promote ${outgoing.repoKey} ${outgoing.head}\`` });
   }

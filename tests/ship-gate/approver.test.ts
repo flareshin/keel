@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
-import { isRootOwnedPath, isSealed, seal, useApprover } from '../../lib/evidence/approver.ts';
+import { SigningFailed, installedApprover, isRootOwnedPath, isSealed, seal, useApprover } from '../../lib/evidence/approver.ts';
 import type { Evidence } from '../../lib/evidence/store.ts';
 
 const directory = realpathSync(mkdtempSync(join(tmpdir(), 'keel-approver-')));
@@ -79,6 +79,22 @@ describe('approver.seal', () => {
     const forged = seal(evidence);
     useApprover({ publicKey: () => owner.ownPublicKey, sign: owner.sign });
     assert.equal(isSealed(forged), false);
+  });
+
+  test('refusesAKeyAndSignerInstalledInADirectoryTheUserOwns', () => {
+    const approver = keyApprover();
+    const anchor = join(directory, 'user-anchor');
+    mkdirSync(anchor);
+    writeFileSync(join(anchor, 'approver.pub'), approver.ownPublicKey);
+    writeFileSync(join(anchor, 'keel-approve-signer'), '#!/bin/sh\n');
+    useApprover({ publicKey: () => approver.ownPublicKey, sign: approver.sign });
+    const sealed = seal(evidence);
+    assert.equal(isSealed(sealed), true);
+    const userInstalled = installedApprover(anchor);
+    useApprover(userInstalled);
+    assert.equal(userInstalled.publicKey(), null);
+    assert.equal(isSealed(sealed), false);
+    assert.throws(() => userInstalled.sign('{}'), SigningFailed);
   });
 
   test('refusesEverySealWhenNoPublicKeyIsInstalled', () => {

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { OWNER_DECLINES_VARIABLE, testApproverEnv, writeTestApproverKey } from '../approver-preload.ts';
+import { APPROVER_KEY_VARIABLE, OWNER_DECLINES_VARIABLE, testApproverEnv, writeTestApproverKey } from '../approver-preload.ts';
 import { KEEL_HOME, LOGIC_WITH_TEST, Sandbox, expireEvidence, readJson } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
@@ -137,6 +137,15 @@ describe('ApprovalForgeryTest', () => {
     assert.equal(feature.sandbox.evidenceFiles('promote').length, 0);
   });
 
+  test('approve_refusesWithoutAskingForTouchId_whenStdinIsNotATerminal', (t) => {
+    const feature = unapprovedFeature(t);
+    delete feature.sandbox.env[APPROVER_KEY_VARIABLE];
+    const run = feature.sandbox.keel(['approve', ROOT]);
+    assert.equal(run.rc, 3, run.stderr);
+    assert.ok(run.stderr.includes('asks for Touch ID only from a terminal'), run.stderr);
+    assert.equal(feature.sandbox.evidenceFiles('approval').length, 0);
+  });
+
   test('forgery_isRefused_whenAGenuineApprovalIsRepointedAtALaterChainHead', (t) => {
     const feature = unapprovedFeature(t);
     const approvedTree = feature.repo.tree(feature.head);
@@ -190,6 +199,17 @@ describe('ApprovalForgeryTest', () => {
     const promotion = unapprovedPromotion(t);
     asAgent(promotion.sandbox, process.execPath, ['-e',
       `import(${JSON.stringify(WRITERS)}).then((w) => w.writePromoteApproval('acme/app', ${JSON.stringify(promotion.head)}))`]);
+    assertPromoteRefused(promotion);
+  });
+
+  test('forgery_isRefused_whenAGenuinePromoteForAnotherRepoIsCopiedIn', (t) => {
+    const promotion = unapprovedPromotion(t);
+    const approved = promotion.sandbox.keel(['approve', '--promote', 'acme/other', promotion.head]);
+    assert.equal(approved.rc, 0, approved.stderr);
+    const genuine = promotion.sandbox.evidenceFiles('promote').at(-1)!;
+    const directory = join(promotion.sandbox.data, 'state', 'keel', 'evidence', 'promote', 'acme__app');
+    mkdirSync(directory, { recursive: true });
+    copyFileSync(genuine, join(directory, 'promote-20991231T000000Z-00000001.json'));
     assertPromoteRefused(promotion);
   });
 

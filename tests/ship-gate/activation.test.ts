@@ -51,6 +51,24 @@ describe('ActivationTest', () => {
     assert.equal(approvedFastForward(f.repo.path, f.target), false);
   });
 
+  test('activation_refusesAnApprovalWhoseSignatureWasStripped', (t) => {
+    const f = new ActivationFixture(t);
+    f.approveTarget();
+    assert.equal(approvedFastForward(f.repo.path, f.target), true);
+    const path = f.box.evidenceFiles('approval').at(-1)!;
+    const { signature, ...unsigned } = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(typeof signature, 'string');
+    writeFileSync(path, JSON.stringify(unsigned) + '\n');
+
+    assert.equal(approvedFastForward(f.repo.path, f.target), false);
+    const guard = spawnSync(process.execPath, [join(KEEL_HOME, 'hooks', 'git-guard', 'git-guard.ts')], {
+      input: JSON.stringify(f.box.bashPayload(f.repo, 'git merge --ff-only ' + f.target)), encoding: 'utf8',
+      env: { ...f.box.env, KEEL_HOME: f.repo.path },
+    });
+    assert.equal(guard.status, 2, guard.stderr);
+    assert.match(guard.stderr, /\[C-isolation\]/);
+  });
+
   test('activation_guardAllowsOnlyApprovedLiteralFastForward', (t) => {
     const f = new ActivationFixture(t);
     f.approveTarget();

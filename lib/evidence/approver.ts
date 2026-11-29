@@ -9,8 +9,6 @@ import type { Chain } from './chain.ts';
 import type { Evidence } from './store.ts';
 
 export const ANCHOR_DIRECTORY = '/Library/Application Support/keel';
-const PUBLIC_KEY_PATH = join(ANCHOR_DIRECTORY, 'approver.pub');
-const SIGNER_PATH = join(ANCHOR_DIRECTORY, 'keel-approve-signer');
 const SIGNATURE = 'signature';
 const ROOT_UID = 0;
 const WRITABLE_BY_GROUP_OR_OTHERS = 0o022;
@@ -31,7 +29,26 @@ export class SigningFailed extends Error {
   override name = 'SigningFailed';
 }
 
-let current: Approver = { publicKey: installedPublicKey, sign: signWithInstalledSigner };
+let current: Approver = installedApprover();
+
+export function installedApprover(anchorDirectory: string = ANCHOR_DIRECTORY): Approver {
+  const publicKeyPath = join(anchorDirectory, 'approver.pub');
+  const signerPath = join(anchorDirectory, 'keel-approve-signer');
+  const publicKey = () => isRootOwnedPath(publicKeyPath) ? readFileSync(publicKeyPath, 'utf8') : null;
+  return {
+    publicKey,
+    sign(payload: string): string {
+      if (!process.stdin.isTTY) throw new SigningFailed(`approval signing asks for Touch ID only from a terminal: ${TERMINAL_HINT}`);
+      if (!isRootOwnedPath(signerPath) || publicKey() === null) {
+        throw new SigningFailed(`approval signing is not installed under ${anchorDirectory}: ${INSTALL_HINT}`);
+      }
+      const run = spawnSync(signerPath, ['sign'], { input: payload, encoding: 'utf8' });
+      if (run.error) throw run.error;
+      if (run.status !== 0) throw new SigningFailed(run.stderr.trim() || `the signer exited with ${run.status}`);
+      return run.stdout.trim();
+    },
+  };
+}
 
 export function useApprover(approver: Approver): void {
   current = approver;
@@ -68,21 +85,6 @@ export function isRootOwnedPath(path: string): boolean {
     }
     if (dirname(entry) === entry) return true;
   }
-}
-
-function installedPublicKey(): string | null {
-  return isRootOwnedPath(PUBLIC_KEY_PATH) ? readFileSync(PUBLIC_KEY_PATH, 'utf8') : null;
-}
-
-function signWithInstalledSigner(payload: string): string {
-  if (!process.stdin.isTTY) throw new SigningFailed(`approval signing asks for Touch ID only from a terminal: ${TERMINAL_HINT}`);
-  if (!isRootOwnedPath(SIGNER_PATH) || installedPublicKey() === null) {
-    throw new SigningFailed(`approval signing is not installed under ${ANCHOR_DIRECTORY}: ${INSTALL_HINT}`);
-  }
-  const run = spawnSync(SIGNER_PATH, ['sign'], { input: payload, encoding: 'utf8' });
-  if (run.error) throw run.error;
-  if (run.status !== 0) throw new SigningFailed(run.stderr.trim() || `the signer exited with ${run.status}`);
-  return run.stdout.trim();
 }
 
 function lstatOrNull(path: string): Stats | null {

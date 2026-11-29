@@ -142,6 +142,37 @@ describe("link gate on failure", () => {
     assert.ok(!problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
   })
 
+  it("check_reportsGateOnFailureMissing_whenTheMcpWriteRegistrationLacksOnFailure", () => {
+    writeCoreHook(MCP_WRITE_MATCHER, { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 60 })
+    assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+  })
+
+  for (const matcher of [
+    "mcp__github__merge_pull_request",
+    "mcp__ccd_pr__set_auto_merge",
+    "mcp__terminal__run_in_terminal",
+    "mcp__github__push_files",
+    "mcp__gitea__create_branch",
+    "Read|mcp__gitlab__merge_merge_request",
+    "^mcp__github__delete_ref$",
+  ]) {
+    it(`check_reportsGateOnFailureMissing_whenShipGateOn_${matcher}_LacksOnFailure`, () => {
+      writeCoreHook(matcher, { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 60 })
+      assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+    })
+  }
+
+  it("check_reportsGateOnFailureMissing_whenGitGuardOnTheTerminalToolLacksOnFailure", () => {
+    writeCoreHook("mcp__terminal__run_in_terminal", without(GATE_HOOK, "onFailure"))
+    assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+  })
+
+  it("check_skipsGateHookOnARegexMatcherThatCoversNoGatedTool", () => {
+    writeCoreHook("^mcp__notion__.+$", { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 30 })
+    assertExit(box.runLink("--write"), 0)
+    assertExit(box.runLink("--check"), 0)
+  })
+
   it("check_skipsGateHookOnAToolItDoesNotGate", () => {
     writeCoreHook("Skill", { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 30 })
     assertExit(box.runLink("--write"), 0)

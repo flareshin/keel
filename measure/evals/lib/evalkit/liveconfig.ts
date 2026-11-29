@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import type { LinkMode } from "../../../../lib/link/config.ts"
-import { readRecordedMode } from "../../../../lib/link/settings_json.ts"
+import { keelPluginSetting, readRecordedMode } from "../../../../lib/link/settings_json.ts"
 import * as env from "../../../lib/measurekit/env.ts"
 import { expandHome, firstLine, isFile, isSymlink, readUtf8, resolveLinks } from "../../../lib/measurekit/files.ts"
 import { isJsonObject, parseJson } from "../../../lib/measurekit/json.ts"
@@ -13,7 +13,6 @@ export const GENERATED_CLAUDE_MD_HEADER =
   "Edit the sources, then run bin/link --write. -->"
 const V1_BASELINE_SUFFIX = "-v1baseline"
 const PROJECT_SLUG_CHARS = /[^A-Za-z0-9]/gu
-const KEEL_PLUGIN_ID = "keel@keel"
 
 export interface ConfigFingerprint {
   link_mode: LinkMode
@@ -74,8 +73,7 @@ function isKeelPluginEnabled(configDir: string): boolean {
   const settingsFile = path.join(configDir, "settings.json")
   if (!isFile(settingsFile)) return false
   const settings = parseJson(readUtf8(settingsFile))
-  const enabledPlugins = isJsonObject(settings) ? settings["enabledPlugins"] : undefined
-  return isJsonObject(enabledPlugins) && enabledPlugins[KEEL_PLUGIN_ID] === true
+  return isJsonObject(settings) && keelPluginSetting(settings) === true
 }
 
 function pluginSkillFile(keelHome: string, skill: string): string {

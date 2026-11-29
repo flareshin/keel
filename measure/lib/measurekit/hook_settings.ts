@@ -6,6 +6,8 @@ import { shlexSplit, ShlexError } from "./shlex.ts"
 
 const SCRIPT_INTERPRETERS = new Set(["python3", "python", "bash", "sh", "node"])
 const MATCH_ALL = new Set(["", "*"])
+const EXACT_LIST_MATCHER = /^[A-Za-z0-9_\-|, ]*$/
+const EXACT_LIST_SEPARATOR = /\s*[|,]\s*/
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 export class Registration {
@@ -41,8 +43,30 @@ export class Registration {
   }
 
   coversTool(toolName: string): boolean {
-    return MATCH_ALL.has(this.matcher) || this.matcher.split("|").includes(toolName)
+    if (MATCH_ALL.has(this.matcher)) return true
+    if (this.isExactList()) return this.listedTools().includes(toolName)
+    return matchesAsRegex(this.matcher, toolName)
   }
+
+  listedTools(): string[] {
+    if (MATCH_ALL.has(this.matcher) || !this.isExactList()) return []
+    return this.matcher.trim().split(EXACT_LIST_SEPARATOR)
+  }
+
+  private isExactList(): boolean {
+    return EXACT_LIST_MATCHER.test(this.matcher)
+  }
+}
+
+function matchesAsRegex(matcher: string, toolName: string): boolean {
+  let pattern: RegExp
+  try {
+    pattern = new RegExp(matcher)
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
+  }
+  return pattern.test(toolName)
 }
 
 export function iterRegistrations(hooks: JsonValue | undefined): Registration[] {

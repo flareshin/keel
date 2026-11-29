@@ -31,3 +31,51 @@ describe("hook registration", () => {
     assert.equal(hook.script, "/keel/hooks/demo/demo.js")
   })
 })
+
+describe("hook registration matcher", () => {
+  const covers = (matcher: string, toolName: string) =>
+    new Registration("PreToolUse", matcher, { type: "command", command: "node /k/hooks/x/x.ts" }).coversTool(toolName)
+
+  it("coversTool_coversEveryTool_whenTheMatcherIsAStarOrEmpty", () => {
+    assert.equal(covers("*", "mcp__x__y"), true)
+    assert.equal(covers("", "Bash"), true)
+  })
+
+  it("coversTool_readsALetterDigitUnderscoreAndBarMatcher_asAnExactList", () => {
+    assert.equal(covers("Bash|Edit", "Edit"), true)
+    assert.equal(covers("Bash|Edit", "BashOutput"), false)
+  })
+
+  it("coversTool_readsHyphensSpacesAndCommas_asPartOfAnExactList", () => {
+    assert.equal(covers("Edit, Write", "Write"), true)
+    assert.equal(covers("Bash,Edit", "Bash"), true)
+    assert.equal(covers("mcp__my-server__merge_pull_request", "mcp__my-server__merge_pull_request"), true)
+    assert.equal(covers("mcp__my-server__merge_pull_request", "mcp__my-server__merge_pull_request_x"), false)
+  })
+
+  it("coversTool_readsAnyOtherMatcher_asAnUnanchoredRegex", () => {
+    assert.equal(covers("^mcp__.+__merge_pull_request$", "mcp__github__merge_pull_request"), true)
+    assert.equal(covers("mcp__terminal__.", "mcp__terminal__run_in_terminal"), true)
+    assert.equal(covers("mcp__terminal", "mcp__terminal__run_in_terminal"), false)
+    assert.equal(covers("^mcp__.+__merge_pull_request$", "mcp__github__get_pull_request"), false)
+  })
+
+  it("coversTool_coversNoTool_whenTheMatcherIsNotAValidRegex", () => {
+    assert.equal(covers("mcp__(", "mcp__("), false)
+  })
+
+  it("coversTool_trimsWhitespaceAroundAnExactList", () => {
+    assert.equal(covers(" Bash | Edit ", "Bash"), true)
+    assert.equal(covers(" Bash | Edit ", "Edit"), true)
+  })
+
+  it("listedTools_returnsTheNamesOfAnExactList", () => {
+    assert.deepEqual(new Registration("PreToolUse", " Bash | mcp__gitea__push_files ", {}).listedTools(), ["Bash", "mcp__gitea__push_files"])
+  })
+
+  it("listedTools_returnsNoName_whenTheMatcherMatchesAllOrIsARegex", () => {
+    assert.deepEqual(new Registration("PreToolUse", "*", {}).listedTools(), [])
+    assert.deepEqual(new Registration("PreToolUse", "", {}).listedTools(), [])
+    assert.deepEqual(new Registration("PreToolUse", "^mcp__gitea__push_files$", {}).listedTools(), [])
+  })
+})

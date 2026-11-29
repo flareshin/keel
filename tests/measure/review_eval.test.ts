@@ -33,6 +33,7 @@ interface WriteCaseOptions {
   locations?: { file: string; line: number }[]
   base?: boolean
   change?: string
+  mustMention?: unknown
 }
 
 function writeCase(checkout: string, caseId: string, options: WriteCaseOptions = {}): string {
@@ -45,7 +46,8 @@ function writeCase(checkout: string, caseId: string, options: WriteCaseOptions =
   }
   fs.writeFileSync(path.join(directory, "change.diff"), change)
   const locations = options.locations ?? (lens === "control" ? [] : [{ file: "calc.ts", line: DEFECT_LINE }])
-  fs.writeFileSync(path.join(directory, "expect.json"), JSON.stringify({ lens, must_find: "mean divides by zero on an empty list", source: "test", split, locations }))
+  const mustMention = options.mustMention === undefined ? {} : { must_mention: options.mustMention }
+  fs.writeFileSync(path.join(directory, "expect.json"), JSON.stringify({ lens, must_find: "mean divides by zero on an empty list", source: "test", split, locations, ...mustMention }))
   return directory
 }
 
@@ -55,6 +57,10 @@ function finding(quote: string, file: string = "{{REPO}}/calc.ts", impact: strin
 
 function result(blocking: JsonObject[] = [], nonBlocking: JsonObject[] = []): JsonObject {
   return { verdict: blocking.length > 0 ? "NEEDS_FIXES" : "PASS", blocking, nonBlocking }
+}
+
+function described(quote: string, text: { [field: string]: string }): JsonObject {
+  return { ...finding(quote), ...text }
 }
 
 function stagedResult(lists: { [list: string]: JsonObject[] | number }): JsonObject {
@@ -103,6 +109,27 @@ describe("cases", () => {
   it("load_refusesALocationOutsideTheRepo", () => {
     writeCase(keel, "mean-1", { locations: [{ file: "../calc.ts", line: 1 }] })
     assert.throws(() => loadReviewCases([keel]), (error) => error instanceof CaseError && /relative/.test(error.message))
+  })
+
+  it("load_readsMustMentionAsKeywordGroups", () => {
+    writeCase(keel, "mean-1", { mustMention: [["divide", "zero"], ["empty"]] })
+    writeCase(keel, "mean-2")
+    assert.deepEqual(loadReviewCases([keel]).map((c) => c.mustMention), [[["divide", "zero"], ["empty"]], null])
+  })
+
+  for (const [label, value] of [
+    ["notAList", "zero"], ["noGroups", []], ["anEmptyGroup", [[]]], ["anEmptyKeyword", [["zero", ""]]],
+    ["aBlankKeyword", [["  "]]], ["aKeywordThatIsNotAString", [["zero", 1]]], ["aGroupThatIsNotAList", ["zero"]],
+  ] as [string, unknown][]) {
+    it(`load_refusesAMustMentionWith_${label}`, () => {
+      writeCase(keel, "mean-1", { mustMention: value })
+      assert.throws(() => loadReviewCases([keel]), (error) => error instanceof CaseError && /must_mention is a non-empty list of non-empty keyword lists/.test(error.message))
+    })
+  }
+
+  it("load_refusesMustMentionOnAControlCase", () => {
+    writeCase(keel, "control-1", { lens: "control", mustMention: [["zero"]] })
+    assert.throws(() => loadReviewCases([keel]), (error) => error instanceof CaseError && /control case has no must_mention/.test(error.message))
   })
 
   it("load_namesTheMissingAndUnknownKeys", () => {
@@ -269,6 +296,61 @@ describe("grade", () => {
     assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 1, refuted: [finding("calc.ts:1")] })).rawHit, false)
   })
 
+  describe("described hit", () => {
+    let keywords: ReviewCase
+
+    beforeEach(() => {
+      writeCase(path.join(root, "keel"), "mean-9", { mustMention: [["divide", "division"], ["empty"]] })
+      keywords = loadReviewCases([path.join(root, "keel")]).find((c) => c.id === "mean-9") as ReviewCase
+    })
+
+    it("isNull_forACaseWithoutMustMention", () => {
+      assert.equal(gradeResult(defect, 1, result([described("calc.ts:6", { summary: "divide by empty" })])).describedHit, null)
+    })
+
+    it("needsOneBlockingFindingAtTheLineThatMentionsEveryGroup", () => {
+      const grade = gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "division on an empty list" })]))
+      assert.deepEqual([grade.hit, grade.describedHit], [true, true])
+    })
+
+    it("aLineHitAndADescriptionInDifferentFindings_isNotDescribed", () => {
+      const grade = gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "no test" }), described("calc.ts:40", { summary: "division on an empty list" })]))
+      assert.deepEqual([grade.hit, grade.describedHit], [true, false])
+    })
+
+    it("everyGroupMustMatch_andAnyKeywordOfAGroupIsEnough", () => {
+      assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "divide by zero" })])).describedHit, false)
+      assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "divide", repro: "mean([]) on an empty input" })])).describedHit, true)
+    })
+
+    it("matchesSummaryEvidenceProposalAndRepro_caseInsensitively", () => {
+      for (const field of ["summary", "evidence", "proposal", "repro"]) {
+        assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6", { repro: "", [field]: "DIVISION of an EMPTY list" })])).describedHit, true, field)
+      }
+    })
+
+    it("keywordsOnlyInTheQuote_areNotADescription", () => {
+      assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6 divide empty", { repro: "" })])).describedHit, false)
+    })
+
+    it("aDescribedFindingThatIsNotBlocking_isNotDescribed", () => {
+      const low = { ...described("calc.ts:6", { summary: "division on an empty list" }), impact: "low" }
+      assert.equal(gradeResult(keywords, 1, result([], [low])).describedHit, false)
+    })
+
+    it("suiteNumbers_countDescribedHitsOverMeasuredRuns", () => {
+      const grades = [
+        gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "division on an empty list" })])),
+        gradeResult(keywords, 2, result([described("calc.ts:6", { summary: "no test" })])),
+        gradeResult(defect, 1, result([described("calc.ts:6", { summary: "division on an empty list" })])),
+        gradeResult(clean, 1, result()),
+      ]
+      const train = suiteNumbers(grades).train
+      assert.deepEqual(train.described, { defect_runs: 2, hits: 1, recall: 0.5, unmeasured_runs: 1 })
+      assert.deepEqual([train.defect_runs, train.hits], [3, 3])
+    })
+  })
+
   it("suiteNumbers_reportRecallPerStage_andTheRunsEachStageLost", () => {
     const grades = [
       gradeResult(defect, 1, stagedResult({ blocking: [finding("calc.ts:6")], refuted: [] })),
@@ -381,6 +463,7 @@ describe("review-eval cli", () => {
     assert.ok(completed.stderr.includes("review-eval train: recall 1 (2/2), noise 0 (0/2 clean runs)"), completed.stderr)
     assert.ok(completed.stderr.includes("review-eval train stages: raw 1 (2/2, 0 unmeasured), verified 1 (2/2), blocking 1 (2/2); lost at verification 0, at report 0"), completed.stderr)
     assert.ok(completed.stderr.includes("review-eval holdout stages: raw 1 (1/1, 1 unmeasured), verified 0.5 (1/2), blocking 0.5 (1/2); lost at verification 0, at report 0"), completed.stderr)
+    assert.ok(completed.stderr.includes("review-eval train described: none (0/0, 2 unmeasured)"), completed.stderr)
     assert.deepEqual(summaryLines().map((line) => line.numbers), [numbers])
     assert.deepEqual(fs.readdirSync(path.join(box.data, "projects")), [])
   })
@@ -614,6 +697,15 @@ describe("shipped cases", () => {
       } finally {
         fs.rmSync(work, { recursive: true, force: true })
       }
+    }
+  })
+
+  it("everyDefectCaseHasMustMention_andNoKeywordIsInItsChange_soQuotedCodeCannotDescribeTheBug", () => {
+    for (const reviewCase of loadReviewCases([CHECKOUT]).filter((c) => !c.isClean)) {
+      assert.ok(reviewCase.mustMention !== null, `${reviewCase.id} has no must_mention`)
+      const change = readText(reviewCase.changePath).toLowerCase()
+      const inChange = reviewCase.mustMention.flat().filter((keyword) => change.includes(keyword.toLowerCase()))
+      assert.deepEqual(inChange, [], reviewCase.id)
     }
   })
 

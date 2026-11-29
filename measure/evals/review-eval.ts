@@ -20,7 +20,7 @@ import { cliConfigDir, servedFilesRoot } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "./lib/evalkit/reviewcases.ts"
 import { gradeResult, suiteNumbers } from "./lib/evalkit/reviewgrade.ts"
-import type { RunGrade, SplitNumbers, StageNumbers, StageRecall, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
+import type { MeasuredRecall, RunGrade, SplitNumbers, StageNumbers, StageRecall, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
 import { BuildError, buildCaseRepo, lensPromptHash, reviewCommand, runFault, runReview } from "./lib/evalkit/reviewrun.ts"
 import type { ReviewRun } from "./lib/evalkit/reviewrun.ts"
 import { CLAUDE_BINARY, findOnPath } from "./lib/evalkit/runner.ts"
@@ -249,6 +249,7 @@ function printSummary(report: Report): void {
       `(${part.noisy_runs}/${part.clean_runs} clean runs), recall stdev ${floatText(part.recall_stdev)}\n`,
     )
     process.stderr.write(`review-eval ${split} stages: ${describeStages(part.stages)}\n`)
+    process.stderr.write(`review-eval ${split} described: ${describeMeasured(part.described)}\n`)
   }
     process.stderr.write(
     `review-eval: case agreement ${floatText(numbers.case_agreement)}, headroom ${numbers.headroom ? "yes" : "none (train recall 1.0, noise 0)"}, ` +
@@ -257,9 +258,17 @@ function printSummary(report: Report): void {
 }
 
 function describeStages(stages: StageNumbers): string {
-  const stage = (name: string, part: StageRecall, extra: string = "") => `${name} ${floatText(part.recall)} (${part.hits}/${part.defect_runs}${extra})`
-  return `${stage("raw", stages.raw, `, ${stages.raw.unmeasured_runs} unmeasured`)}, ${stage("verified", stages.verified)}, ${stage("blocking", stages.blocking)}; ` +
+  const stage = (name: string, part: StageRecall) => `${name} ${describeRecall(part)}`
+  return `raw ${describeMeasured(stages.raw)}, ${stage("verified", stages.verified)}, ${stage("blocking", stages.blocking)}; ` +
     `lost at verification ${stages.lost_at_verification}, at report ${stages.lost_at_report}`
+}
+
+function describeRecall(part: StageRecall, extra: string = ""): string {
+  return `${floatText(part.recall)} (${part.hits}/${part.defect_runs}${extra})`
+}
+
+function describeMeasured(part: MeasuredRecall): string {
+  return describeRecall(part, `, ${part.unmeasured_runs} unmeasured`)
 }
 
 function regrade(rawDir: string, cases: ReviewCase[]): number {

@@ -18,6 +18,11 @@ export function pushTargets(remote: string | null, refspecs: readonly PushedRef[
   return refspecs.map(({ source, destination }) => ({ remote, namesRefspecs: true, spec: { source, destination } }));
 }
 
+export function deletesBranch(deletedRef: string, branch: string): boolean {
+  const deleted = branchNamed(deletedRef);
+  return deleted === null || deleted === branch;
+}
+
 export function mayLandOn(repoRoot: string, branch: string, target: PushTarget, view?: ConfigView): boolean {
   return pushedBranches(repoRoot, target, view).some((pushed) => pushed === null || pushed === branch);
 }

@@ -77,6 +77,11 @@ describe("propose", () => {
     assert.deepEqual(proposals.map((p) => [p.id, p.action]), [["K1", "rereview"], ["C-demo", "rereview"]])
     assert.ok(proposals[0].reason.includes("model-next"))
   })
+
+  it("propose_emitsARereviewForAnObservedRow_onModelUpgrade", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" })])
+    assert.deepEqual(propose("--model-upgrade", "model-next").map((p) => [p.id, p.action]), [["C-demo", "rereview"]])
+  })
 })
 
 describe("weekly", () => {
@@ -378,6 +383,13 @@ describe("weekly", () => {
     assert.equal(demo.sessions, 2)
     assert.deepEqual(demo.examples.map((example: any) => example.detail), ["case 6", "case 5", "case 4", "case 3", "case 2"])
     assert.deepEqual(demo.examples[0], { ts: `${TODAY}T06:00:00Z`, hook: "git-guard", session: SESSIONS[0], repo: "acme/app", detail: "case 6" })
+  })
+
+  it("weekly_leavesOutOfObservingARowTheHookStillEnforces", () => {
+    box.writeLedger("keel/ledger.tsv", [charterRow("K1", { enforced_at: "hook:git-guard", status: "observe" }), ledgerRow("C-demo", { enforced_at: "hook:git-guard", status: "observe" })])
+    const [completed, report] = box.runJson("weekly")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(report.would_deny.observing, ["C-demo"])
   })
 
   it("weekly_reportsAnUnreadableFiresLogAsAWouldDenyError_andStillPrintsTheReport", () => {

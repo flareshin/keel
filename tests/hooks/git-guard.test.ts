@@ -2192,6 +2192,19 @@ describe("ObserveModeTest", () => {
     assertFired(sandbox, "O-parent", "deny", "git-guard");
   });
 
+  it("commit_givesTheNextStepOfTheEnforcedViolationOnly_whenAnObservedRowIsViolatedInTheSameCall", () => {
+    givenOverlayRow("O-files", "observe");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.write(join(repo, "clean.txt"), "clean\n");
+    sandbox.git(repo, "add", "a.sql");
+    const result = guard(`cd ${repo}; git add clean.txt; git commit -m wip`);
+    assertDenied(result, "F-secrets");
+    assert.ok(!result.stderr.includes("[O-files]"), result.stderr);
+    assert.ok(result.stderr.includes("Stage with `git -C <dir> add <files>`, then commit in a separate call.\n"), result.stderr);
+    assertFired(sandbox, "O-files", "would-deny", "git-guard");
+  });
+
   it("commit_denied_whenTheViolatedRowIsActive", () => {
     givenOverlayRow("O-files", "active");
     const repo = sandbox.makeRepo("acmecorp", "storefront");

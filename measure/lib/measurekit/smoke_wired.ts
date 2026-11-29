@@ -7,7 +7,7 @@ import { loadPluginHooks, pluginHooksPath } from "../../../lib/link/fragments.ts
 import { LinkStateError, readRecordedMode } from "../../../lib/link/settings_json.ts"
 import { readJsonl } from "./datafiles.ts"
 import { InvalidUtf8Error, isFile, isSystemError, readUtf8, resolveLinks } from "./files.ts"
-import { NO_SESSION, WOULD_DENY } from "./fireslog.ts"
+import { DENY, NO_SESSION, WOULD_DENY } from "./fireslog.ts"
 import { iterRegistrations } from "./hook_settings.ts"
 import type { Registration } from "./hook_settings.ts"
 import { displayText, isJsonObject, parseJson } from "./json.ts"
@@ -24,7 +24,6 @@ import type { Assertion, SmokeContext } from "./smoke_context.ts"
 const FIXTURES_DIR = path.join("tests", "hooks", "fixtures")
 const TMP_PLACEHOLDER = "{{TMP}}"
 const DEFAULT_TIMEOUT_SECONDS = 60
-const DENY = "deny"
 const PLUGIN_ROOT_PLACEHOLDER = "${CLAUDE_PLUGIN_ROOT}"
 
 class Unproven extends Error {}

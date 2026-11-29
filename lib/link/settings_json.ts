@@ -20,6 +20,7 @@ export const PRE_KEEL_BACKUP = "pre_keel_settings_backup"
 export const PRE_KEEL_CLAUDE_MD = "pre_keel_claude_md_backup"
 export const RESTORE_OP = "restore-settings"
 export const MODE_KEY = "mode"
+export const KEEL_PLUGIN_ID = "keel@keel"
 
 const PRIVATE_FILE_MODE = 0o600
 const PRIVATE_DIR_MODE = 0o700
@@ -42,6 +43,10 @@ interface Member {
   readonly valueStart: number
   readonly valueEnd: number
   readonly indent: string
+}
+
+export function keelPluginSetting(values: JsonObject): JsonValue | undefined {
+  return member(objectMember(values, "enabledPlugins"), KEEL_PLUGIN_ID)
 }
 
 export function settingsPath(paths: KeelPaths): string {

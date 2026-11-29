@@ -16,7 +16,6 @@ import * as settingsJson from "../../lib/link/settings_json.ts";
 
 const HOOK = "config-guard";
 const RULE = "F-hookskip";
-const KEEL_PLUGIN_ID = "keel@keel";
 const BYPASS_MODE = "bypassPermissions";
 const USER_SETTINGS = "user_settings";
 const PROJECT_FILES: Readonly<Record<string, string>> = {
@@ -93,9 +92,9 @@ function allowedDenies(values: JsonObject, merged: JsonObject): string[] {
 }
 
 function pluginSwitchOff(values: JsonObject, isUserFile: boolean): string[] {
-  const enabled = member(objectMember(values, "enabledPlugins"), KEEL_PLUGIN_ID);
+  const enabled = settingsJson.keelPluginSetting(values);
   const switchedOff = isUserFile ? enabled !== true : enabled === false;
-  return switchedOff ? [`enabledPlugins no longer holds "${KEEL_PLUGIN_ID}": true, so keel's plugin hooks would stop running.`] : [];
+  return switchedOff ? [`enabledPlugins no longer holds "${settingsJson.KEEL_PLUGIN_ID}": true, so keel's plugin hooks would stop running.`] : [];
 }
 
 function droppedKeelEntries(paths: KeelPaths, settings: settingsJson.LiveSettings, merged: JsonObject): string[] {

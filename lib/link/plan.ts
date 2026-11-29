@@ -37,7 +37,6 @@ export const LIFTING_FLAGS: Record<BlockLevel, readonly string[] | null> = {
 const CLAUDE_MD_MODE = 0o644
 const HOOKS_PATH = "githooks"
 const FAIL_CLOSED = "block"
-const KEEL_PLUGIN_ID = "keel@keel"
 const GATED_TOOLS: Record<string, string[]> = {
   "ship-gate": ["Bash"],
   "git-guard": ["Bash", "Edit", "Write", "NotebookEdit"],
@@ -224,9 +223,9 @@ function planSettings(plan: Plan, paths: KeelPaths, backupRoot: string): void {
 }
 
 function checkPluginEnabled(plan: Plan, live: settingsJson.LiveSettings): void {
-  const enabled = member(objectMember(live.values, "enabledPlugins"), KEEL_PLUGIN_ID)
+  const enabled = settingsJson.keelPluginSetting(live.values)
   if (enabled === true) return
-  const detail = `plugin mode needs enabledPlugins "${KEEL_PLUGIN_ID}": true; install and enable the keel plugin first, or the core hooks would run nowhere`
+  const detail = `plugin mode needs enabledPlugins "${settingsJson.KEEL_PLUGIN_ID}": true; install and enable the keel plugin first, or the core hooks would run nowhere`
   addProblem(plan, "plugin-not-enabled", live.path, detail, BLOCKS_ALWAYS)
 }
 

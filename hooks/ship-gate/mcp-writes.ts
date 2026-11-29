@@ -5,10 +5,14 @@ import * as registry from "../../lib/evidence/registry.ts";
 export const TERMINAL_TOOL = "mcp__terminal__run_in_terminal";
 export const AUTO_MERGE_TOOL = "mcp__ccd_pr__set_auto_merge";
 
+const PULL_REQUEST_WRITE = "pull_request_write";
+const PULL_REQUEST_WRITE_METHODS_WITHOUT_A_REF_WRITE: ReadonlySet<string> = new Set(["create", "update", "close", "reopen", "add_reviewers", "remove_reviewers"]);
+
 const GIT_HOSTING_WRITES = [
   "merge_pull_request", "merge_merge_request", "update_pull_request_branch",
   "push_files", "git_push", "create_or_update_file", "delete_file",
   "create_branch", "delete_branch", "create_tag", "delete_tag", "create_ref", "update_ref", "delete_ref",
+  "branch_write", "tag_write", PULL_REQUEST_WRITE,
 ];
 const GIT_HOSTING_WRITE = new RegExp(`^mcp__.+__(?:.+_)?(?:${GIT_HOSTING_WRITES.join("|")})$`);
 
@@ -30,6 +34,12 @@ export interface McpWrite {
 
 export function isGitHostingWrite(toolName: string): boolean {
   return GIT_HOSTING_WRITE.test(toolName);
+}
+
+export function writesARef(toolName: string, input: Payload): boolean {
+  if (!toolName.endsWith(`_${PULL_REQUEST_WRITE}`)) return true;
+  const method = getField(input, "method");
+  return !(typeof method === "string" && PULL_REQUEST_WRITE_METHODS_WITHOUT_A_REF_WRITE.has(method));
 }
 
 export function spellsMcpWrite(text: string): boolean {

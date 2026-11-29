@@ -9,9 +9,12 @@ mcp__plugin_github_github__merge_pull_request	gate	a plugin-bundled server
 mcp__0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b__merge_pull_request	gate	a claude.ai connector id
 mcp__gh__github_merge_pull_request	gate	a server that prefixes its tool names
 mcp__gitlab__merge_merge_request	gate	a GitLab server
-mcp__gitea__delete_branch	gate	a Gitea server
-mcp__gitea__create_tag	gate	a Gitea server
-mcp__gitea__delete_tag	gate	a Gitea server
+mcp__gitea__pull_request_write	gate	gitea/gitea-mcp: merge and update_branch are methods; the hook passes the other methods
+mcp__gitea__branch_write	gate	gitea/gitea-mcp: create, delete or rename a branch
+mcp__gitea__tag_write	gate	gitea/gitea-mcp: create or delete a tag
+mcp__forge__delete_branch	gate	a server with one tool per ref action
+mcp__forge__create_tag	gate	a server with one tool per ref action
+mcp__forge__delete_tag	gate	a server with one tool per ref action
 mcp__git__git_push	gate	a git server that pushes
 mcp__forge__update_ref	gate	a raw ref write
 mcp__ccd_pr__set_auto_merge	gate	the desktop app turns on GitHub auto-merge

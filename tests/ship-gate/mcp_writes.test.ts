@@ -56,7 +56,8 @@ describe('McpWriteMatcherTest', () => {
       const mcp = shipGateRegistrations(file).filter((registration) => registration.matcher !== 'Bash');
       assert.deepEqual(mcp.map((registration) => registration.matcher), [MCP_WRITE_MATCHER]);
       assert.equal(mcp[0]!.hook['onFailure'], 'block');
-      assert.equal(typeof mcp[0]!.hook['timeout'], 'number');
+      const bash = shipGateRegistrations(file).filter((registration) => registration.matcher === 'Bash');
+      assert.equal(mcp[0]!.hook['timeout'], bash[0]!.hook['timeout']);
     });
   }
 
@@ -148,6 +149,33 @@ describe('McpWriteGateTest', () => {
   });
 });
 
+describe('McpMethodSelectedWriteTest', () => {
+  test('aGiteaPullRequestWriteThatMergesOrUpdatesTheBranch_isDenied', (t) => {
+    const sandbox = gatedSandbox(t);
+    for (const input of [{ method: 'merge' }, { method: 'update_branch' }, {}, { method: 'squash_everything' }]) {
+      const run = sandbox.hook(mcpPayload(sandbox, 'mcp__gitea__pull_request_write', { owner: 'acme', repo: 'app', pull_number: 7, ...input }));
+      assert.equal(run.rc, 2, JSON.stringify(input) + run.stderr);
+      assert.ok(run.stderr.trimEnd().endsWith('Stop and ask the user.'), run.stderr);
+    }
+  });
+
+  test('aGiteaPullRequestWriteThatWritesNoRef_passes', (t) => {
+    const sandbox = gatedSandbox(t);
+    for (const method of ['create', 'update', 'close', 'reopen', 'add_reviewers', 'remove_reviewers']) {
+      const run = sandbox.hook(mcpPayload(sandbox, 'mcp__gitea__pull_request_write', { owner: 'acme', repo: 'app', method, head: 'f', base: 'main' }));
+      assert.equal(run.rc, 0, method + run.stderr);
+    }
+  });
+
+  test('aGiteaBranchOrTagWrite_isDenied_whateverTheMethod', (t) => {
+    const sandbox = gatedSandbox(t);
+    for (const [tool, method] of [['mcp__gitea__branch_write', 'create'], ['mcp__gitea__branch_write', 'rename'], ['mcp__gitea__tag_write', 'delete']]) {
+      const run = sandbox.hook(mcpPayload(sandbox, tool!, { owner: 'acme', repo: 'app', method, branch: 'b', tag_name: 'v1' }));
+      assert.equal(run.rc, 2, `${tool} ${method} ${run.stderr}`);
+    }
+  });
+});
+
 describe('McpAutoMergeTest', () => {
   test('enablingAutoMergeOnAGatedRepo_isDenied_withTheGhCommand', (t) => {
     const sandbox = gatedSandbox(t);
@@ -198,6 +226,17 @@ describe('McpTerminalTest', () => {
     gated.commit({ 'src/a.py': 'print(1)\n' });
     const run = sandbox.hook(mcpPayload(sandbox, 'mcp__terminal__run_in_terminal', { command: 'git push origin feature', cwd: gated.path }, lib.path));
     assert.equal(run.rc, 2, run.stderr);
+  });
+
+  test('aPushTypedIntoTheTerminal_failsClosed_onAnInternalError', (t) => {
+    const sandbox = gatedSandbox(t);
+    const lib = sandbox.clone('acme', 'lib');
+    sandbox.makeLogsUnwritable();
+    const push = sandbox.hook(mcpPayload(sandbox, 'mcp__terminal__run_in_terminal', { command: 'git push origin main', cwd: lib.path }));
+    assert.equal(push.rc, 2, push.stderr + push.stdout);
+    assert.ok(push.stderr.includes('failing closed'), push.stderr);
+    const dev = sandbox.hook(mcpPayload(sandbox, 'mcp__terminal__run_in_terminal', { command: 'npm run dev', cwd: lib.path }));
+    assert.equal(dev.rc, 0, dev.stderr + dev.stdout);
   });
 
   test('aCommandThatNeitherPushesNorMerges_passes', (t) => {

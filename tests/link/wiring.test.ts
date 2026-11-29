@@ -142,6 +142,22 @@ describe("link gate on failure", () => {
     assert.ok(!problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
   })
 
+  it("check_reportsGateOnFailureMissing_whenTheMcpWriteRegistrationLacksOnFailure", () => {
+    writeCoreHook(MCP_WRITE_MATCHER, { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 60 })
+    assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+  })
+
+  it("check_reportsGateOnFailureMissing_whenGitGuardOnTheTerminalToolLacksOnFailure", () => {
+    writeCoreHook("mcp__terminal__run_in_terminal", without(GATE_HOOK, "onFailure"))
+    assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+  })
+
+  it("check_skipsGateHookOnARegexMatcherThatCoversNoGatedTool", () => {
+    writeCoreHook("^mcp__notion__.+$", { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 30 })
+    assertExit(box.runLink("--write"), 0)
+    assertExit(box.runLink("--check"), 0)
+  })
+
   it("check_skipsGateHookOnAToolItDoesNotGate", () => {
     writeCoreHook("Skill", { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 30 })
     assertExit(box.runLink("--write"), 0)

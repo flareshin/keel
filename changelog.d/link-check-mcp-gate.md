@@ -1,0 +1,1 @@
+- `link --check` now reads a hook matcher the way Claude Code does (an exact list split on `|` or `,`, otherwise an unanchored regex), so `gate-onfailure-missing` also covers the MCP ship-gate registration and git-guard on the terminal tool; before, a regex matcher never counted as a gate.

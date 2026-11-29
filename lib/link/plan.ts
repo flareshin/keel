@@ -1,6 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { TERMINAL_TOOL } from "../../hooks/lib/hookkit/protocol.ts"
+import { AUTO_MERGE_TOOL } from "../../hooks/ship-gate/mcp-writes.ts"
 import { entryExists, isFile, isSymlink, readUtf8, resolveLinks } from "../../measure/lib/measurekit/files.ts"
 import { iterRegistrations } from "../../measure/lib/measurekit/hook_settings.ts"
 import type { Registration } from "../../measure/lib/measurekit/hook_settings.ts"
@@ -38,9 +40,10 @@ const CLAUDE_MD_MODE = 0o644
 const HOOKS_PATH = "githooks"
 const FAIL_CLOSED = "block"
 const KEEL_PLUGIN_ID = "keel@keel"
+const GITHUB_MERGE_TOOL = "mcp__github__merge_pull_request"
 const GATED_TOOLS: Record<string, string[]> = {
-  "ship-gate": ["Bash"],
-  "git-guard": ["Bash", "Edit", "Write", "NotebookEdit"],
+  "ship-gate": ["Bash", GITHUB_MERGE_TOOL, AUTO_MERGE_TOOL, TERMINAL_TOOL],
+  "git-guard": ["Bash", "Edit", "Write", "NotebookEdit", TERMINAL_TOOL],
 }
 
 export class CalledProcessError extends Error {}

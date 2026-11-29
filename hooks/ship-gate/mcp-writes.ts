@@ -14,7 +14,6 @@ const GIT_HOSTING_WRITES = [
   "create_branch", "delete_branch", "create_tag", "delete_tag", "create_ref", "update_ref", "delete_ref",
   "branch_write", "tag_write", PULL_REQUEST_WRITE,
 ];
-export const GIT_HOSTING_WRITE_SAMPLES: readonly string[] = GIT_HOSTING_WRITES.map((write) => `mcp__github__${write}`);
 const GIT_HOSTING_WRITE = new RegExp(`^mcp__.+__(?:.+_)?(?:${GIT_HOSTING_WRITES.join("|")})$`);
 
 const SPELLED_HOSTING_WRITE = new RegExp(`mcp__\\S*?__(?:\\S*_)?(?:${GIT_HOSTING_WRITES.join("|")})(?![A-Za-z0-9_])`);

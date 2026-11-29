@@ -94,7 +94,15 @@ describe('approver.seal', () => {
     useApprover(userInstalled);
     assert.equal(userInstalled.publicKey(), null);
     assert.equal(isSealed(sealed), false);
-    assert.throws(() => userInstalled.sign('{}'), SigningFailed);
+    const terminal = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+    Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+    try {
+      assert.throws(() => userInstalled.sign('{}'),
+        (error: unknown) => error instanceof SigningFailed && error.message.includes(`is not installed under ${anchor}`));
+    } finally {
+      if (terminal) Object.defineProperty(process.stdin, 'isTTY', terminal);
+      else delete (process.stdin as { isTTY?: boolean }).isTTY;
+    }
   });
 
   test('refusesEverySealWhenNoPublicKeyIsInstalled', () => {

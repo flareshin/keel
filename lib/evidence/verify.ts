@@ -170,8 +170,7 @@ export function boundEvidence(kind: string, rootRunId: string, repoKey: string, 
 export function boundApproval(chain: Chain, repoKey: string): Evidence | null {
   const digests = stringifySorted(approver.chainDigests(chain));
   return store.load(writers.APPROVAL_KIND).reverse().find((evidence) =>
-    evidence['root_run_id'] === chain.rootRunId && evidence['heads'][repoKey] === chain.head.evidence_id
-    && isJsonObject(evidence['chains']) && stringifySorted(evidence['chains'][repoKey]) === digests
+    evidence['root_run_id'] === chain.rootRunId && isJsonObject(evidence['chains']) && stringifySorted(evidence['chains'][repoKey]) === digests
     && approver.isSealed(evidence)) ?? null;
 }
 

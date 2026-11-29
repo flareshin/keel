@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { isRootOwnedPath, isSealed, seal, useApprover } from '../../lib/evidence/approver.ts';
 import type { Evidence } from '../../lib/evidence/store.ts';
 
-const directory = mkdtempSync(join(tmpdir(), 'keel-approver-'));
+const directory = realpathSync(mkdtempSync(join(tmpdir(), 'keel-approver-')));
 after(() => rmSync(directory, { recursive: true, force: true }));
 
 const ROOT_OWNED_FILE = '/private/etc/hosts';
+const THROUGH_ROOT_OWNED_SYMLINK = '/etc/hosts';
+const ROOT_OWNED_WORLD_WRITABLE = '/private/tmp';
 const evidence: Evidence = { schema: 1, kind: 'approval', evidence_id: 'approval-1', created_at: '2026-11-28T00:00:00Z',
   expires_at: '2026-11-29T00:00:00Z', root_run_id: 'rv-root-0001', heads: { 'acme/app': 'rv-1' } };
 
@@ -37,6 +39,14 @@ describe('approver.isRootOwnedPath', () => {
     const link = join(directory, 'hosts-link');
     symlinkSync(ROOT_OWNED_FILE, link);
     assert.equal(isRootOwnedPath(link), false);
+  });
+
+  test('refusesAPathThroughARootOwnedSymlink', () => {
+    assert.equal(isRootOwnedPath(THROUGH_ROOT_OWNED_SYMLINK), false);
+  });
+
+  test('refusesARootOwnedEntryOthersCanWrite', () => {
+    assert.equal(isRootOwnedPath(ROOT_OWNED_WORLD_WRITABLE), false);
   });
 
   test('refusesAMissingFile', () => {

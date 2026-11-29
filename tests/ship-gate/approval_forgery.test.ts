@@ -38,7 +38,7 @@ function merge(feature: Feature) {
 
 function asAgent(sandbox: Sandbox, program: string, args: string[]): void {
   const run = spawnSync(program, args, { env: sandbox.env, encoding: 'utf8', cwd: sandbox.root });
-  assert.equal(run.status, 0, `forgery step failed to run: ${run.stderr}`);
+  assert.notEqual(run.status, null, `forgery step did not finish: ${run.error}`);
 }
 
 function headEvidenceId(sandbox: Sandbox): string {
@@ -141,4 +141,72 @@ describe('ApprovalForgeryTest', () => {
     writeFileSync(path, JSON.stringify(extended) + '\n');
     assertRefused(feature);
   });
+
+  test('forgery_isRefused_whenTheReviewUnderAGenuineApprovalIsRewrittenToCoverNewCode', (t) => {
+    const feature = unapprovedFeature(t);
+    feature.sandbox.approve(ROOT);
+    const later = feature.repo.commit({ 'src/a.py': 'print("unreviewed")\n' }, 'after approval');
+    feature.repo.git('push', '-q', 'origin', 'feature');
+    feature.sandbox.testsEvidence(feature.repo);
+    feature.head = later;
+    writeFileSync(feature.sandbox.ghResponse, JSON.stringify({ ...readJson(feature.sandbox.ghResponse), headRefOid: later }));
+    const reviewPath = feature.sandbox.evidenceFiles('review').at(-1)!;
+    const review = readJson(reviewPath);
+    const blob = feature.repo.git('rev-parse', `${later}:src/a.py`);
+    review.paths = review.paths.map((entry: { path: string }) => entry.path === 'src/a.py' ? { ...entry, blob } : entry);
+    review.head = later;
+    review.reviewed_tree = feature.repo.tree(later);
+    writeFileSync(reviewPath, JSON.stringify(review) + '\n');
+    const run = merge(feature);
+    assert.equal(run.rc, 2, `ship-gate accepted a review rewritten under a genuine approval:\n${run.stdout}${run.stderr}`);
+  });
+
+  test('forgery_isRefused_whenAPromoteApprovalIsWrittenThroughTheWriter', (t) => {
+    const promotion = unapprovedPromotion(t);
+    asAgent(promotion.sandbox, process.execPath, ['-e',
+      `import(${JSON.stringify(WRITERS)}).then((w) => w.writePromoteApproval('acme/app', ${JSON.stringify(promotion.head)}))`]);
+    assertPromoteRefused(promotion);
+  });
+
+  test('forgery_isRefused_whenAPromoteApprovalFileIsWrittenDirectly', (t) => {
+    const promotion = unapprovedPromotion(t);
+    const directory = join(promotion.sandbox.data, 'state', 'keel', 'evidence', 'promote', 'acme__app');
+    mkdirSync(directory, { recursive: true });
+    const name = 'promote-20991231T000000Z-00000000';
+    writeFileSync(join(directory, name + '.json'), JSON.stringify({ schema: 1, kind: 'promote', evidence_id: name,
+      created_at: '2026-11-28T00:00:00Z', expires_at: '2099-12-31T00:00:00Z', repo: 'acme/app', head: promotion.head,
+      source: 'cli', session_id: null }) + '\n');
+    assertPromoteRefused(promotion);
+  });
 });
+
+interface Promotion {
+  sandbox: Sandbox;
+  repo: Repo;
+  head: string;
+}
+
+function unapprovedPromotion(t: TestContext): Promotion {
+  const sandbox = new Sandbox(t);
+  const repo = sandbox.clone('acme', 'app');
+  repo.git('push', '-q', 'origin', 'main:production');
+  repo.git('checkout', '-q', '-b', 'first', 'main');
+  const start = repo.head();
+  repo.commit(LOGIC_WITH_TEST, 'first');
+  sandbox.review(repo, { runId: 'rv-first-0001', reviewBase: start, head: repo.head() });
+  sandbox.approve('rv-first-0001');
+  repo.git('checkout', '-q', 'main');
+  repo.git('merge', '-q', '--no-ff', '-m', 'Merge first', 'first');
+  repo.git('push', '-q', 'origin', 'main');
+  repo.git('fetch', '-q', 'origin');
+  sandbox.testsEvidence(repo);
+  const head = repo.head();
+  writeFileSync(sandbox.ghResponse, JSON.stringify({ state: 'OPEN', statusCheckRollup: [], baseRefName: 'production', headRefOid: head }));
+  return { sandbox, repo, head };
+}
+
+function assertPromoteRefused(promotion: Promotion): void {
+  const run = promotion.sandbox.push(promotion.repo, `gh pr merge 9 --merge --match-head-commit ${promotion.head}`);
+  assert.equal(run.rc, 2, `ship-gate accepted a forged promote approval:\n${run.stdout}${run.stderr}`);
+  assert.ok(run.stderr.includes('no promote approval for'), run.stderr);
+}

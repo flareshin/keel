@@ -20,7 +20,7 @@ import { cliConfigDir, servedFilesRoot } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "./lib/evalkit/reviewcases.ts"
 import { gradeResult, suiteNumbers } from "./lib/evalkit/reviewgrade.ts"
-import type { RunGrade, SplitNumbers, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
+import type { RunGrade, SplitNumbers, StageNumbers, StageRecall, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
 import { BuildError, buildCaseRepo, lensPromptHash, reviewCommand, runFault, runReview } from "./lib/evalkit/reviewrun.ts"
 import type { ReviewRun } from "./lib/evalkit/reviewrun.ts"
 import { CLAUDE_BINARY, findOnPath } from "./lib/evalkit/runner.ts"
@@ -248,11 +248,18 @@ function printSummary(report: Report): void {
       `review-eval ${split}: recall ${floatText(part.recall)} (${part.hits}/${part.defect_runs}), noise ${floatText(part.noise_rate)} ` +
       `(${part.noisy_runs}/${part.clean_runs} clean runs), recall stdev ${floatText(part.recall_stdev)}\n`,
     )
+    process.stderr.write(`review-eval ${split} stages: ${describeStages(part.stages)}\n`)
   }
     process.stderr.write(
     `review-eval: case agreement ${floatText(numbers.case_agreement)}, headroom ${numbers.headroom ? "yes" : "none (train recall 1.0, noise 0)"}, ` +
     `faults ${report.faults.length}; raw: ${report.raw_dir}\n`,
   )
+}
+
+function describeStages(stages: StageNumbers): string {
+  const stage = (name: string, part: StageRecall, extra: string = "") => `${name} ${floatText(part.recall)} (${part.hits}/${part.defect_runs}${extra})`
+  return `${stage("raw", stages.raw, `, ${stages.raw.unmeasured_runs} unmeasured`)}, ${stage("verified", stages.verified)}, ${stage("blocking", stages.blocking)}; ` +
+    `lost at verification ${stages.lost_at_verification}, at report ${stages.lost_at_report}`
 }
 
 function regrade(rawDir: string, cases: ReviewCase[]): number {

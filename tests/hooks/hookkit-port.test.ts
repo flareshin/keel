@@ -20,7 +20,7 @@ import * as transcript from "../../hooks/lib/hookkit/transcript.ts";
 import { compareCodePoints } from "../../measure/lib/measurekit/json.ts";
 import { KEEL_HOME, Sandbox, withEnv } from "./helpers.ts";
 
-const FIRST_LINE = /^\[[A-Za-z0-9-]+\] (ship-gate|git-guard|report-gate|model-assign|env-preflight): \S/;
+const FIRST_LINE = /^\[[A-Za-z0-9-]+\] (ship-gate|git-guard|report-gate|model-assign|config-guard|env-preflight): \S/;
 const BULLET = /^- \[[A-Za-z0-9-]+\] \S/;
 const EMIT = join(import.meta.dirname, "protocol-emit.ts");
 

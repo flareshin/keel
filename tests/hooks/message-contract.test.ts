@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import {
-  basePayload, bash, ENV_PREFLIGHT, GIT_GUARD, HookSandbox, MODEL_ASSIGN, preToolUse, REPORT_GATE, SEEDED_RULE_IDS, SHIP_GATE, subagentStop,
+  basePayload, bash, CONFIG_GUARD, ENV_PREFLIGHT, GIT_GUARD, HookSandbox, MODEL_ASSIGN, preToolUse, REPORT_GATE, SEEDED_RULE_IDS, SHIP_GATE, subagentStop,
 } from "./helpers.ts";
 import { HANDBACK_TAIL } from "../../hooks/report-gate/report-gate.ts";
 import { DROP_COMMENTS } from "../../hooks/git-guard/git-guard.ts";
 import { CALL_ADVISOR } from "../../hooks/ship-gate/stop-advisor.ts";
 
-const FIRST_LINE = /^\[[A-Za-z0-9-]+\] (ship-gate|git-guard|report-gate|model-assign|env-preflight): \S/;
+const FIRST_LINE = /^\[[A-Za-z0-9-]+\] (ship-gate|git-guard|report-gate|model-assign|config-guard|env-preflight): \S/;
 const BULLET = /^- \[[A-Za-z0-9-]+\] \S/;
 const RUN_YOURSELF = "Run it yourself in your terminal: ";
 const ASK_USER = "Stop and ask the user.";
@@ -143,6 +143,15 @@ describe("MessageContractTest", () => {
     const result = sandbox.runHook(MODEL_ASSIGN, { payload });
     assert.equal(result.code, 2);
     assertDenyShape(result.stderr);
+  });
+
+  it("configGuard_deny_followsTheContract", () => {
+    const settings = sandbox.write(join(sandbox.root, "work", ".claude", "settings.json"), '{"disableAllHooks": true}');
+    const payload = { ...basePayload("ConfigChange", sandbox.root, "/dev/null", false), source: "project_settings", file_path: settings };
+    const result = sandbox.runHook(CONFIG_GUARD, { payload });
+    assert.equal(result.code, 2, result.stderr);
+    assertDenyShape(result.stderr);
+    assert.equal(messageLines(result.stderr).pop(), ASK_USER);
   });
 
   it("envPreflight_deny_followsTheContract", () => {

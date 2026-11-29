@@ -131,15 +131,15 @@ export function suiteNumbers(grades: RunGrade[]): SuiteNumbers {
 function splitNumbers(grades: RunGrade[]): SplitNumbers {
   const defect = grades.filter((grade) => !grade.case.isClean)
   const clean = grades.filter((grade) => grade.case.isClean)
-  const hits = defect.filter((grade) => grade.hit).length
   const noisy = clean.filter((grade) => grade.blocking > 0).length
   const blockingTotal = clean.reduce((total, grade) => total + grade.blocking, 0)
+  const stages = stageNumbers(defect)
   return {
-    defect_runs: defect.length, hits, recall: ratio(hits, defect.length),
+    ...stages.blocking,
     clean_runs: clean.length, noisy_runs: noisy, noise_rate: ratio(noisy, clean.length),
     blocking_per_clean_run: ratio(blockingTotal, clean.length),
     recall_stdev: recallStdev(defect),
-    stages: stageNumbers(defect),
+    stages,
   }
 }
 

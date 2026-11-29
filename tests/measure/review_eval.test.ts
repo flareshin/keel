@@ -277,13 +277,16 @@ describe("grade", () => {
       gradeResult(defect, 4, stagedResult({ refutedCount: 1 })),
       gradeResult(clean, 1, stagedResult({ refuted: [finding("calc.ts:6")] })),
     ]
-    assert.deepEqual(suiteNumbers(grades).train.stages, {
+    const train = suiteNumbers(grades).train
+    assert.deepEqual(train.stages, {
       raw: { defect_runs: 3, hits: 3, recall: 1, unmeasured_runs: 1 },
       verified: { defect_runs: 4, hits: 2, recall: 0.5 },
       blocking: { defect_runs: 4, hits: 1, recall: 0.25 },
       lost_at_verification: 1,
       lost_at_report: 1,
     })
+    assert.deepEqual(Object.keys(train).slice(0, 3), ["defect_runs", "hits", "recall"])
+    assert.deepEqual([train.defect_runs, train.hits, train.recall], [4, 1, 0.25])
   })
 
   it("suiteNumbers_recallNoiseVarianceAgreement", () => {

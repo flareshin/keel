@@ -209,7 +209,7 @@ function main(): number {
   let fires: FireLog;
   let violations: Violation[];
   try {
-    payload = parsePayload(raw);
+    payload = protocol.asBashCall(parsePayload(raw));
     fires = new FireLog(HOOK, getField(payload, "session_id") as string | null);
     violations = findViolations(payload);
   } catch (error) {

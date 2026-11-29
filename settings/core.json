@@ -24,7 +24,7 @@
         ]
       },
       {
-        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "matcher": "Bash|Edit|Write|NotebookEdit|mcp__terminal__run_in_terminal",
         "hooks": [
           {
             "type": "command",

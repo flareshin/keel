@@ -142,7 +142,7 @@ The gate recomputes risk from C; evidence never states it. Ambiguous → heavier
 
 ### 5.7a Threat model
 - Hooks stop an honest agent's mistakes and shortcuts written as commands normally are; an unattributable spelling is denied, not guessed (5.2).
-- An MCP tool reaches ship-gate only through its registered matcher ((g)): a server whose write tool has a name outside that list, and a call the Codex adapter makes (it guards only `Bash`, `Edit` and `Write`), are not gated; git-guard does not see `mcp__terminal__run_in_terminal`.
+- An MCP tool reaches ship-gate only through its registered matcher ((g)): a server whose write tool has a name outside that list, and a call the Codex adapter makes (it guards only `Bash`, `Edit` and `Write`), are not gated.
 - Deliberate evasion is out of scope: a parser over arbitrary shell cannot be complete. Accepted gaps: every spelling §10 removed; a program name or script built so the call spells no push or merge (`$(echo … | base64 -d)`, `bash p.sh`, a symlink); a main thread briefing a rubber-stamp reviewer (the gate cannot tell who authored a diff).
 - Final guard: branch protection on integration branches (required PR, review, status checks) binds every author; a gated repo without it has a gap in that repo, not in keel.
 
@@ -458,7 +458,7 @@ A fragment is a JSON object with only `hooks`, `permissions`, `env`, in Claude C
 |---|---|---|---|---|---|---|
 | ship-gate | PreToolUse | `Bash` | `node {{KEEL}}/hooks/ship-gate/ship-gate.ts` | 60 | 5.7 | `"onFailure":"block"` |
 | ship-gate | PreToolUse | `MCP_WRITE_MATCHER` (`hooks/ship-gate/mcp-writes.ts`): an anchored regex of the MCP write names in 5.2, `mcp__ccd_pr__set_auto_merge` and `mcp__terminal__run_in_terminal` | same | 60 (the Bash budget: the terminal tool runs the Bash merge path) | 5.7 | `"onFailure":"block"` |
-| git-guard | PreToolUse | `Bash\|Edit\|Write\|NotebookEdit` | `node {{KEEL}}/hooks/git-guard/git-guard.ts` | 10 | 5.7 | `"onFailure":"block"` |
+| git-guard | PreToolUse | `Bash\|Edit\|Write\|NotebookEdit\|mcp__terminal__run_in_terminal` | `node {{KEEL}}/hooks/git-guard/git-guard.ts` | 10 | 5.7 | `"onFailure":"block"` |
 | report-gate | PreToolUse | `SubagentHandback` | `node {{KEEL}}/hooks/report-gate/report-gate.ts` | 30 | 5.7 | fail open (ship-gate K1 already denies without evidence) |
 | report-gate | SubagentStop | — | same | 30 | 5.7 | fail open (SubagentStop ignores `onFailure`) |
 | model-assign | PreToolUse | `Agent\|Workflow` | `node {{KEEL}}/hooks/model-assign/model-assign.ts` | 10 | 5.7 | fail open |

@@ -1,8 +1,8 @@
 import { getField, isNonEmptyString } from "../lib/hookkit/fields.ts";
+import { TERMINAL_TOOL } from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import * as registry from "../../lib/evidence/registry.ts";
 
-export const TERMINAL_TOOL = "mcp__terminal__run_in_terminal";
 export const AUTO_MERGE_TOOL = "mcp__ccd_pr__set_auto_merge";
 
 const PULL_REQUEST_WRITE = "pull_request_write";

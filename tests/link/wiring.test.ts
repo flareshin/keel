@@ -224,7 +224,7 @@ describe("shipped settings", () => {
         entry.hooks.filter((hook) => hook.onFailure === "block").map((hook) => [entry.matcher, hook.command.slice(hook.command.lastIndexOf("/") + 1)]),
       )
       .sort()
-    assert.deepEqual(blocking, [["Bash", "ship-gate.ts"], ["Bash|Edit|Write|NotebookEdit", "git-guard.ts"], [MCP_WRITE_MATCHER, "ship-gate.ts"]].sort())
+    assert.deepEqual(blocking, [["Bash", "ship-gate.ts"], ["Bash|Edit|Write|NotebookEdit|mcp__terminal__run_in_terminal", "git-guard.ts"], [MCP_WRITE_MATCHER, "ship-gate.ts"]].sort())
   })
 
   it("shippedFragments_preloadTheCompileCacheInEveryNodeHook", () => {

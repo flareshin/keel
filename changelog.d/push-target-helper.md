@@ -1,0 +1,1 @@
+- push_destination: `pushTargets` builds the push targets once (a bare push is HEAD with no named refspec, otherwise one target per refspec); ship-gate and git-guard both use it instead of building the target shape themselves.

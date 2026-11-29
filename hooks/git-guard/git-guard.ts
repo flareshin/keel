@@ -27,9 +27,9 @@ import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
 import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
 import { pushRemoteMirror } from "../../lib/evidence/gitcmd.ts";
-import { mayLandOn } from "../../lib/evidence/push_destination.ts";
+import { mayLandOn, pushTargets } from "../../lib/evidence/push_destination.ts";
 import * as registry from "../../lib/evidence/registry.ts";
-import type { PushedRef } from "../../lib/evidence/push_destination.ts";
+import type { PushTarget } from "../../lib/evidence/push_destination.ts";
 import type { ConfigView } from "../../lib/evidence/gitcmd.ts";
 import { steps } from "../lib/hookkit/steps.ts";
 import type { Step } from "../lib/hookkit/steps.ts";
@@ -957,9 +957,8 @@ function isRunTimeWord(word: string): boolean {
 function leasedProtectedBranches(push: PushRequest, toplevel: string, repoKey: string | null, view: PushConfigView): string[] {
   const protectedNames = [...new Set(protectedBranches(repoKey))];
   if (view.routingDecidedAtRunTime) return protectedNames.sort(compareCodePoints);
-  const target = (spec: PushedRef) => ({ remote: push.remote, namesRefspecs: push.namesRefspecs, spec });
   return protectedNames
-    .filter((name) => push.targets.some((spec) => mayLandOn(toplevel, name, target(spec), view)))
+    .filter((name) => push.targets.some((target) => mayLandOn(toplevel, name, target, view)))
     .sort(compareCodePoints);
 }
 
@@ -1071,8 +1070,7 @@ function protectedBranches(repoKey: string | null): string[] {
 interface PushRequest {
   remote: string | null;
   sources: string[];
-  targets: PushedRef[];
-  namesRefspecs: boolean;
+  targets: PushTarget[];
   force: boolean;
   forceWithLease: boolean;
   wholeRepo: boolean;
@@ -1080,14 +1078,11 @@ interface PushRequest {
 
 export function readPush(args: readonly string[]): PushRequest {
   const { remote, refspecs, deletes, wholeRepo, force, forceWithLease } = interpretPush(args);
-  const named = deletes ? [] : refspecs.filter((spec) => spec.source !== "");
-  const targets = refspecs.length === 0 && !deletes ? [{ source: "HEAD", destination: null }]
-    : named.map(({ source, destination }) => ({ source, destination }));
+  const targets = deletes ? [] : pushTargets(remote, refspecs).filter((target) => target.spec.source !== "");
   return {
     remote,
-    sources: targets.map((spec) => spec.source),
+    sources: targets.map((target) => target.spec.source),
     targets,
-    namesRefspecs: refspecs.length > 0,
     force: force || refspecs.some((spec) => spec.forced),
     forceWithLease,
     wholeRepo,

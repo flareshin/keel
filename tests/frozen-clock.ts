@@ -21,6 +21,6 @@ function freezeClockAt(moment: number): void {
   globalThis.Date = FrozenDate as DateConstructor;
 }
 
-export function frozenClockEnv(moment: string): Record<string, string> {
-  return withNodePreload(new URL(import.meta.url), { [FROZEN_NOW_VARIABLE]: moment });
+export function frozenClockEnv(moment: string, inheritedNodeOptions?: string): Record<string, string> {
+  return withNodePreload(new URL(import.meta.url), { [FROZEN_NOW_VARIABLE]: moment }, inheritedNodeOptions);
 }

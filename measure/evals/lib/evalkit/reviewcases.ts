@@ -13,12 +13,15 @@ const BASE_DIR = "base"
 const CLEAN_LENS = "control"
 const REQUIRED_KEYS = ["lens", "must_find", "source", "split", "locations"]
 const OPTIONAL_KEYS = ["caller_skill", "requirement"]
+const MUST_MENTION_KEY = "must_mention"
 const CASE_ID = /^[a-z0-9-]+-\d+$/
 
 export interface Location {
   file: string
   line: number
 }
+
+export type KeywordGroups = readonly (readonly string[])[]
 
 export function describeLocation(location: Location): string {
   return `${location.file}:${location.line}`
@@ -32,8 +35,12 @@ export class ReviewCase {
   readonly directory: string
   readonly callerSkill: string | null
   readonly requirement: string | null
+  readonly mustMention: KeywordGroups | null
 
-  constructor(fields: { id: string; split: string; lens: string; locations: Location[]; directory: string; callerSkill: string | null; requirement: string | null }) {
+  constructor(fields: {
+    id: string; split: string; lens: string; locations: Location[]; directory: string
+    callerSkill: string | null; requirement: string | null; mustMention: KeywordGroups | null
+  }) {
     this.id = fields.id
     this.split = fields.split
     this.lens = fields.lens
@@ -41,6 +48,7 @@ export class ReviewCase {
     this.directory = fields.directory
     this.callerSkill = fields.callerSkill
     this.requirement = fields.requirement
+    this.mustMention = fields.mustMention
   }
 
   get isClean(): boolean {
@@ -88,10 +96,13 @@ function readCase(name: string, directory: string): ReviewCase {
   if ((expect["lens"] === CLEAN_LENS) !== (locations.length === 0)) {
     throw new CaseError(`${directory}: a ${CLEAN_LENS} case has no locations and every other case has at least one`)
   }
+  const mustMention = MUST_MENTION_KEY in expect ? toKeywordGroups(directory, expect[MUST_MENTION_KEY] as JsonValue) : null
+  if (mustMention !== null && expect["lens"] === CLEAN_LENS) throw new CaseError(`${directory}: a ${CLEAN_LENS} case has no ${MUST_MENTION_KEY}`)
   return new ReviewCase({
     id: name, split, lens: expect["lens"] as string, locations, directory,
     callerSkill: (expect["caller_skill"] as string | undefined) ?? null,
     requirement: (expect["requirement"] as string | undefined) ?? null,
+    mustMention,
   })
 }
 
@@ -105,7 +116,7 @@ function readExpect(expectPath: string): JsonObject {
   }
   if (!isJsonObject(expect)) throw new CaseError(`${expectPath} is not a JSON object`)
   const missing = REQUIRED_KEYS.filter((key) => !(key in expect))
-  const unknown = Object.keys(expect).filter((key) => !REQUIRED_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key)).sort()
+  const unknown = Object.keys(expect).filter((key) => !REQUIRED_KEYS.includes(key) && !OPTIONAL_KEYS.includes(key) && key !== MUST_MENTION_KEY).sort()
   if (missing.length > 0 || unknown.length > 0) throw new CaseError(`${expectPath}: missing ${JSON.stringify(missing)}, unknown ${JSON.stringify(unknown)}`)
   if (!Array.isArray(expect["locations"])) throw new CaseError(`${expectPath}: locations is a list`)
   for (const key of OPTIONAL_KEYS) {
@@ -125,4 +136,13 @@ function toLocation(directory: string, item: JsonValue): Location {
   const file = (item as JsonObject)["file"] as string
   if (file.startsWith("/") || file.split("/").includes("..")) throw new CaseError(`${directory}: location file ${JSON.stringify(file)} must be relative to the repo root`)
   return { file, line: Number((item as JsonObject)["line"]) }
+}
+
+function toKeywordGroups(directory: string, value: JsonValue): KeywordGroups {
+  const isKeyword = (keyword: JsonValue) => typeof keyword === "string" && keyword.trim() !== ""
+  const isGroup = (group: JsonValue) => Array.isArray(group) && group.length > 0 && group.every(isKeyword)
+  if (!(Array.isArray(value) && value.length > 0 && value.every(isGroup))) {
+    throw new CaseError(`${directory}: ${MUST_MENTION_KEY} is a non-empty list of non-empty keyword lists, got ${JSON.stringify(value)}`)
+  }
+  return value as string[][]
 }

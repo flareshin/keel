@@ -357,7 +357,7 @@ export function show(repoPath: string, rootRunId: string | null): JsonObject {
     chains.push({
       root_run_id: chain.rootRunId, head_evidence_id: head.evidence_id, verdict: head.verdict,
       review_kind: head.review_kind, paths: chain.reviewed.size,
-      approved: verify.boundEvidence('approval', chain.rootRunId, repoKey, head.evidence_id) !== null,
+      approved: verify.boundApproval(chain, repoKey) !== null,
       acked: verify.boundEvidence('ack', chain.rootRunId, repoKey, head.evidence_id) !== null,
     });
   }

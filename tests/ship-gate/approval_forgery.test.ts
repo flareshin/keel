@@ -213,6 +213,14 @@ describe('ApprovalForgeryTest', () => {
     assertPromoteRefused(promotion);
   });
 
+  test('forgery_isRefused_whenAGenuinePromoteForAnEarlierHeadOfTheSameRepoIsReused', (t) => {
+    const promotion = unapprovedPromotion(t);
+    const earlier = promotion.repo.git('rev-parse', promotion.head + '^1').trim();
+    const approved = promotion.sandbox.keel(['approve', '--promote', 'acme/app', earlier]);
+    assert.equal(approved.rc, 0, approved.stderr);
+    assertPromoteRefused(promotion);
+  });
+
   test('forgery_isRefused_whenAPromoteApprovalFileIsWrittenDirectly', (t) => {
     const promotion = unapprovedPromotion(t);
     const directory = join(promotion.sandbox.data, 'state', 'keel', 'evidence', 'promote', 'acme__app');

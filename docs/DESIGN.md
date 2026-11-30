@@ -144,7 +144,7 @@ The gate recomputes risk from C; evidence never states it. Ambiguous → heavier
 
 ### 5.7a Threat model
 - Hooks stop an honest agent's mistakes and shortcuts written as commands normally are; an unattributable spelling is denied, not guessed (5.2).
-- An MCP tool reaches ship-gate only through its registered matcher ((g)): a server whose write tool has a name outside that list, and a call the Codex adapter makes (it guards only `Bash`, `Edit` and `Write`), are not gated.
+- An MCP tool reaches ship-gate only through its registered matcher ((g)): a server whose write tool has a name outside that list is not gated. The Codex adapter registers a second PreToolUse group on the git-hosting write pattern and sends those calls to ship-gate alone; the auto-merge and terminal-panel tools exist only in Claude Code and are not in that group. Codex's matcher and MCP tool naming were read from its source at rust-v0.164.0, not observed in a live run, and an install made before this change keeps the old hooks.json until `codex/bin/link --write` is rerun.
 - Deliberate evasion is out of scope: a parser over arbitrary shell cannot be complete. Accepted gaps: every spelling §10 removed; a program name or script built so the call spells no push or merge (`$(echo … | base64 -d)`, `bash p.sh`, a symlink); a main thread briefing a rubber-stamp reviewer (the gate cannot tell who authored a diff).
 - Final guard: branch protection on integration branches (required PR, review, status checks) binds every author; a gated repo without it has a gap in that repo, not in keel.
 

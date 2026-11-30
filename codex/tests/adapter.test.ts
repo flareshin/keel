@@ -88,7 +88,7 @@ describe("installation", () => {
     const source = join(home, name);
     mkdirSync(source);
     for (const file of ["PRINCIPLES.md", "package.json"]) cpSync(join(KEEL, file), join(source, file));
-    for (const directory of ["skills", "codex", "hooks/lib", "measure/lib/measurekit"]) {
+    for (const directory of ["skills", "codex", "hooks/lib", "hooks/ship-gate", "lib/evidence", "measure/lib/measurekit"]) {
       cpSync(join(KEEL, directory), join(source, directory), { recursive: true, dereference: true, filter: (path) => !path.includes("__pycache__") });
     }
     return source;
@@ -1062,6 +1062,24 @@ describe("guard", () => {
       return { returncode: 0, stdout: "", stderr: "" };
     });
     assert.deepEqual(seen, ['{"tool_name":"Bash","note":"\\u00e9\\ud83d\\ude00\\u007f\\ud800"}']);
+  });
+
+  it("sends a git-hosting MCP write to ship-gate alone, as the Claude Code registration does", () => {
+    const call = payload("mcp__github__merge_pull_request", { owner: "acme", repo: "app", pullNumber: 7 });
+    assert.deepEqual(normalize(call), [call]);
+    const guards: string[] = [];
+    const result = runHook(() => Buffer.from(JSON.stringify(call)), (command) => {
+      guards.push(command[1] as string);
+      return { returncode: 0, stdout: "", stderr: "" };
+    });
+    assert.deepEqual(result, { code: 0, stdout: "", stderr: "" });
+    assert.deepEqual(guards, [join(KEEL, "hooks/ship-gate/ship-gate.ts")]);
+  });
+
+  it("still refuses an MCP tool that is not a git-hosting write", () => {
+    for (const name of ["mcp__notion__search", "mcp__github__get_pull_request", "mcp__terminal__run_in_terminal"]) {
+      assert.throws(() => normalize(payload(name, {})), (error: unknown) => error instanceof Refusal && error.message === `unsupported guarded tool: ${name}`, name);
+    }
   });
 
   it("test_hookMain_deniesWithTheGuardPrefix_onMalformedJson", () => {

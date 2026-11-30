@@ -54,7 +54,7 @@ execution depends on the installed runtime and trust settings.
 | --- | --- |
 | Charter and owner preferences | Generated user `AGENTS.md`: shared PRINCIPLES.md + optional PERSONAL.md + Codex runtime guidance |
 | Skills | Core, overlay and Codex skill folders linked into `~/.agents/skills` |
-| Tool guards | Codex PreToolUse → `codex/hooks/pre-tool-use.ts` → existing git-guard and ship-gate hooks |
+| Tool guards | Codex PreToolUse → `codex/hooks/pre-tool-use.ts` → existing git-guard and ship-gate hooks; a git-hosting MCP write (merge, push, ref move) → ship-gate alone |
 | Patch edits | Each add/update/delete/move becomes a Write-shaped guard input; added text is scanned |
 | Test evidence | Existing `bin/keel test -- <command>` with explicit shared runtime paths |
 | Independent review | `$keel-review` with a fresh context or supported `codex review` invocation |

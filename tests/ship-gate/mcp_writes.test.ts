@@ -1,14 +1,19 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { MCP_WRITE_MATCHER } from '../../hooks/ship-gate/mcp-writes.ts';
+import { AUTO_MERGE_TOOL, GIT_HOSTING_WRITE_MATCHER, MCP_WRITE_MATCHER } from '../../hooks/ship-gate/mcp-writes.ts';
+import { TERMINAL_TOOL } from '../../hooks/lib/hookkit/protocol.ts';
+import { buildFiles } from '../../codex/lib/install.ts';
 import { KEEL_HOME, Sandbox } from './helpers.ts';
 
 const GATED_AND_LIB = ['acme/app\tcode\tmain\tacme\trequired', 'acme/lib\toff\tmain\t-\tnone'];
 const ONLY_LIB = ['acme/lib\toff\tmain\t-\tnone'];
 const PLUGIN_ROOT = '${CLAUDE_PLUGIN_ROOT}';
+const CODEX_HOOK = join(KEEL_HOME, 'codex', 'hooks', 'pre-tool-use.ts');
+const CODEX_SHELL_AND_EDIT_MATCHER = 'Bash|apply_patch|Edit|Write';
 
 function toolNames(expect: string): string[] {
   const rows = readFileSync(join(KEEL_HOME, 'tests', 'fixtures', 'mcp-tool-names.tsv'), 'utf8').trimEnd().split('\n').slice(1);
@@ -243,5 +248,57 @@ describe('McpTerminalTest', () => {
     const sandbox = gatedSandbox(t);
     const repo = sandbox.clone('acme', 'app');
     assert.equal(sandbox.hook(mcpPayload(sandbox, 'mcp__terminal__run_in_terminal', { command: 'npm run dev', cwd: repo.path })).rc, 0);
+  });
+});
+
+describe('CodexMcpWriteTest', () => {
+  function codexPreToolUse(): Array<{ matcher: string; hooks: Array<Record<string, unknown>> }> {
+    const files = buildFiles('/codex', '/overlay', '/data', '/agents');
+    const hooks = JSON.parse(String(files.get('/codex/hooks.json')!.content));
+    return hooks.hooks.PreToolUse;
+  }
+
+  function runCodexHook(sandbox: Sandbox, payload: unknown): { rc: number; stdout: string; stderr: string } {
+    const completed = spawnSync(process.execPath, [CODEX_HOOK], { input: JSON.stringify(payload), encoding: 'utf8', env: sandbox.env });
+    return { rc: completed.status ?? -1, stdout: completed.stdout, stderr: completed.stderr };
+  }
+
+  function codexDecision(run: { stdout: string }): Record<string, string> | null {
+    return run.stdout.trim() === '' ? null : JSON.parse(run.stdout).hookSpecificOutput;
+  }
+
+  test('theCodexHooksFile_registersTheAdapterOnTheGitHostingWriteMatcher_beside_theShellAndEditGroup', () => {
+    const groups = codexPreToolUse();
+    assert.deepEqual(groups.map((group) => group.matcher), [CODEX_SHELL_AND_EDIT_MATCHER, GIT_HOSTING_WRITE_MATCHER]);
+    assert.deepEqual(groups[1]!.hooks, groups[0]!.hooks);
+  });
+
+  test('everyGitHostingWriteInTheFixture_matchesTheCodexMatcher_andNoOtherToolDoes', () => {
+    const claudeOnly = [AUTO_MERGE_TOOL, TERMINAL_TOOL];
+    assert.deepEqual(toolNames('gate').filter((name) => !matchesLikeClaudeCode(GIT_HOSTING_WRITE_MATCHER, name)), claudeOnly);
+    assert.deepEqual(toolNames('pass').filter((name) => matchesLikeClaudeCode(GIT_HOSTING_WRITE_MATCHER, name)), []);
+  });
+
+  test('aMergeOfAGatedRepoThroughCodex_isDenied_byShipGate', (t) => {
+    const sandbox = gatedSandbox(t);
+    const run = runCodexHook(sandbox, mcpPayload(sandbox, 'mcp__github__merge_pull_request', { owner: 'acme', repo: 'app', pullNumber: 7 }));
+    assert.equal(run.rc, 0, run.stderr);
+    const decision = codexDecision(run);
+    assert.equal(decision?.['permissionDecision'], 'deny', run.stdout);
+    assert.ok(decision!['permissionDecisionReason']!.startsWith('keel Codex guard: [F-irreversible] ship-gate: '), run.stdout);
+    assert.ok(decision!['permissionDecisionReason']!.includes('gh pr merge 7 --repo acme/app --merge'), run.stdout);
+  });
+
+  test('aWriteToAnUngatedRepoThroughCodex_passes_evenWhenCwdIsTheHomeHoldingTheSessionRecords', (t) => {
+    const sandbox = gatedSandbox(t, ONLY_LIB);
+    const run = runCodexHook(sandbox, mcpPayload(sandbox, 'mcp__github__push_files', { owner: 'acme', repo: 'lib' }, sandbox.home));
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(codexDecision(run), null, run.stdout);
+  });
+
+  test('anMcpWriteThroughCodexWhoseArgumentsAreNotAnObject_isDenied', (t) => {
+    const sandbox = gatedSandbox(t, ONLY_LIB);
+    const run = runCodexHook(sandbox, { ...mcpPayload(sandbox, 'mcp__github__push_files', {}), tool_input: 'not json' });
+    assert.equal(codexDecision(run)?.['permissionDecision'], 'deny', run.stdout);
   });
 });

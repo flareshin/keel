@@ -18,7 +18,9 @@ const GIT_HOSTING_WRITE = new RegExp(`^mcp__.+__(?:.+_)?(?:${GIT_HOSTING_WRITES.
 
 const SPELLED_HOSTING_WRITE = new RegExp(`mcp__\\S*?__(?:\\S*_)?(?:${GIT_HOSTING_WRITES.join("|")})(?![A-Za-z0-9_])`);
 
-export const MCP_WRITE_MATCHER = `${GIT_HOSTING_WRITE.source}|^${AUTO_MERGE_TOOL}$|^${TERMINAL_TOOL}$`;
+export const GIT_HOSTING_WRITE_MATCHER = GIT_HOSTING_WRITE.source;
+
+export const MCP_WRITE_MATCHER = `${GIT_HOSTING_WRITE_MATCHER}|^${AUTO_MERGE_TOOL}$|^${TERMINAL_TOOL}$`;
 
 const GH_MERGE_METHODS: ReadonlySet<string> = new Set(["merge", "squash", "rebase"]);
 const GITHUB_MCP_DEFAULT_METHOD = "merge";

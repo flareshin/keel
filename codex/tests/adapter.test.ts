@@ -1082,6 +1082,11 @@ describe("guard", () => {
     }
   });
 
+  it("refuses a git-hosting write name that arrives as a non-string tool_name", () => {
+    const name = ["mcp__github__merge_pull_request"];
+    assert.throws(() => normalize({ ...payload("Bash", {}), tool_name: name }), (error: unknown) => error instanceof Refusal && error.message === `unsupported guarded tool: ${JSON.stringify(name)}`);
+  });
+
   it("test_hookMain_deniesWithTheGuardPrefix_onMalformedJson", () => {
     const result = runHook(() => Buffer.from("{bad"));
     assert.equal(result.code, 0);

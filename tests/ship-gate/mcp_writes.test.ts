@@ -279,6 +279,11 @@ describe('CodexMcpWriteTest', () => {
     assert.deepEqual(toolNames('pass').filter((name) => matchesLikeClaudeCode(GIT_HOSTING_WRITE_MATCHER, name)), []);
   });
 
+  test('theCodexMatchers_stayInsideWhatRustRegexAndTheExactListAccept', () => {
+    assert.doesNotMatch(GIT_HOSTING_WRITE_MATCHER, /\(\?[=!<]|\\[1-9]|\\k</);
+    assert.match(CODEX_SHELL_AND_EDIT_MATCHER, /^[A-Za-z0-9_|]+$/);
+  });
+
   test('aMergeOfAGatedRepoThroughCodex_isDenied_byShipGate', (t) => {
     const sandbox = gatedSandbox(t);
     const run = runCodexHook(sandbox, mcpPayload(sandbox, 'mcp__github__merge_pull_request', { owner: 'acme', repo: 'app', pullNumber: 7 }));

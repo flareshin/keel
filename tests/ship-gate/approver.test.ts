@@ -13,6 +13,9 @@ after(() => rmSync(directory, { recursive: true, force: true }));
 
 const ROOT_OWNED_FILE = '/private/etc/hosts';
 const ROOT_OWNED_EXECUTABLE = '/usr/bin/true';
+const ROOT_OWNED_SILENT_FAILURE = '/usr/bin/false';
+const ROOT_OWNED_LISTER = '/bin/ls';
+const ROOT_OWNED_ECHO = '/bin/echo';
 const THROUGH_ROOT_OWNED_SYMLINK = '/etc/hosts';
 const ROOT_OWNED_WORLD_WRITABLE = '/private/tmp';
 const evidence: Evidence = { schema: 1, kind: 'approval', evidence_id: 'approval-1', created_at: '2026-11-28T00:00:00Z',
@@ -27,11 +30,19 @@ function userAnchor(name: string, publicKey: string): string {
 }
 
 function assertRefusedAsNotInstalled(installed: Approver, anchor: string): void {
+  assertSigningFails(installed, `is not installed under ${anchor}`);
+}
+
+function assertSigningFails(installed: Approver, message: string): void {
+  fromATerminal(() => assert.throws(() => installed.sign('{}'),
+    (error: unknown) => error instanceof SigningFailed && error.message.includes(message)));
+}
+
+function fromATerminal<T>(run: () => T): T {
   const terminal = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
   Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
   try {
-    assert.throws(() => installed.sign('{}'),
-      (error: unknown) => error instanceof SigningFailed && error.message.includes(`is not installed under ${anchor}`));
+    return run();
   } finally {
     if (terminal) Object.defineProperty(process.stdin, 'isTTY', terminal);
     else delete (process.stdin as { isTTY?: boolean }).isTTY;
@@ -124,6 +135,26 @@ describe('approver.seal', () => {
   test('refusesToSignWhenOnlyTheSignerIsUserOwned', () => {
     const anchor = userAnchor('user-signer', keyApprover().ownPublicKey);
     assertRefusedAsNotInstalled(installedApprover(ROOT_OWNED_FILE, join(anchor, 'keel-approve-signer')), anchor);
+  });
+
+  test('reportsTheExitStatusWhenTheSignerFailsSilently', () => {
+    assertSigningFails(installedApprover(ROOT_OWNED_FILE, ROOT_OWNED_SILENT_FAILURE), 'the signer exited with 1');
+  });
+
+  test('reportsTheSignerErrorOutputWhenItFails', () => {
+    assertSigningFails(installedApprover(ROOT_OWNED_FILE, ROOT_OWNED_LISTER), 'sign: No such file or directory');
+  });
+
+  test('returnsTheSignerOutputTrimmedAsTheSignature', () => {
+    assert.equal(fromATerminal(() => installedApprover(ROOT_OWNED_FILE, ROOT_OWNED_ECHO).sign('{}')), 'sign');
+  });
+
+  test('refusesEverySealWhenThePublicKeyIsNotAKey', () => {
+    const approver = keyApprover();
+    useApprover({ publicKey: () => approver.ownPublicKey, sign: approver.sign });
+    const sealed = seal(evidence);
+    useApprover({ publicKey: () => 'not a key', sign: approver.sign });
+    assert.equal(isSealed(sealed), false);
   });
 
   test('refusesEverySealWhenNoPublicKeyIsInstalled', () => {

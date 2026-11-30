@@ -193,6 +193,7 @@ describe('ApprovalForgeryTest', () => {
     writeFileSync(reviewPath, JSON.stringify(review) + '\n');
     const run = merge(feature);
     assert.equal(run.rc, 2, `ship-gate accepted a review rewritten under a genuine approval:\n${run.stdout}${run.stderr}`);
+    assert.ok(run.stderr.includes(NO_APPROVAL), run.stderr);
   });
 
   test('forgery_isRefused_whenAPromoteApprovalIsWrittenThroughTheWriter', (t) => {

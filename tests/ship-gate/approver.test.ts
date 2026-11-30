@@ -13,9 +13,8 @@ after(() => rmSync(directory, { recursive: true, force: true }));
 
 const ROOT_OWNED_FILE = '/private/etc/hosts';
 const ROOT_OWNED_EXECUTABLE = '/usr/bin/true';
-const ROOT_OWNED_SILENT_FAILURE = '/usr/bin/false';
-const ROOT_OWNED_LISTER = '/bin/ls';
-const ROOT_OWNED_ECHO = '/bin/echo';
+const STDIN_MATCHER = '/usr/bin/grep';
+const STDIN_RUNNER = '/usr/bin/xargs';
 const THROUGH_ROOT_OWNED_SYMLINK = '/etc/hosts';
 const ROOT_OWNED_WORLD_WRITABLE = '/private/tmp';
 const evidence: Evidence = { schema: 1, kind: 'approval', evidence_id: 'approval-1', created_at: '2026-11-28T00:00:00Z',
@@ -138,15 +137,15 @@ describe('approver.seal', () => {
   });
 
   test('reportsTheExitStatusWhenTheSignerFailsSilently', () => {
-    assertSigningFails(installedApprover(ROOT_OWNED_FILE, ROOT_OWNED_SILENT_FAILURE), 'the signer exited with 1');
+    assertSigningFails(installedApprover(ROOT_OWNED_FILE, STDIN_MATCHER), 'the signer exited with 1');
   });
 
   test('reportsTheSignerErrorOutputWhenItFails', () => {
-    assertSigningFails(installedApprover(ROOT_OWNED_FILE, ROOT_OWNED_LISTER), 'sign: No such file or directory');
+    assertSigningFails(installedApprover(ROOT_OWNED_FILE, STDIN_RUNNER), 'xargs: sign: No such file or directory');
   });
 
   test('returnsTheSignerOutputTrimmedAsTheSignature', () => {
-    assert.equal(fromATerminal(() => installedApprover(ROOT_OWNED_FILE, ROOT_OWNED_ECHO).sign('{}')), 'sign');
+    assert.equal(fromATerminal(() => installedApprover(ROOT_OWNED_FILE, STDIN_MATCHER).sign(' {"sign":1} \n')), '{"sign":1}');
   });
 
   test('refusesEverySealWhenThePublicKeyIsNotAKey', () => {

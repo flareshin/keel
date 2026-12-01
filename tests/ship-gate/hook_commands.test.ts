@@ -423,6 +423,12 @@ describe('CommandParsingTest', () => {
     assert.equal(mergeTargetKey(byNumber), null);
   });
 
+  test('mergeTargetKey_takesThePullUrlRepo_overRepoFlagAndGhRepo_asGhDoes', () => {
+    assert.equal(mergeTargetKey(onlyMerge('gh pr merge https://github.com/acme/notes/pull/7 --repo acme/app')), 'acme/notes');
+    assert.equal(mergeTargetKey(onlyMerge('GH_REPO=acme/app gh pr merge https://github.com/acme/notes/pull/7')), 'acme/notes');
+    assert.equal(mergeTargetKey(onlyMerge('GH_REPO=acme/notes gh pr merge 7 --repo acme/app')), 'acme/app');
+  });
+
   test('parseMerge_readsEqualsForm_whenMatchHeadUsesEquals', () => {
     const merge = onlyMerge('gh pr merge --match-head-commit=abc123');
     assert.deepEqual([merge.selector, merge.matchHead], [null, 'abc123']);

@@ -1,0 +1,1 @@
+- ship-gate: a `gh pr merge` that gives a PR URL is judged against the URL's repo even when `--repo` or `GH_REPO` names another, since gh merges the URL's PR; `gh pr merge <gated repo URL> --repo <off repo>` is no longer let through.

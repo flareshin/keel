@@ -262,6 +262,13 @@ describe('MergeScenarioTest', () => {
     }
   });
 
+  test('merge_denies_whenPullUrlNamesGatedRepo_andRepoFlagOrGhRepoNamesTheOffClone', (t) => {
+    const sandbox = new Sandbox(t, OFF_NOTES_REGISTRY);
+    const notes = sandbox.clone('acme', 'notes');
+    assertForeignMergeDenied(sandbox, notes, 'gh pr merge https://github.com/acme/app/pull/7 --repo acme/notes --squash');
+    assertForeignMergeDenied(sandbox, notes, 'GH_REPO=acme/notes gh pr merge https://github.com/acme/app/pull/7 --squash');
+  });
+
   test('merge_denies_whenGhRepoEnvNamesGatedRepoFromOffClone', (t) => {
     const sandbox = new Sandbox(t, OFF_NOTES_REGISTRY);
     const notes = sandbox.clone('acme', 'notes');

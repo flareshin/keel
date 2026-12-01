@@ -978,7 +978,7 @@ function judgedKey(keys: string[], ownKey: string | null): string {
 
 function repoNamingSources(merge: Merge): Array<[source: string, name: string | null]> {
   const pullUrl = parsePullRequestUrl(merge.selector ?? "");
-  return [["--repo", merge.repoFlag], ["GH_REPO", merge.repoEnv], ["the PR URL", pullUrl && pullUrl.repo]];
+  return [["the PR URL", pullUrl && pullUrl.repo], ["--repo", merge.repoFlag], ["GH_REPO", merge.repoEnv]];
 }
 
 export function mergeTargetKey(merge: Merge): string | null {

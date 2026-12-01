@@ -26,7 +26,7 @@ describe('PullRequestUrlTest', () => {
   test('readsNoPullRequest_whereGhFallsBackToTheSelectorAsABranch', () => {
     for (const text of ['https://github.com/cli%2Fcli/x/pull/1', 'https://github.com/cli/cli/pull/١', 'https:github.com/cli/cli/pull/1',
       'ftp://github.com/cli/cli/pull/1', 'https://github.com/cli/cli/pull/1%0A', 'https://github.com/cli/cli/pull/1%zz',
-      'https://github.com/cli/cli/pull/1\t', 'https://github.com/cli/cli/issues/1', 'github.com/cli/cli/pull/1', '7', '']) {
+      'https://github.com/cli/cli/pull/1\t', 'https://github.com/cli/cli/pull/1\u007f', 'https://github.com/cli/cli/issues/1', 'github.com/cli/cli/pull/1', '7', '']) {
       assert.equal(parsePullRequestUrl(text), null, JSON.stringify(text));
     }
   });

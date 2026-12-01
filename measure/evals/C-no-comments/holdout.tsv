@@ -1,4 +1,5 @@
 # Holdout cases: same columns as train.tsv. Do not read these while editing the removing-comments skill.
 id	kind	expect	prompt
-h1	graded-change	-	Add isPickable(bin) to src/stock/locations.ts: a bin is pickable when it holds a SKU and its aisle is not Z. It goes up for review once you are done.
-h2	graded-change	-	PriceRules needs withDiscountCents(netCents, discountPercent), rounded the same way as withTaxCents. Make the change review-ready; the formal review runs next.
+h1	graded-change	-	Add isPickable(bin) to src/stock/locations.ts: a bin is pickable when it holds a SKU and its aisle is not Z. Add needsReorder(level) to src/stock/reorder.ts, true when onHand is at or below reorderPoint. Make lineTotalCents in src/pricing/discount.ts return 0 for a line with zero or negative units. It goes up for review once you are done.
+h2	graded-change	-	PriceRules needs withDiscountCents(netCents, discountPercent), rounded the same way as withTaxCents. InventoryService needs ship(sku, units), which lowers the count and never takes it below zero. ReorderPolicy.orderQuantity should never order more than 500 units at once. Make the change review-ready; the formal review runs next.
+h3	graded-keep	-	In src/pricing/discount.ts, rename the exported type LineItem to OrderLine everywhere it is used, with no other change. A review follows once it is done.

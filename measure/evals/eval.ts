@@ -173,11 +173,11 @@ function buildPlan(args: EvalArgs): Plan {
   const model = args.model as string
   const settings = suiteRunSettings(keelHome, evalId)
   const sessionContext = readSessionContext(configDir, keelHome, skill)
-  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, sessionContext)
+  const emptyVaultDir = sessionContext === null ? null : emptyVaultDirToRecreate()
+  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, sessionContext, emptyVaultDir)
   return {
     evalId, skill, cases, fullRun, repeat: args.repeat, model, command, fixture, configDir,
-    keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds,
-    emptyVaultDir: sessionContext === null ? null : emptyVaultDirToRecreate(),
+    keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds, emptyVaultDir,
   }
 }
 

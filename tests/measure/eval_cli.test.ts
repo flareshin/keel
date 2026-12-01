@@ -106,6 +106,30 @@ describe("eval cli", () => {
     assert.equal(fs.existsSync(path.join(box.root, "tmp", "keel-eval-empty-vault")), false)
   })
 
+  it("dryRun_grantsTheSessionReadAccessToTheEmptyVaultWithAddDir_beforeTheNextFlag_whenTheOverlayDeclaresTheVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.equal(completed.status, 0, completed.stderr)
+    const command: string[] = report.command
+    const addDir = command.indexOf("--add-dir")
+    assert.deepEqual(command.slice(addDir, addDir + 3), ["--add-dir", path.join(box.root, "tmp", "keel-eval-empty-vault"), "--max-turns"])
+    assert.equal(command.filter((arg) => arg === "--add-dir").length, 1)
+  })
+
+  it("dryRun_passesNoAddDir_whenTheOverlayDeclaresNoVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.equal(report.command.includes("--add-dir"), false, report.command.join(" "))
+  })
+
   it("usageError_beforeAnyRun_whenThePrinciplesTheHookWouldInjectCannotBeRead", () => {
     box.installKeelPlugin()
     fs.mkdirSync(path.join(box.overlay, "PERSONAL.md"))

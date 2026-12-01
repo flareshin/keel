@@ -10,6 +10,7 @@ import { carriesFindings, logBlockingFindings } from './findings.ts';
 import * as gitcmd from './gitcmd.ts';
 import { isBlankEitherWay, isWhitespaceBothWays } from './text.ts';
 import * as registry from './registry.ts';
+import { logReviewScore } from './scores.ts';
 import * as store from './store.ts';
 import type { ReviewEvidence } from './store.ts';
 
@@ -74,8 +75,12 @@ export function writeReview(request: JsonObject): JsonObject {
   };
   const evidence = store.write('review', body, repoKey);
   const written = { evidence_id: evidence.evidence_id, repo: repoKey, paths: paths.length };
-  if (report === null || !carriesFindings(verdict)) return written;
-  return { ...written, ...findingsLogged(report, {
+  if (report === null) return written;
+  const scored = { ...written, ...scoreLogged(report, {
+    evidenceId: evidence.evidence_id, repo: repoKey, rootRunId: claim['root_run_id'], runId: claim['run_id'], verdict, paths: paths.length,
+  }) };
+  if (!carriesFindings(verdict)) return scored;
+  return { ...scored, ...findingsLogged(report, {
     evidenceId: evidence.evidence_id, repo: repoKey, repoRoot, claimedRepoRoot: claim['repo_root'],
     rootRunId: claim['root_run_id'], runId: claim['run_id'],
   }) };
@@ -85,6 +90,15 @@ function validatedReport(report: unknown): string | null {
   if (report === undefined) return null;
   if (typeof report !== 'string') throw new Usage('report must be a string when present');
   return report;
+}
+
+function scoreLogged(report: string, review: Parameters<typeof logReviewScore>[1]): JsonObject {
+  try {
+    return { score: logReviewScore(report, review)?.value ?? null };
+  } catch (error) {
+    if (!isSystemError(error)) throw error;
+    return { score_error: `${error.name}: ${error.message}` };
+  }
 }
 
 function findingsLogged(report: string, review: Parameters<typeof logBlockingFindings>[1]): JsonObject {

@@ -959,3 +959,49 @@ describe('KeelHomeCommandTest', () => {
     assert.equal(run.rc, 2);
   });
 });
+
+function scoresLog(sandbox: Sandbox): any[] {
+  const path = join(sandbox.data, 'logs', 'keel-review-scores.jsonl');
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+}
+
+describe('ScoreLogTest', () => {
+  test('writeReview_logsTheScoreAndItsCounts_whenTheReportCarriesAScoreLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = 'VERDICT: PASS\n\nScore: 87/100 for the new code (high 0, medium 1, low 1; score v1, root review)\n\nMerge-blocking: none';
+    const run = writeWithReport(sandbox, repo, 'PASS', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.score, 87);
+    const logged = scoresLog(sandbox).map((r) => [r.evidence_id, r.repo, r.run_id, r.verdict, r.paths, r.score, r.high, r.medium, r.low, r.score_version, r.round]);
+    assert.deepEqual(logged, [[run.json.evidence_id, 'acme/app', 'rv-root-0001', 'PASS', 2, 87, 0, 1, 1, 1, 'root']]);
+  });
+
+  test('writeReview_logsANullScore_whenTheReviewWasIncomplete', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = 'VERDICT: NEEDS_FIXES\n\nScore: n/a (the review is incomplete; score v1, delta review)\n\nMerge-blocking: none';
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.deepEqual(scoresLog(sandbox).map((r) => [r.score, r.high, r.round]), [[null, null, 'delta']]);
+  });
+
+  test('writeReview_logsNoScore_whenTheReportHasNoScoreLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = writeWithReport(sandbox, repo, 'PASS', 'VERDICT: PASS\n\nMerge-blocking: none');
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.score, null);
+    assert.deepEqual(scoresLog(sandbox), []);
+  });
+
+  test('writeReview_logsTheScoreOnce_whenTheSameReviewIsWrittenTwice', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = 'VERDICT: PASS\n\nScore: 100/100 for the new code (high 0, medium 0, low 0; score v1, root review)';
+    assert.equal(writeWithReport(sandbox, repo, 'PASS', report).rc, 0);
+    assert.equal(writeWithReport(sandbox, repo, 'PASS', report).rc, 0);
+    assert.equal(scoresLog(sandbox).length, 1);
+  });
+});

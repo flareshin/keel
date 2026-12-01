@@ -254,6 +254,14 @@ describe('MergeScenarioTest', () => {
     assertForeignMergeDenied(sandbox, notes, `gh pr merge https://github.com/acme/app/pull/7 --squash --match-head-commit ${SHA_A}`);
   });
 
+  test('merge_denies_whenAnyPullUrlSpellingGhResolvesNamesGatedRepoFromOffClone', (t) => {
+    const sandbox = new Sandbox(t, OFF_NOTES_REGISTRY);
+    const notes = sandbox.clone('acme', 'notes');
+    for (const url of ['HTTPS://github.com/acme/app/pull/7', 'https://github.com/acme/%61pp/pull/7', 'https://github.com/acme%2Fapp/pull/7']) {
+      assertForeignMergeDenied(sandbox, notes, `gh pr merge ${url} --squash`);
+    }
+  });
+
   test('merge_denies_whenGhRepoEnvNamesGatedRepoFromOffClone', (t) => {
     const sandbox = new Sandbox(t, OFF_NOTES_REGISTRY);
     const notes = sandbox.clone('acme', 'notes');

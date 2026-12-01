@@ -2,6 +2,8 @@ import { getField, isNonEmptyString } from "../lib/hookkit/fields.ts";
 import { TERMINAL_TOOL } from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import * as registry from "../../lib/evidence/registry.ts";
+import { parsePullRequestUrl } from "./pull-url.ts";
+import type { PullRequestUrl } from "./pull-url.ts";
 
 export const AUTO_MERGE_TOOL = "mcp__ccd_pr__set_auto_merge";
 
@@ -25,7 +27,6 @@ export const MCP_WRITE_MATCHER = `${GIT_HOSTING_WRITE_MATCHER}|^${AUTO_MERGE_TOO
 const GH_MERGE_METHODS: ReadonlySet<string> = new Set(["merge", "squash", "rebase"]);
 const GITHUB_MCP_DEFAULT_METHOD = "merge";
 const AUTO_MERGE_DEFAULT_METHOD = "squash";
-const PULL_REQUEST_URL = /^https:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/([1-9][0-9]*)\/?$/;
 const PULL_NUMBER = /^[1-9][0-9]*$/;
 
 export interface McpWrite {
@@ -66,11 +67,18 @@ export function enablesAutoMerge(input: Payload): boolean {
 
 export function autoMergeWrite(input: Payload): McpWrite {
   const url = getField(input, "url");
-  const parts = typeof url === "string" ? PULL_REQUEST_URL.exec(url) : null;
-  if (parts === null) return { tool: AUTO_MERGE_TOOL, repoKey: null, ownerCommand: null };
-  const repoKey = registry.normalizeRepoKey(`${parts[1]}/${parts[2]}`);
+  const pull = typeof url === "string" ? canonicalPullRequest(url) : null;
+  if (pull === null) return { tool: AUTO_MERGE_TOOL, repoKey: null, ownerCommand: null };
+  const repoKey = registry.normalizeRepoKey(pull.repo);
   const method = mergeMethod(getField(input, "merge_method"), AUTO_MERGE_DEFAULT_METHOD);
-  return { tool: AUTO_MERGE_TOOL, repoKey, ownerCommand: `gh pr merge ${parts[3]} --repo ${repoKey} --auto --${method}` };
+  return { tool: AUTO_MERGE_TOOL, repoKey, ownerCommand: `gh pr merge ${pull.number} --repo ${repoKey} --auto --${method}` };
+}
+
+function canonicalPullRequest(url: string): PullRequestUrl | null {
+  const pull = parsePullRequestUrl(url);
+  if (pull === null || !PULL_NUMBER.test(pull.number) || slugKey(pull.repo) === null) return null;
+  const canonical = `https://${pull.authority}/${pull.repo}/pull/${pull.number}`;
+  return url === canonical || url === `${canonical}/` ? pull : null;
 }
 
 function namedRepo(input: Payload): string | null {

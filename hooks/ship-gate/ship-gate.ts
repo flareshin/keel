@@ -36,6 +36,7 @@ import * as verify from "../../lib/evidence/verify.ts";
 import type { Decision, Reason } from "../../lib/evidence/verify.ts";
 import { judgeStop } from "./stop-turn.ts";
 import * as mcpWrites from "./mcp-writes.ts";
+import { parsePullRequestUrl } from "./pull-url.ts";
 
 const HOOK = "ship-gate";
 const FIRES_DETAIL_LIMIT = 200;
@@ -49,7 +50,6 @@ const PUSH_OR_MERGE_WITHOUT_THE_WORD = new RegExp(
 );
 const PUSHES_OUTSIDE_GIT_PUSH: ReadonlySet<string> = new Set(["send-pack", "http-push"]);
 const QUOTING = /['"\\]/g;
-const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\p{Nd}+/u;
 const PULL_MERGE_ENDPOINT = /\/pulls\/[^/]+\/merge\/?(?=\n?$)/u;
 const BRANCH_MERGE_ENDPOINT = /\/merges\/?(?:\?|(?=\n?$))/u;
 const REF_ENDPOINT = /(?:^|\/)git\/refs(?:\/|\?|(?=\n?$))/u;
@@ -977,8 +977,8 @@ function judgedKey(keys: string[], ownKey: string | null): string {
 }
 
 function repoNamingSources(merge: Merge): Array<[source: string, name: string | null]> {
-  const pullUrl = PULL_URL.exec(merge.selector ?? "");
-  return [["--repo", merge.repoFlag], ["GH_REPO", merge.repoEnv], ["the PR URL", pullUrl && pullUrl[1]!]];
+  const pullUrl = parsePullRequestUrl(merge.selector ?? "");
+  return [["--repo", merge.repoFlag], ["GH_REPO", merge.repoEnv], ["the PR URL", pullUrl && pullUrl.repo]];
 }
 
 export function mergeTargetKey(merge: Merge): string | null {

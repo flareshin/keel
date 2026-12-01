@@ -208,6 +208,16 @@ describe('McpAutoMergeTest', () => {
       assert.equal(sandbox.hook(mcpPayload(sandbox, 'mcp__ccd_pr__set_auto_merge', input)).rc, 2, JSON.stringify(input));
     }
   });
+  test('aUrlSpelledOtherThanTheCanonicalPullUrl_isJudgedAsNamingNoRepo', (t) => {
+    const sandbox = gatedSandbox(t);
+    for (const url of ['HTTPS://github.com/acme/lib/pull/7', 'https://github.com/acme/%6Cib/pull/7', 'https://github.com/acme/lib/pull/7/files',
+      'https://github.com/acme/lib/pull/07', 'https://github.com/acme/lib/pull/7?x=1', 'http://github.com/acme/lib/pull/7']) {
+      const run = sandbox.hook(mcpPayload(sandbox, 'mcp__ccd_pr__set_auto_merge', { enabled: true, url }));
+      assert.equal(run.rc, 2, url);
+      assert.ok(run.stderr.includes('a repo the gate cannot name'), `${url}: ${run.stderr}`);
+    }
+    assert.equal(sandbox.hook(mcpPayload(sandbox, 'mcp__ccd_pr__set_auto_merge', { enabled: true, url: 'https://github.com/acme/lib/pull/7/' })).rc, 0);
+  });
 });
 
 describe('McpTerminalTest', () => {

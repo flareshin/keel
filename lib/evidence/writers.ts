@@ -93,20 +93,19 @@ function validatedReport(report: unknown): string | null {
 }
 
 function scoreLogged(report: string, review: Parameters<typeof logReviewScore>[1]): JsonObject {
-  try {
-    return { score: logReviewScore(report, review)?.value ?? null };
-  } catch (error) {
-    if (!isSystemError(error)) throw error;
-    return { score_error: `${error.name}: ${error.message}` };
-  }
+  return logged('score', () => logReviewScore(report, review)?.value ?? null);
 }
 
 function findingsLogged(report: string, review: Parameters<typeof logBlockingFindings>[1]): JsonObject {
+  return logged('findings', () => logBlockingFindings(report, review));
+}
+
+function logged(key: string, log: () => unknown): JsonObject {
   try {
-    return { findings: logBlockingFindings(report, review) };
+    return { [key]: log() };
   } catch (error) {
     if (!isSystemError(error)) throw error;
-    return { findings_error: `${error.name}: ${error.message}` };
+    return { [`${key}_error`]: `${error.name}: ${error.message}` };
   }
 }
 

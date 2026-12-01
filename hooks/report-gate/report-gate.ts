@@ -61,6 +61,7 @@ const SCOPE_EXEMPT_PREFIXES: readonly string[] = ["/tmp/", "/private/tmp/", "/va
 const SCRATCH_PREFIXES: readonly string[] = [...SCOPE_EXEMPT_PREFIXES, ...(process.env["TMPDIR"] ? [process.env["TMPDIR"]] : [])];
 const EVIDENCE_MARKER = "[EVIDENCE]";
 const NO_TRANSCRIPT = "review evidence skipped: no subagent transcript";
+const LOG_ERROR_FIELDS: ReadonlyArray<readonly [string, string]> = [["findings_error", "findings"], ["score_error", "score"]];
 const STATE_NAME_UNSAFE = new RegExp(`[^${WORD_CHARS}.-]`, "gu");
 
 const EVIDENCE_TEXT =
@@ -457,8 +458,10 @@ function sendToCli(evidenceLine: string, verdict: string, source: Record<string,
     return;
   }
   fires.append("K1", "record", { detail: `review evidence ${evidenceIdOf(result.stdout)}` });
-  const findingsError = responseField(result.stdout, "findings_error");
-  if (findingsError !== null) fires.append("K1", "warn", { detail: `findings log not written: ${findingsError}` });
+  for (const [field, log] of LOG_ERROR_FIELDS) {
+    const logError = responseField(result.stdout, field);
+    if (logError !== null) fires.append("K1", "warn", { detail: `${log} log not written: ${logError}` });
+  }
 }
 
 export function cliTimeoutSeconds(elapsedSeconds: number): number | null {

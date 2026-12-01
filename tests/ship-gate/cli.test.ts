@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import * as gitcmd from '../../lib/evidence/gitcmd.ts';
+import { logReviewScore } from '../../lib/evidence/scores.ts';
 import { KEEL, KEEL_HOME, Sandbox, expireEvidence, readJson } from './helpers.ts';
 import type { Repo, ReviewOptions, Run } from './helpers.ts';
 import { loadScaledMs } from '../load.ts';
@@ -1011,6 +1012,23 @@ describe('ScoreLogTest', () => {
     assert.equal(run.rc, 0, run.stderr);
     assert.equal(run.json.score, null);
     assert.deepEqual(scoresLog(sandbox), []);
+  });
+
+  test('writeReview_stillWritesEvidence_whenTheScoreLogCannotBeWritten', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    writeFileSync(join(sandbox.data, 'logs'), 'not a directory');
+    const report = 'VERDICT: PASS\n\nScore: 97/100 for the new code (high 0, medium 0, low 1; score v1, root review)\n\nMerge-blocking: none';
+    const run = writeWithReport(sandbox, repo, 'PASS', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.match(run.json.score_error, /EEXIST|ENOTDIR/);
+    assert.equal(run.json.score, undefined);
+    assert.equal(sandbox.evidenceFiles('review').length, 1);
+  });
+
+  test('logReviewScore_returnsNullAndLogsNothing_whenTheReportHasNoScoreLine', () => {
+    const review = { evidenceId: 'review-x', repo: 'acme/app', rootRunId: 'rv-root-0001', runId: 'rv-root-0001', verdict: 'PASS', paths: 1 };
+    assert.strictEqual(logReviewScore('VERDICT: PASS\n\nMerge-blocking: none', review), null);
   });
 
   test('writeReview_logsTheScoreOnce_whenTheSameReviewIsWrittenTwice', (t) => {

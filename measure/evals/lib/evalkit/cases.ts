@@ -12,7 +12,8 @@ export const CLEAR_CHANGE = "clear-change"
 export const CLEAR_ANSWER = "clear-answer"
 export const READABLE_CHANGE = "readable-change"
 export const GRADED_CHANGE = "graded-change"
-const KINDS = [AMBIGUOUS, CLEAR_CHANGE, CLEAR_ANSWER, READABLE_CHANGE, GRADED_CHANGE]
+export const GRADED_KEEP = "graded-keep"
+const KINDS = [AMBIGUOUS, CLEAR_CHANGE, CLEAR_ANSWER, READABLE_CHANGE, GRADED_CHANGE, GRADED_KEEP]
 const NO_EXPECT = "-"
 
 export class CaseError extends Error {}

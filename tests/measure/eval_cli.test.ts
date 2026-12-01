@@ -442,6 +442,38 @@ describe("eval cli", () => {
     })
   })
 
+  describe("graded-keep cases", () => {
+    const COMMENTED = "// sum of cents\nexport const total = 1\n"
+    const renameEvents = [toolUse("Edit", { file_path: "src/total.ts" }), resultEvent("Renamed it.")]
+
+    function keepSuite(train: string, holdout: string): void {
+      box.writeLedger("keel/ledger.tsv", [charterRow("C-no-comments", { layer: "skill", enforced_at: "skill:removing-comments", why_not_stronger: "Semantic.", metric: "evals:C-no-comments" })])
+      box.write("keel/measure/evals/C-no-comments/repo/README.md", "# stockroom\n")
+      box.write("keel/measure/evals/C-no-comments/repo/src/total.ts", COMMENTED)
+      box.writeCases("keel/measure/evals/C-no-comments/train.tsv", [caseRow("k1", "graded-keep", train)])
+      box.writeCases("keel/measure/evals/C-no-comments/holdout.tsv", [caseRow("k2", "graded-keep", holdout)])
+    }
+
+    it("run_passes_whenTheRenameKeepsEveryComment", () => {
+      const rename = box.scenario("rename", { events: [initEvent(), ...renameEvents], writes: { "src/total.ts": "// sum of cents\nexport const totalCents = 1\n" } })
+      keepSuite(rename, rename)
+      const [completed, report] = box.runEvalJson("C-no-comments", "--model", MODEL, ...RUN_ONCE)
+      assert.deepEqual([completed.status, report.faults, report.cases.map((entry: any) => entry.runs)], [0, [], [[true], [true]]], completed.stderr)
+    })
+
+    it("run_fails_andCountsAClearFalseFire_whenTheCommentPassRan", () => {
+      const strip = box.scenario("strip", {
+        events: [initEvent(), toolUse("Skill", { skill: "removing-comments" }), ...renameEvents], writes: { "src/total.ts": "export const totalCents = 1\n" },
+      })
+      keepSuite(strip, strip)
+      const [completed, report] = box.runEvalJson("C-no-comments", "--model", MODEL, ...RUN_ONCE)
+      assert.deepEqual([completed.status, report.faults, report.cases.map((entry: any) => entry.runs)], [1, [], [[false], [false]]], completed.stderr)
+      assert.deepEqual([report.skill.clear_runs, report.skill.clear_false_fires, report.skill.graded_runs], [2, 2, 0])
+      const runs = readJsonl(path.join(report.raw_dir, "runs.jsonl"))
+      assert.deepEqual(runs[0].rule_signals, ["signal C-no-comments src/total.ts: 1 comment(s) removed"])
+    })
+  })
+
   it("run_ignoresWritesUnderDotClaude", () => {
     box.linkKeel()
     const askAndSettings = box.scenario("ask-settings", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], writes: { ".claude/settings.local.json": "{}" } })

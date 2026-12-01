@@ -11,6 +11,7 @@ const EVAL_GRADER = "grade.ts"
 const SIGNAL_PREFIX = "signal "
 const SUMMARY_PREFIX = "summary "
 const ERROR_LINE = /^\w*Error\b/
+export const KEEP_MODE_ARGS = ["--keep"]
 
 export type RuleCheck = { signals: string[] } | { fault: string }
 
@@ -18,11 +19,11 @@ export function ruleCheckDiff(graderCheckout: string, fixture: string, diff: str
   return checkDiff(path.join(graderCheckout, RULE_CHECKS), "rule-checks", fixture, diff)
 }
 
-export function evalGraderDiff(graderCheckout: string, evalId: string, fixture: string, diff: string): RuleCheck {
-  return checkDiff(path.join(graderCheckout, "measure", "evals", evalId, EVAL_GRADER), `${evalId} grader`, fixture, diff)
+export function evalGraderDiff(graderCheckout: string, evalId: string, fixture: string, diff: string, graderArgs: string[] = []): RuleCheck {
+  return checkDiff(path.join(graderCheckout, "measure", "evals", evalId, EVAL_GRADER), `${evalId} grader`, fixture, diff, graderArgs)
 }
 
-function checkDiff(script: string, label: string, fixture: string, diff: string): RuleCheck {
+function checkDiff(script: string, label: string, fixture: string, diff: string, graderArgs: string[] = []): RuleCheck {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "tmp"))
   const work = path.join(parent, NEUTRAL_PROJECT_NAME)
   try {
@@ -31,7 +32,7 @@ function checkDiff(script: string, label: string, fixture: string, diff: string)
     commitAll(work, "init")
     if (diff.trim() !== "") runGitOrThrow(work, ["apply", "--index", "-"], {}, diff)
     commitAll(work, "change")
-    const command = [process.execPath, script, "--repo", work, "--base", "HEAD~1", "--head", "HEAD"]
+    const command = [process.execPath, script, "--repo", work, "--base", "HEAD~1", "--head", "HEAD", ...graderArgs]
     const completed = runProcess(command)
     if (completed.returncode !== 0) return { fault: `${label} exit ${completed.returncode}: ${failureReason(completed.stdout, completed.stderr)}` }
     return { signals: completed.stdout.split("\n").filter((line) => line.startsWith(SIGNAL_PREFIX)) }

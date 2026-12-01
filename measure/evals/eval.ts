@@ -16,13 +16,13 @@ import { GitError } from "../lib/measurekit/gitutil.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
 import { allRows, enforcingSkill, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
-import { Case, CaseError, GRADED_CHANGE, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
+import { Case, CaseError, GRADED_CHANGE, GRADED_KEEP, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
 import { faultReason, graderCommit, LEFTOVER_FAULT, runPasses } from "./lib/evalkit/grade.ts"
 import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, emptyVaultDirToRecreate, isKeelLive, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
 import { CLAUDE_BINARY, claudeCommand, DEFAULT_MAX_TURNS, findOnPath, runOnce, UNLOCKABLE_TOOLS } from "./lib/evalkit/runner.ts"
 import type { RunRecord } from "./lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "./lib/evalkit/stream.ts"
-import { evalGraderDiff, ruleCheckDiff } from "./lib/evalkit/readability.ts"
+import { KEEP_MODE_ARGS, evalGraderDiff, ruleCheckDiff } from "./lib/evalkit/readability.ts"
 import type { RuleCheck } from "./lib/evalkit/readability.ts"
 import { CaseVerdict, splitVerdict, suitePasses } from "./lib/evalkit/verdict.ts"
 import type { SplitVerdict } from "./lib/evalkit/verdict.ts"
@@ -386,6 +386,7 @@ function graded(gradedCase: Case, index: number, record: RunRecord, plan: Plan):
 function diffCheck(gradedCase: Case, record: RunRecord, plan: Plan): RuleCheck {
   if (gradedCase.kind === READABLE_CHANGE) return ruleCheckDiff(env.CHECKOUT_ROOT, plan.fixture, record.diff)
   if (gradedCase.kind === GRADED_CHANGE) return evalGraderDiff(env.CHECKOUT_ROOT, plan.evalId, plan.fixture, record.diff)
+  if (gradedCase.kind === GRADED_KEEP) return evalGraderDiff(env.CHECKOUT_ROOT, plan.evalId, plan.fixture, record.diff, KEEP_MODE_ARGS)
   return { signals: [] }
 }
 

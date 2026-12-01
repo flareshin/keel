@@ -1,0 +1,1 @@
+- ship-gate: a `gh pr merge` PR URL is now read the way gh reads it, so `HTTPS://…` and percent-escaped owner or repo names (`acme/%61pp`) are judged against the repo gh merges instead of the clone's own repo. `mcp__ccd_pr__set_auto_merge` names a repo only from a canonical `https://<host>/<owner>/<repo>/pull/<n>` URL; any other spelling is judged as naming no repo.

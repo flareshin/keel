@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { blockingFindings } from '../../lib/evidence/findings.ts'
 import { reviewScore } from '../../lib/evidence/scores.ts'
+import { loadFormulas, parseReport, rescore } from '../../measure/lib/measurekit/review_scores.ts'
 import { SPACE_CHARS } from '../../hooks/lib/hookkit/text.ts'
 import { isBlankEitherWay } from '../../lib/evidence/text.ts'
 
@@ -1448,6 +1449,30 @@ test('lensReview_scoresEachFiredLensOnlyByItsOwnNewFindings', async () => {
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   assert.equal(result.score.value, 84)
   assert.equal(result.report.split('\n')[3], 'Lens scores (high/medium/low): contract 90 (0/1/0), writing-readable-code 94 (0/0/2), rule-checks 100 (0/0/0)')
+})
+
+test('lensReview_scoresWithTheNewestFormulaInReviewScoreJson_soARescoreOfItsReportMatches', async () => {
+  const audits = {
+    contract: { findings: [finding('c1', 'high'), finding('c2', 'medium'), { ...finding('c3', 'high'), origin: 'pre-existing' }] },
+    'writing-readable-code': { findings: [finding('r1', 'low')] },
+  }
+  const verdicts = {
+    c1: { verdict: 'CONFIRMED', evidence: 'reran' }, c2: { verdict: 'CONFIRMED', evidence: 'reran' },
+    c3: { verdict: 'CONFIRMED', evidence: 'git show base:a.py has the same line', origin: 'pre-existing' }, r1: { verdict: 'CONFIRMED', evidence: 'reran' },
+  }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  const formulas = loadFormulas(join(KEEL_HOME, 'workflows', 'review-score.json'))
+
+  const rescored = rescore(parseReport(result.report), formulas[formulas.length - 1])
+
+  assert.deepEqual(rescored, {
+    version: result.score.version,
+    value: result.score.value,
+    counts: { high: result.score.high, medium: result.score.medium, low: result.score.low },
+    lenses: result.score.lenses.map(({ lens, value, high, medium, low }) => ({ lens, value, high, medium, low })),
+  })
+  assert.deepEqual(rescored.counts, { high: 1, medium: 1, low: 1 })
 })
 
 function scoreBreakdown(report) {

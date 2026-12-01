@@ -1,0 +1,11 @@
+{
+  "max": 100,
+  "versions": [
+    {
+      "version": 1,
+      "since": "2026-11-30",
+      "penalty": { "high": 25, "medium": 10, "low": 3 },
+      "why": "First formula: a high finding costs a quarter of the score, a medium a tenth, a low a nudge; floored at 0."
+    }
+  ]
+}

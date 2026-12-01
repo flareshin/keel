@@ -142,7 +142,7 @@ githooks/      pre-commit, pre-push (boundary scan)
 settings/      core.json (hook registration, env), links.tsv (link manifest)
 stacks/        spring-maven/ (env-preflight hook, settings fragment)
 skills/        refining-requests/, writing-readable-code/, descending-findings/, improving-structure/, removing-comments/, authoring-agents/, improving-agents/, deepening-prompts/
-workflows/     lens-review.js, adversarial-audit.js, review-lenses.json
+workflows/     lens-review.js, adversarial-audit.js, review-lenses.json, review-score.json
 agents/        auditor.md, reporter.md, comment-reviewer.md (tool-limited review agent types)
 codex/         Codex adapter
 docs/          DESIGN.md (binding spec), review-policy.md, codex-review.md, install.md, testing.md

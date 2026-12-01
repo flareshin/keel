@@ -1197,12 +1197,16 @@ test('lensReview_refusesARootReview_whenItsOnlyProblemIsARefusedDisposition', as
   assert.equal(result.error, `${SURVIVOR_REFUSAL}\n1 disposition lines name no census mutant, or lack a kind or a reason:\n  ${refused}`)
 })
 
-test('lensReview_refusesABoundRootPrecheck_whoseTargetCarriesNoSurvivorDecisionOrAMalformedOne', async () => {
+test('lensReview_refusesABoundRootPrecheck_whoseTargetCarriesNoSurvivorDecision', async () => {
   const { [`precheck_survivors`]: _, ...undecided } = JSON.parse(boundPrepared(binding()).diff_outputs[0])
-  const malformed = [{ open: [7], refused_dispositions: [] }, { open: OPEN_SURVIVOR, refused_dispositions: [] }, { open: [], refused_dispositions: null }]
-  const targets = [undecided, ...malformed.map((survivors) => JSON.parse(boundPrepared(binding(), survivors).diff_outputs[0]))]
-  for (const target of targets) {
-    const { result } = await runWithPrecheck(precheckText(), { diff_outputs: [JSON.stringify(target)], run_id_output: DERIVED_RUN_ID, lenses_output: '' })
+  const { result } = await runWithPrecheck(precheckText(), { diff_outputs: [JSON.stringify(undecided)], run_id_output: DERIVED_RUN_ID, lenses_output: '' })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed')
+})
+
+test('lensReview_refusesABoundRootPrecheck_whoseSurvivorDecisionIsMalformed', async () => {
+  for (const survivors of [{ open: [7], refused_dispositions: [] }, { open: OPEN_SURVIVOR, refused_dispositions: [] }, { open: [], refused_dispositions: null }]) {
+    const { result } = await runWithPrecheck(precheckText(), boundPrepared(binding(), survivors))
     assert.equal(result.verdict, 'ERROR')
     assert.equal(result.error, 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed')
   }

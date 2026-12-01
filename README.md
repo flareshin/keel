@@ -134,10 +134,10 @@ The hooks stop an honest agent's mistakes and shortcuts, not deliberate evasion:
 
 ```
 PRINCIPLES.md  ledger.tsv     principles and the keel ledger
-bin/           keel, link, changelog  evidence CLI, link/merge tool, release changelog folder
+bin/           keel, link, changelog, install-approver  evidence CLI, link/merge tool, release changelog folder, approval signer install
 hooks/         core hooks     plus hooks/lib/hookkit (shell parser, shared helpers)
-lib/           evidence/, link/, changelog/
-measure/       run, smoke, propose, boundary, weekly, evals/
+lib/           evidence/, link/, changelog/, precheck/, approver/, node-preload.ts
+measure/       run, smoke, propose, boundary, weekly, boundary-generic.tsv, evals/, lib/, metrics/
 githooks/      pre-commit, pre-push (boundary scan)
 settings/      core.json (hook registration, env), links.tsv (link manifest)
 stacks/        spring-maven/ (env-preflight hook, settings fragment)
@@ -145,7 +145,7 @@ skills/        refining-requests/, writing-readable-code/, descending-findings/,
 workflows/     lens-review.js, adversarial-audit.js, review-lenses.json
 agents/        auditor.md, reporter.md, comment-reviewer.md (tool-limited review agent types)
 codex/         Codex adapter
-docs/          DESIGN.md (binding spec), review-policy.md, codex-review.md, install.md, testing.md
+docs/          DESIGN.md (binding spec), review-policy.md, codex-review.md, install.md, testing.md, incidents/
 examples/      overlay-shaped sample data with invented values
 tests/         one directory per component, plus run-all.sh
 changelog.d/   one changelog fragment per branch; CHANGELOG.md [Unreleased] only points here

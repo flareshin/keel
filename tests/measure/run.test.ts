@@ -250,7 +250,7 @@ describe("measure run", () => {
     const PRINCIPLES_FILE = "keel/PRINCIPLES.md"
     const sha = (content: string) => createHash("sha256").update(content).digest("hex")
     const fingerprintOf = (skill: string, principles: string) =>
-      ({ link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha(principles), skill_md_sha256: sha(skill) })
+      ({ link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha(principles), skill_md_sha256: sha(skill), session_context_sha256: sha(principles) })
 
     beforeEach(() => {
       box.env["CLAUDE_CONFIG_DIR"] = box.data
@@ -291,6 +291,15 @@ describe("measure run", () => {
       const [completed, result] = box.runJson("run", ["C-demo"])
       assert.deepEqual([completed.status, result.count, result.status], [0, 0, "GRACE"])
       assert.match(result.error, /skill_md_sha256/)
+    })
+
+    it("run_failsAsStaleOnTheSessionContextAlone_whenTheNewestPassPredatesItsFingerprint", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      const { session_context_sha256: _, ...withoutSessionContext } = fingerprintOf("# skill\n", "# Principles\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...withoutSessionContext })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /\(session_context_sha256 changed since\)/)
     })
 
     it("run_failsAsStale_whenTheNewestPassPredatesConfigFingerprints", () => {

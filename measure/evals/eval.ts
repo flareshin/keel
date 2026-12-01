@@ -18,7 +18,7 @@ import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
 import { allRows, enforcingSkill, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
 import { Case, CaseError, GRADED_CHANGE, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
 import { faultReason, graderCommit, LEFTOVER_FAULT, runPasses } from "./lib/evalkit/grade.ts"
-import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isKeelLive, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isKeelLive, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
 import { CLAUDE_BINARY, claudeCommand, DEFAULT_MAX_TURNS, findOnPath, runOnce, UNLOCKABLE_TOOLS } from "./lib/evalkit/runner.ts"
 import type { RunRecord } from "./lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "./lib/evalkit/stream.ts"
@@ -171,7 +171,7 @@ function buildPlan(args: EvalArgs): Plan {
   const configDir = cliConfigDir()
   const model = args.model as string
   const settings = suiteRunSettings(keelHome, evalId)
-  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns)
+  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, readSessionContext(configDir, keelHome, skill))
   return {
     evalId, skill, cases, fullRun, repeat: args.repeat, model, command, fixture, configDir,
     keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds,
@@ -184,6 +184,15 @@ function skillEnforcing(evalId: string, keelHome: string, overlayDir: string): s
   const skill = enforcingSkill(row.enforcedAt)
   if (skill === null) throw new PlanError(`ledger row ${evalId} is enforced at ${row.enforcedAt}, not by a skill`)
   return skill
+}
+
+function readSessionContext(configDir: string, keelHome: string, skill: string): string | null {
+  try {
+    return sessionContextToInject(configDir, keelHome, skill)
+  } catch (error) {
+    if (isSystemError(error)) throw new PlanError(`keel principles did not load: ${error.message}`)
+    throw error
+  }
 }
 
 interface SuiteRunSettings {

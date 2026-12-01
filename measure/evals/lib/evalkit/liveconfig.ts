@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
+import { principlesContext } from "../../../../hooks/principles/principles.ts"
 import type { LinkMode } from "../../../../lib/link/config.ts"
 import { keelPluginSetting, readRecordedMode } from "../../../../lib/link/settings_json.ts"
 import * as env from "../../../lib/measurekit/env.ts"
@@ -19,6 +20,7 @@ export interface ConfigFingerprint {
   claude_md_sha256: string | null
   principles_md_sha256: string | null
   skill_md_sha256: string | null
+  session_context_sha256: string | null
 }
 
 const CONFIG_FINGERPRINT_FIELDS: Record<keyof ConfigFingerprint, true> = {
@@ -26,6 +28,7 @@ const CONFIG_FINGERPRINT_FIELDS: Record<keyof ConfigFingerprint, true> = {
   claude_md_sha256: true,
   principles_md_sha256: true,
   skill_md_sha256: true,
+  session_context_sha256: true,
 }
 
 export const CONFIG_FINGERPRINT_KEYS = Object.keys(CONFIG_FINGERPRINT_FIELDS) as Array<keyof ConfigFingerprint>
@@ -58,7 +61,13 @@ export function configFingerprint(configDir: string, keelHome: string, skill: st
     claude_md_sha256: sha256(path.join(configDir, "CLAUDE.md")),
     principles_md_sha256: pluginServes ? sha256(principlesFile(keelHome)) : null,
     skill_md_sha256: sha256(pluginServes ? pluginSkillFile(keelHome, skill) : path.join(configDir, "skills", skill, "SKILL.md")),
+    session_context_sha256: textSha256(sessionContextToInject(configDir, keelHome, skill)),
   }
+}
+
+export function sessionContextToInject(configDir: string, keelHome: string, skill: string): string | null {
+  if (linkMode(configDir, keelHome) !== "plugin" || !isKeelLive(configDir, keelHome, skill)) return null
+  return principlesContext(keelHome, env.overlayDir())
 }
 
 export function servedFilesRoot(configDir: string, keelHome: string): string {
@@ -99,4 +108,8 @@ function isGenerated(file: string): boolean {
 function sha256(file: string): string | null {
   if (!isFile(file)) return null
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+}
+
+function textSha256(text: string | null): string | null {
+  return text === null ? null : createHash("sha256").update(text).digest("hex")
 }

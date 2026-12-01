@@ -132,6 +132,12 @@ describe("question protocol", () => {
     assert.ok(QUESTION_PROTOCOL.includes("QUESTION:"))
     assert.equal(textAsks("QUESTION: which one?"), true)
   })
+
+  it("claudeCommand_appendsTheSessionContextThenTheQuestionProtocol_inOneSystemPromptFlag", () => {
+    const command = claudeCommand("m", [], 8, "# keel principles\n")
+    assert.equal(command.filter((argument) => argument === "--append-system-prompt").length, 1)
+    assert.equal(command[command.indexOf("--append-system-prompt") + 1], "# keel principles\n\n" + QUESTION_PROTOCOL)
+  })
 })
 
 describe("ambiguous grade", () => {
@@ -347,14 +353,24 @@ describe("live config", () => {
   let keel: string
   let config: string
 
+  let overlay: string
+  const savedOverlayDir = process.env["KEEL_OVERLAY_DIR"]
+
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-eval-cfg-")))
     keel = path.join(root, "keel")
     config = path.join(root, "config")
+    overlay = path.join(root, "overlay")
     fs.mkdirSync(path.join(keel, "skills", "refining-requests"), { recursive: true })
     fs.mkdirSync(path.join(config, "skills"), { recursive: true })
+    fs.mkdirSync(overlay)
+    process.env["KEEL_OVERLAY_DIR"] = overlay
   })
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true })
+    if (savedOverlayDir === undefined) delete process.env["KEEL_OVERLAY_DIR"]
+    else process.env["KEEL_OVERLAY_DIR"] = savedOverlayDir
+  })
 
   const linkSkill = () => fs.symlinkSync(path.join(keel, "skills", "refining-requests"), path.join(config, "skills", "refining-requests"))
   const writeClaudeMd = (firstLine: string) => fs.writeFileSync(path.join(config, "CLAUDE.md"), firstLine + "\n# Principles\n")
@@ -462,7 +478,18 @@ describe("live config", () => {
     const sha = (text: string) => createHash("sha256").update(text).digest("hex")
     assert.deepEqual(configFingerprint(config, keel, "refining-requests"), {
       link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha("# keel principles\n"), skill_md_sha256: sha("# refining-requests\n"),
+      session_context_sha256: null,
     })
+  })
+
+  it("configFingerprint_inPluginModeWithKeelLive_hashesThePrinciplesThenPersonalTheSessionStartHookInjects", () => {
+    recordMode("plugin")
+    enableKeelPlugin(true)
+    writeKeelSkill()
+    writePrinciples()
+    fs.writeFileSync(path.join(overlay, "PERSONAL.md"), "## Owner\n")
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+    assert.equal(configFingerprint(config, keel, "refining-requests").session_context_sha256, sha("# keel principles\n\n## Owner\n"))
   })
 
   it("configFingerprint_inFullMode_hashesTheGeneratedClaudeMdAndTheLinkedSkill", () => {
@@ -470,7 +497,7 @@ describe("live config", () => {
     writeKeelSkill()
     writeClaudeMd(GENERATED_CLAUDE_MD_HEADER)
     const fingerprint = configFingerprint(config, keel, "refining-requests")
-    assert.deepEqual([fingerprint.link_mode, fingerprint.principles_md_sha256], ["full", null])
+    assert.deepEqual([fingerprint.link_mode, fingerprint.principles_md_sha256, fingerprint.session_context_sha256], ["full", null, null])
     assert.equal(fingerprint.skill_md_sha256, createHash("sha256").update("# refining-requests\n").digest("hex"))
     assert.equal(fingerprint.claude_md_sha256?.length, 64)
   })

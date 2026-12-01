@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { keelHome, overlayPath } from "../lib/hookkit/env.ts";
+import { keelHome, overlayDir } from "../lib/hookkit/env.ts";
 import { getField } from "../lib/hookkit/fields.ts";
 import { parsePayload } from "../lib/hookkit/json.ts";
 import { joinPath } from "../lib/hookkit/paths.ts";
@@ -21,17 +21,17 @@ function main(): number {
   const event = getField(payload, "hook_event_name");
   if (typeof event !== "string" || !INJECTED_EVENTS.has(event)) return protocol.EXIT_PASS;
   try {
-    return protocol.warn(event, principlesContext());
+    return protocol.warn(event, principlesContext(keelHome(), overlayDir()));
   } catch (error) {
     return protocol.warn(event, notLoaded(describeError(error)));
   }
 }
 
-function principlesContext(): string {
-  const principlesPath = joinPath(keelHome(), "PRINCIPLES.md");
+export function principlesContext(keelRoot: string, overlayRoot: string): string {
+  const principlesPath = joinPath(keelRoot, "PRINCIPLES.md");
   const principles = readUnlessAbsent(principlesPath);
   if (principles === null) return notLoaded(`${principlesPath} is missing`);
-  const personal = readUnlessAbsent(overlayPath("PERSONAL.md"));
+  const personal = readUnlessAbsent(joinPath(overlayRoot, "PERSONAL.md"));
   const sections = personal === null ? [principles] : [principles, personal];
   return sections.map(withFinalNewline).join("\n");
 }

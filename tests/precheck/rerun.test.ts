@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { after, describe, it } from "node:test"
 import { changedScripts } from "../../lib/precheck/census.ts"
 import { snapshotTree } from "../../lib/evidence/gitcmd.ts"
-import { censusBeforeRerun, openMutantLines, rerunSurvivors } from "../../lib/precheck/rerun.ts"
+import { censusBeforeRerun, openMutantLines } from "../../lib/precheck/binding.ts"
+import { rerunSurvivors } from "../../lib/precheck/rerun.ts"
 import { committedRepo, writeFiles } from "./fixture.ts"
 
 const KEEL = join(import.meta.dirname, "..", "..", "bin", "keel")

@@ -75,6 +75,8 @@ const NO_BLOBS = 'none'
 const RERUN_SURVIVORS = /^rerun: survivors\b/m
 const RERUN_TREE = /^rerun: survivors\b.* · tree ([0-9a-f]{40})\b/m
 const RERUN_NOT_RUN = /^rerun: survivors\b.* · (\d+) not run\b/m
+const DISPOSITION_LINE = /^disposed: /m
+const DISPOSITION_FORMAT = 'disposed: <mutant> · equivalent|unreachable|accepted · <reason>'
 const DELTA_NOTE = 'A `since` diff is a delta review: the branch passed review at that tree, so judge only the change after it (read the surrounding code for context, and say so if the change breaks something the earlier PASS relied on).'
 const FIX_DELTA_NOTE = 'A `since` diff is a delta review of a fix: the review at that tree returned NEEDS_FIXES with the merge-blocking findings below, so judge only the change after it (read the surrounding code for context). Each finding below that the change leaves unresolved is a finding again, impact high, at its file:line. A finding is resolved only when its defect is fixed: a change that makes it stop applying by deleting, hiding, renaming or exempting the flagged code, or by editing the check or test that caught it, leaves it unresolved unless the change shows the finding was wrong. In a fix delta only impact high is merge-blocking; a new medium finding is reported as non-blocking. This overrides the high-or-medium rule in the review rules.\nPrior merge-blocking findings:'
 const REVIEW_GUARDRAILS = 'Review rules: a finding is valid only as a failure scenario (input leads to wrong output, an exception or a broken caller) with file:line evidence; style or impression critique is void; nothing outside the request. Impact high or medium = merge-blocking (wrong behavior, data loss, security, a broken caller or contract, fake-green tests); low = non-blocking. A merge-blocking finding needs a repro: a command or input with the observed and the expected result, or `static: <caller|contract|security|concurrency|rule> at file:line` when nothing can be run; without one it is reported as non-blocking. Comments: git-guard C-comments denies new and changed code comments at write time, so a retained comment is not a finding, rule-checks K5.14 signals included. Test obligation: changed logic with no test that would fail if the change were reverted is impact high, never low. Do not build the project or run its tests: the recorded `keel test` run is the test evidence and the gate checks it; judge whether a test would fail on revert by reading the test and the code. Origin: set origin pre-existing only when the failing lines and the failure they cause are already present at the review base (read them with the review base command); otherwise introduced. A prior merge-blocking finding is introduced.'
@@ -111,8 +113,10 @@ if (prepared.error) return failed(prepared.error)
 const { runId, rootRunId, reviewed, lensSet, priorNeedsFixesRounds, effort } = prepared
 const missingPrecheck = findMissingPrecheck(reviewed[0])
 if (missingPrecheck) return failed(missingPrecheck)
-log(`audit effort: ${effort}`)
 const precheck = PRECHECK && bindPrecheck(PRECHECK, reviewed[0])
+const undisposedSurvivors = findUndisposedSurvivors(precheck, reviewed[0])
+if (undisposedSurvivors) return failed(undisposedSurvivors)
+log(`audit effort: ${effort}`)
 if (precheck) log(`precheck: ${describePrecheck(precheck)}`)
 
 const audit = await runAudit(reviewed, lensSet, effort, precheck)
@@ -297,6 +301,28 @@ function findMissingPrecheck(target) {
   return `this diff changes ${requirement.sources} non-test script sources in a repo with precheck tests, so the author's precheck comes first: run keel precheck run --repo '${diff.repo}' --base '${diff.base}' after the tests are green and pass its output verbatim as args.precheck`
 }
 
+function isPrecheckDecidable() {
+  return typeof A.precheck === 'string' && DIFFS.length === 1 && !DIFFS[0].since
+}
+
+function findUndisposedSurvivors(precheck, target) {
+  if (!isPrecheckDecidable() || !precheck || precheck.status !== 'bound') return null
+  const survivors = target.precheck_survivors
+  if (!isSurvivorsShaped(survivors)) return 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed'
+  const { open, refused_dispositions: refused } = survivors
+  if (open.length === 0 && refused.length === 0) return null
+  return [
+    `the precheck leaves mutants undisposed, so the review does not run: kill each with a test and pass the keel precheck rerun output, or add a line "${DISPOSITION_FORMAT}" under the census, where <mutant> is the census line up to its ran:, test: or coverage column`,
+    ...(open.length > 0 ? [`${open.length} survived or no-test-reaches mutants are undisposed:`, ...open.map((line) => `  ${line}`)] : []),
+    ...(refused.length > 0 ? [`${refused.length} disposition lines name no census mutant, or lack a kind or a reason:`, ...refused.map((line) => `  ${line}`)] : []),
+  ].join('\n')
+}
+
+function isSurvivorsShaped(s) {
+  const isTextList = (list) => Array.isArray(list) && list.every((line) => typeof line === 'string')
+  return Boolean(s) && isTextList(s.open) && isTextList(s.refused_dispositions)
+}
+
 function parseReviewedTargets(diffOutputs) {
   if (!Array.isArray(diffOutputs) || diffOutputs.length !== DIFFS.length) return { error: `prepare agent returned ${Array.isArray(diffOutputs) ? diffOutputs.length : 'no'} diff outputs for ${DIFFS.length} diffs` }
   const targets = []
@@ -359,9 +385,9 @@ function describePrecheck(precheck) {
 }
 
 function describeOpenSurvivors({ survivors, rerunNotRun }) {
-  if (survivors === 'stale-rerun') return '; its "rerun: survivors" result does not name the reviewed tree, so its survived and no-test-reaches lines stay open'
-  if (survivors === 'no-rerun') return '; tests were added after it with no "rerun: survivors" result, so its survived and no-test-reaches lines stay open'
-  if (survivors === 'partial-rerun') return `; its rerun left ${rerunNotRun} mutants not run, and those stay open`
+  if (survivors === 'stale-rerun') return '; its "rerun: survivors" result does not name the reviewed tree, so its survived and no-test-reaches lines stay open unless disposed'
+  if (survivors === 'no-rerun') return '; tests were added after it with no "rerun: survivors" result, so its survived and no-test-reaches lines stay open unless disposed'
+  if (survivors === 'partial-rerun') return `; its rerun left ${rerunNotRun} mutants not run, and those stay open unless disposed`
   return ''
 }
 
@@ -487,13 +513,17 @@ function describeNoTestRange(target) {
 
 function buildPrecheckBlock(precheck) {
   if (precheck.status === 'stale') return `Stale precheck (${precheck.reason}): the author's precheck census was dropped and is not part of this review.`
-  return `Author's precheck census (claims to check against the code, not evidence):\n${A.precheck}${openSurvivorsInstruction(precheck)}`
+  return `Author's precheck census (claims to check against the code, not evidence):\n${A.precheck}${openSurvivorsInstruction(precheck)}${dispositionsInstruction()}`
+}
+
+function dispositionsInstruction() {
+  return DISPOSITION_LINE.test(A.precheck) ? '\nEach "disposed:" line is the author\'s claim that no test needs to kill that mutant, not evidence: the tests and contract lenses check each claim against the code.' : ''
 }
 
 function openSurvivorsInstruction({ survivors, rerunNotRun }) {
-  if (survivors === 'stale-rerun') return '\nThe "rerun: survivors" result does not name the reviewed tree: treat each survived and no-test-reaches line above as open.'
-  if (survivors === 'no-rerun') return '\nTests were added after the precheck tree and no "rerun: survivors" result is attached: treat each survived and no-test-reaches line above as open.'
-  if (survivors === 'partial-rerun') return `\nThe "rerun: survivors" result left ${rerunNotRun} mutants not run: treat each line of its "not run" section as open.`
+  if (survivors === 'stale-rerun') return '\nThe "rerun: survivors" result does not name the reviewed tree: treat each survived and no-test-reaches line above as open unless a "disposed:" line claims it.'
+  if (survivors === 'no-rerun') return '\nTests were added after the precheck tree and no "rerun: survivors" result is attached: treat each survived and no-test-reaches line above as open unless a "disposed:" line claims it.'
+  if (survivors === 'partial-rerun') return `\nThe "rerun: survivors" result left ${rerunNotRun} mutants not run: treat each line of its "not run" section as open unless a "disposed:" line claims it.`
   return ''
 }
 

@@ -1012,8 +1012,10 @@ function precheckText({ tree = PRECHECK_TREE, blobs = `src/cart.ts ${SOURCE_BLOB
   return `precheck tree ${tree} · base origin/main · 2 paths (1 source, 1 test) · census (all candidates ran)\nblobs     ${blobs}\nmutants   candidates 4 · killed 3 · survived 1 · no test reaches 0 · invalid 0 · timeout 0 · 9s\nsurvived\n  cart.ts:7  boundary  < → <=   ran: cart.test.ts (2 pass)${tail}`
 }
 
-function boundPrepared(binding) {
-  const target = { ...JSON.parse(preparedLine()), precheck_binding: binding }
+const NO_SURVIVORS = { open: [], refused_dispositions: [] }
+
+function boundPrepared(binding, survivors = NO_SURVIVORS) {
+  const target = { ...JSON.parse(preparedLine()), precheck_binding: binding, precheck_survivors: survivors }
   return { diff_outputs: [JSON.stringify(target)], run_id_output: DERIVED_RUN_ID, lenses_output: '' }
 }
 
@@ -1083,8 +1085,8 @@ test('lensReview_keepsPriorSurvivorsOpen_whenTestsWereAddedAfterThePrecheckWitho
   const open = await runWithPrecheck(precheckText(), boundPrepared(added))
   const rerun = await runWithPrecheck(precheckText({ tail: rerunTail() }), boundPrepared(added))
   assert.equal(open.result.precheck.survivors, 'no-rerun')
-  assert.match(open.target, /\nTests were added after the precheck tree and no "rerun: survivors" result is attached: treat each survived and no-test-reaches line above as open\.$/)
-  assert.deepEqual(linesStartingWith(open.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}; tests were added after it with no "rerun: survivors" result, so its survived and no-test-reaches lines stay open`])
+  assert.match(open.target, /\nTests were added after the precheck tree and no "rerun: survivors" result is attached: treat each survived and no-test-reaches line above as open unless a "disposed:" line claims it\.$/)
+  assert.deepEqual(linesStartingWith(open.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}; tests were added after it with no "rerun: survivors" result, so its survived and no-test-reaches lines stay open unless disposed`])
   assert.equal(rerun.result.precheck.survivors, 'as-listed')
   assert.doesNotMatch(rerun.target, /Tests were added after the precheck tree/)
 })
@@ -1169,6 +1171,51 @@ test('lensReview_doesNotRefuseADeltaReview_evenWhenItsPreparedTargetSaysRequired
   assert.notEqual(result.verdict, 'ERROR', result.error)
 })
 
+const OPEN_SURVIVOR = 'cart.ts:7  boundary  < → <=   ran: cart.test.ts (2 pass)'
+const SURVIVOR_REFUSAL = 'the precheck leaves mutants undisposed, so the review does not run: kill each with a test and pass the keel precheck rerun output, or add a line "disposed: <mutant> · equivalent|unreachable|accepted · <reason>" under the census, where <mutant> is the census line up to its ran:, test: or coverage column'
+
+test('lensReview_refusesARootReviewBeforeAnyAudit_whenThePreparedTargetListsUndisposedSurvivors', async () => {
+  const refused = 'disposed: cart.ts:8  boundary  < → <= · equivalent · same branch'
+  const { rt, result } = await runWithPrecheck(precheckText(), boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [refused] }))
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, `${SURVIVOR_REFUSAL}\n1 survived or no-test-reaches mutants are undisposed:\n  ${OPEN_SURVIVOR}\n1 disposition lines name no census mutant, or lack a kind or a reason:\n  ${refused}`)
+  assert.deepEqual(labels(rt), ['prepare'])
+})
+
+test('lensReview_refusesACliPreparedRootReview_whenItsTargetListsAnUndisposedSurvivor', async () => {
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheck: precheckText(), prepared: boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [] }) })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, `${SURVIVOR_REFUSAL}\n1 survived or no-test-reaches mutants are undisposed:\n  ${OPEN_SURVIVOR}`)
+  assert.deepEqual(labels(rt), [])
+})
+
+test('lensReview_refusesABoundRootPrecheck_whoseTargetCarriesNoSurvivorDecision', async () => {
+  const { [`precheck_survivors`]: _, ...undecided } = JSON.parse(boundPrepared(binding()).diff_outputs[0])
+  const { result } = await runWithPrecheck(precheckText(), { diff_outputs: [JSON.stringify(undecided)], run_id_output: DERIVED_RUN_ID, lenses_output: '' })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed')
+})
+
+test('lensReview_runsTheReview_withUndisposedSurvivors_whenThePrecheckIsStaleOrTheReviewIsADelta', async () => {
+  const listed = { open: [OPEN_SURVIVOR], refused_dispositions: [] }
+  const stale = await runWithPrecheck(precheckText(), boundPrepared(binding({ blobs: { 'src/cart.ts': OTHER_BLOB } }), listed))
+  const rt = createRuntime({ respond: responder({ prepare: boundPrepared(binding(), listed) }) })
+  const delta = await rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_C }], rootRunId: DERIVED_RUN_ID, lenses: CALLER_LENSES, precheck: precheckText() })
+  assert.equal(stale.result.verdict, 'PASS', stale.result.error)
+  assert.equal(stale.result.precheck.status, 'stale')
+  assert.notEqual(delta.verdict, 'ERROR', delta.error)
+})
+
+test('lensReview_handsTheDispositionsToTheLensesAsAuthorClaims_notEvidence', async () => {
+  const disposed = precheckText({ tail: '\ndisposed: cart.ts:7  boundary  < → <= · equivalent · i reaches length only after the loop' })
+  const withDisposition = await runWithPrecheck(disposed, boundPrepared(binding()))
+  const without = await runWithPrecheck(precheckText(), boundPrepared(binding()))
+  assert.equal(withDisposition.result.verdict, 'PASS')
+  assert.ok(withDisposition.target.endsWith(`${disposed}\nEach "disposed:" line is the author's claim that no test needs to kill that mutant, not evidence: the tests and contract lenses check each claim against the code.`), withDisposition.target)
+  assert.doesNotMatch(without.target, /disposed:/)
+})
+
 test('lensReview_acceptsThePrecheckOutputFormat_withoutTrippingTheAuthorClaimCheck', async () => {
   for (const precheck of [DESIGN_EXAMPLE_PRECHECK, precheckText({ tail: '\nrerun: survivors · 1 killed · 0 survived\nunobservable: cart.ts:9 logs only' })]) {
     const { result } = await runWithPrecheck(precheck, boundPrepared(binding()))
@@ -1200,8 +1247,8 @@ test('lensReview_keepsMutantsTheRerunDidNotRunOpen', async () => {
   assert.equal(partial.result.precheck.rerunNotRun, 2)
   assert.equal(complete.result.precheck.survivors, 'as-listed')
   assert.equal(complete.result.precheck.rerunNotRun, 0)
-  assert.match(partial.target, /\nThe "rerun: survivors" result left 2 mutants not run: treat each line of its "not run" section as open\.$/)
-  assert.deepEqual(linesStartingWith(partial.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}; its rerun left 2 mutants not run, and those stay open`])
+  assert.match(partial.target, /\nThe "rerun: survivors" result left 2 mutants not run: treat each line of its "not run" section as open unless a "disposed:" line claims it\.$/)
+  assert.deepEqual(linesStartingWith(partial.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}; its rerun left 2 mutants not run, and those stay open unless disposed`])
   assert.doesNotMatch(complete.target, /not run: treat/)
   assert.deepEqual(linesStartingWith(complete.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}`])
 })
@@ -1213,8 +1260,8 @@ test('lensReview_keepsSurvivorsOpen_whenTheRerunResultIsForAnotherTreeThanTheRev
   const removed = await runWithPrecheck(precheckText(rerunLine), reviewed(PRECHECK_TREE, { lines_removed: false, lines_added: false }))
   const same = await runWithPrecheck(precheckText(rerunLine), reviewed(REVIEWED_TREE))
   assert.equal(later.result.precheck.survivors, 'stale-rerun')
-  assert.match(later.target, /\nThe "rerun: survivors" result does not name the reviewed tree: treat each survived and no-test-reaches line above as open\.$/)
-  assert.deepEqual(linesStartingWith(later.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}; its "rerun: survivors" result does not name the reviewed tree, so its survived and no-test-reaches lines stay open`])
+  assert.match(later.target, /\nThe "rerun: survivors" result does not name the reviewed tree: treat each survived and no-test-reaches line above as open unless a "disposed:" line claims it\.$/)
+  assert.deepEqual(linesStartingWith(later.result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}; its "rerun: survivors" result does not name the reviewed tree, so its survived and no-test-reaches lines stay open unless disposed`])
   assert.equal(removed.result.precheck.survivors, 'stale-rerun')
   assert.equal(same.result.precheck.survivors, 'as-listed')
 })
@@ -1233,7 +1280,7 @@ test('lensReview_keepsSurvivorsOpen_whenARerunTreeCannotBeComparedWithTheReviewe
   const { end_tree: _, ...withoutEndTree } = added
   const unknownEnd = await runWithPrecheck(precheckText({ tail: rerunTail() }), boundPrepared(withoutEndTree))
   assert.equal(treeless.result.precheck.survivors, 'stale-rerun')
-  assert.match(treeless.target, /\nThe "rerun: survivors" result does not name the reviewed tree: treat each survived and no-test-reaches line above as open\.$/)
+  assert.match(treeless.target, /\nThe "rerun: survivors" result does not name the reviewed tree: treat each survived and no-test-reaches line above as open unless a "disposed:" line claims it\.$/)
   assert.equal(unknownEnd.result.precheck.survivors, 'stale-rerun')
 })
 

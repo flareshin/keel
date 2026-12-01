@@ -4,7 +4,7 @@ import { isJsonObject, parseJsonKeepingIntegers, stringifySorted } from '../../m
 import type { JsonValue } from '../../measure/lib/measurekit/json.ts';
 import * as affected from '../precheck/affected.ts';
 import { ruleCheckLines, typecheck } from '../precheck/author.ts';
-import { bindPrecheck, missingRunnableTestReason, precheckRequirement } from '../precheck/binding.ts';
+import { bindPrecheck, censusBeforeRerun, missingRunnableTestReason, precheckRequirement } from '../precheck/binding.ts';
 import { renderCensus, renderRerun, summarizeCensus, summarizeRerun } from '../precheck/render.ts';
 import { buildChains } from './chain.ts';
 import * as codexLenses from './codex_lenses.ts';
@@ -203,7 +203,7 @@ async function precheckRun(rest: string[]): Promise<number> {
 
 async function precheckRerun(rest: string[]): Promise<number> {
   const { options, base, repoRoot, reviewBase } = resolvePrecheckTarget(rest, PRECHECK_RERUN_OPTIONS, 'keel precheck rerun --repo <path> --base <ref> --census <file>');
-  const { censusBeforeRerun, RerunRefused, rerunSurvivors } = await loadNeedingTypescript(seams.loadRerun, 'rerun');
+  const { RerunRefused, rerunSurvivors } = await loadNeedingTypescript(seams.loadRerun, 'rerun');
   requireTypecheck(repoRoot);
   const census = censusBeforeRerun(readCensusFile(options['--census']!));
   try {

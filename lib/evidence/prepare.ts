@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { InvalidUtf8Error, readUtf8 } from '../../measure/lib/measurekit/files.ts';
 import { parseJsonKeepingIntegers } from '../../measure/lib/measurekit/json.ts';
 import { countNeedsFixesLinks } from './chain.ts';
-import { bindPrecheck, precheckRequirement, precheckTreeOf } from '../precheck/binding.ts';
+import { bindPrecheck, precheckRequirement, precheckTreeOf, undisposedSurvivors } from '../precheck/binding.ts';
 import * as env from './env.ts';
 import * as gitcmd from './gitcmd.ts';
 import * as registry from './registry.ts';
@@ -16,10 +16,13 @@ const TARGET_KEYS = new Set(['repo', 'base', 'head', 'since']);
 export function review(request: JsonObject): JsonObject {
   const diffs = request['diffs'];
   if (!Array.isArray(diffs) || diffs.length === 0) throw new writers.Usage('review prepare needs a nonempty diffs list');
-  const precheckTree = typeof request['precheck'] === 'string' ? precheckTreeOf(request['precheck']) : null;
+  const precheck = typeof request['precheck'] === 'string' ? request['precheck'] : null;
+  const precheckTree = precheck === null ? null : precheckTreeOf(precheck);
   const prepared = diffs.map(prepareTarget).map((target) => precheckTree ? withPrecheckBinding(target, precheckTree) : target);
-  const requirable = request['precheck'] === undefined && prepared.length === 1 && !diffs[0]['since'];
-  const targets = requirable ? prepared.map(withPrecheckRequirement) : prepared;
+  const isOneRepoRoot = prepared.length === 1 && !diffs[0]['since'];
+  const requirable = request['precheck'] === undefined && isOneRepoRoot;
+  const decidable = precheck !== null && isOneRepoRoot;
+  const targets = requirable ? prepared.map(withPrecheckRequirement) : decidable ? prepared.map((target) => withUndisposedSurvivors(target, precheck)) : prepared;
   const lensesPath = join(env.dataDir(), 'workflows/review-lenses.json');
   const lenses: JsonObject = 'lenses' in request ? {} : parseJsonKeepingIntegers(readUtf8(lensesPath)) as JsonObject;
   return {
@@ -34,6 +37,12 @@ export function review(request: JsonObject): JsonObject {
 function withPrecheckBinding(target: JsonObject, precheckTree: string): JsonObject {
   const end = target['head'] || target['snapshot_tree'];
   return { ...target, precheck_binding: bindPrecheck(target['repo_root'], target['review_base'], end, precheckTree) };
+}
+
+function withUndisposedSurvivors(target: JsonObject, precheck: string): JsonObject {
+  const binding = target['precheck_binding'];
+  if (!binding) return target;
+  return { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) } };
 }
 
 function withPrecheckRequirement(target: JsonObject): JsonObject {

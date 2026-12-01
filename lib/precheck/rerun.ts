@@ -2,11 +2,11 @@ import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { diffEntries } from '../evidence/gitcmd.ts';
 import { baselineTimeoutSeconds, materializeTree, runBaseline } from './baseline.ts';
-import { bindPrecheck, precheckTreeOf } from './binding.ts';
+import { bindPrecheck, openMutantLines, precheckTreeOf } from './binding.ts';
 import { changedScripts, currentHostLoad, describeMutant, mutantTargets, settledVerdicts } from './census.ts';
 import type { CensusMutant, CensusResult, CensusTarget } from './census.ts';
 import { addedLinesByPath } from './consumers.ts';
-import { COLUMN_GAP, mutantLine, OPEN_SECTIONS, renderStoppedBaseline, RERUN_LINE_START } from './render.ts';
+import { COLUMN_GAP, mutantLine, renderStoppedBaseline } from './render.ts';
 import { runMutants } from './run.ts';
 import type { MutantTarget } from './run.ts';
 import { isRunnableTest } from './select.ts';
@@ -21,25 +21,9 @@ export interface SurvivorRerun {
 
 export class RerunRefused extends Error {}
 
-const INDENTED = /^\s/u;
 const BLOBS_LINE = /^blobs\s+(.*)$/mu;
 const BLOB_SEPARATOR = ' · ';
 const RUN_FULL_PRECHECK = 'run keel precheck run';
-
-export function censusBeforeRerun(output: string): string {
-  const start = output.search(new RegExp(`^${RERUN_LINE_START}`, 'mu'));
-  return (start < 0 ? output : output.slice(0, start)).trimEnd();
-}
-
-export function openMutantLines(census: string): string[] {
-  const lines = census.split('\n');
-  return lines.flatMap((line, index) => (OPEN_SECTIONS.includes(line) ? linesOfSection(lines, index + 1) : []));
-}
-
-function linesOfSection(lines: string[], start: number): string[] {
-  const end = lines.findIndex((line, index) => index >= start && !INDENTED.test(line));
-  return lines.slice(start, end < 0 ? lines.length : end);
-}
 
 export async function rerunSurvivors(repo: string, target: CensusTarget, census: string, baselineBudgetMs?: number): Promise<SurvivorRerun> {
   const precheckTree = precheckTreeOf(census);

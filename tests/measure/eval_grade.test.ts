@@ -504,12 +504,15 @@ describe("live config", () => {
 
   describe("vault redirect", () => {
     const savedDataDir = process.env["KEEL_DATA_DIR"]
+    const savedTempDir = process.env["TMPDIR"]
     const personal = "## Vault: `~/notes/vault/`\n- read `~/notes/vault/` first; also " + os.homedir() + "/notes/vault/Learnings\n"
     let emptyVault: string
 
     beforeEach(() => {
       process.env["KEEL_DATA_DIR"] = path.join(root, "data")
-      emptyVault = path.join(root, "data", "state", "keel", "eval-empty-vault")
+      fs.mkdirSync(path.join(root, "tmp"))
+      process.env["TMPDIR"] = path.join(root, "tmp")
+      emptyVault = path.join(root, "tmp", "keel-eval-empty-vault")
       recordMode("plugin")
       enableKeelPlugin(true)
       writeKeelSkill()
@@ -519,6 +522,8 @@ describe("live config", () => {
     afterEach(() => {
       if (savedDataDir === undefined) delete process.env["KEEL_DATA_DIR"]
       else process.env["KEEL_DATA_DIR"] = savedDataDir
+      if (savedTempDir === undefined) delete process.env["TMPDIR"]
+      else process.env["TMPDIR"] = savedTempDir
     })
 
     const declareVaultRoot = (text: string) => {
@@ -526,6 +531,14 @@ describe("live config", () => {
       fs.writeFileSync(path.join(overlay, "measure", "evals", "vault-root"), text)
     }
     const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+
+    it("emptyVaultDirToRecreate_liesUnderTheTempDir_outsideTheConfigAndDataDirsWhereTheCliDeniesLookups", () => {
+      declareVaultRoot("~/notes/vault/\n")
+      const emptyDir = emptyVaultDirToRecreate() as string
+      assert.equal(emptyDir, path.join(root, "tmp", "keel-eval-empty-vault"))
+      for (const deniedRoot of [config, path.join(root, "data")]) assert.equal(emptyDir.startsWith(deniedRoot + path.sep), false, emptyDir)
+      assert.equal(sessionContextToInject(config, keel, "refining-requests")?.includes(path.join(root, "tmp", "keel-eval-empty-vault") + "/"), true)
+    })
 
     it("sessionContextToInject_keepsTheVaultPath_andNothingIsRecreated_whenTheOverlayDeclaresNoVaultRoot", () => {
       assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)

@@ -80,8 +80,9 @@ describe("eval cli", () => {
     box.installKeelPlugin()
     box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n- read `~/notes/vault/` first\n")
     box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
-    const emptyVault = path.join(box.data, "state", "keel", "eval-empty-vault")
-    box.write("data/state/keel/eval-empty-vault/Worklog/note.md", "written by an earlier run\n")
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    const emptyVault = path.join(box.root, "tmp", "keel-eval-empty-vault")
+    box.write("tmp/keel-eval-empty-vault/Worklog/note.md", "written by an earlier run\n")
     box.seedSuite(box.askScenario(), box.editScenario())
     const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
     assert.equal(completed.status, 0, completed.stderr)
@@ -95,12 +96,14 @@ describe("eval cli", () => {
   it("fullRun_createsNoEmptyVault_whenTheOverlayDeclaresNoVaultRoot", () => {
     box.installKeelPlugin()
     box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
     box.seedSuite(box.askScenario(), box.editScenario())
     const [completed] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
     assert.equal(completed.status, 0, completed.stderr)
     const argv: string[] = box.stubCalls()[0].argv
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Principles\n\n## Vault: `~/notes/vault/`\n\n" + QUESTION_PROTOCOL)
-    assert.equal(fs.existsSync(path.join(box.data, "state", "keel", "eval-empty-vault")), false)
+    assert.equal(fs.existsSync(path.join(box.root, "tmp", "keel-eval-empty-vault")), false)
   })
 
   it("usageError_beforeAnyRun_whenThePrinciplesTheHookWouldInjectCannotBeRead", () => {

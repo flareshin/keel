@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 
 import { principlesContext } from "../../../../hooks/principles/principles.ts"
@@ -15,7 +16,7 @@ export const GENERATED_CLAUDE_MD_HEADER =
 const V1_BASELINE_SUFFIX = "-v1baseline"
 const PROJECT_SLUG_CHARS = /[^A-Za-z0-9]/gu
 const VAULT_ROOT_DECLARATION = path.join("measure", "evals", "vault-root")
-const EMPTY_VAULT_DIR = path.join("state", "keel", "eval-empty-vault")
+const EMPTY_VAULT_DIR_NAME = "keel-eval-empty-vault"
 
 export interface ConfigFingerprint {
   link_mode: LinkMode
@@ -80,7 +81,7 @@ export function emptyVaultDirToRecreate(): string | null {
 }
 
 function emptyVaultDir(): string {
-  return path.join(env.dataDir(), EMPTY_VAULT_DIR)
+  return path.join(fs.realpathSync(os.tmpdir()), EMPTY_VAULT_DIR_NAME)
 }
 
 function declaredVaultRoot(overlayDir: string): string | null {

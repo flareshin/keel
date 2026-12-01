@@ -145,7 +145,7 @@ describe("runOnce empty vault", () => {
 
   beforeEach(() => {
     root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-runner-vault-")))
-    vault = path.join(root, "state", "keel", "eval-empty-vault")
+    vault = path.join(root, "keel-eval-empty-vault")
     seenPath = path.join(root, "seen.json")
   })
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }))

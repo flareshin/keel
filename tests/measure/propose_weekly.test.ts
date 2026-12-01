@@ -5,7 +5,7 @@ import path from "node:path"
 
 import { addDays } from "../../measure/lib/measurekit/dates.ts"
 import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts"
-import { FUTURE, PAST, TODAY, MeasureSandbox, charterRow, ledgerRow } from "./helpers.ts"
+import { FUTURE, NOW_TS, PAST, TODAY, MeasureSandbox, UNREADABLE_EVAL_CONFIGS, charterRow, givenKeelPluginEnabled, ledgerRow } from "./helpers.ts"
 
 const EXTENDED = addDays(TODAY, 60)
 const SESSIONS = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
@@ -59,6 +59,22 @@ describe("propose", () => {
     assert.deepEqual(proposals.map((p) => [p.id, p.action, p.from, p.to]), [["C-demo", "recheck", "hook", "hook"]])
     assert.equal(proposals[0].reason, "metric errored, nothing counted: runner crashes exited 3: boom")
   })
+
+  for (const { name, breakConfig, cause } of UNREADABLE_EVAL_CONFIGS) {
+    it(`propose_rechecksAnEvalsRowInsteadOfDemoting_when${name}`, () => {
+      givenKeelPluginEnabled(box)
+      box.write("keel/PRINCIPLES.md", "# Principles\n")
+      box.write("keel/skills/demo-skill/SKILL.md", "# skill\n")
+      box.writeLedger("keel/ledger.tsv", [
+        ledgerRow("C-demo", { review_by: PAST, layer: "skill", enforced_at: "skill:demo-skill", why_not_stronger: "Judgment.", metric: "evals:demo" }),
+      ])
+      box.appendLog("keel-evals.jsonl", { ts: NOW_TS, eval_id: "demo", rule_id: "C-demo", case: "suite", pass: true, model: "m" })
+      breakConfig(box)
+      const proposals = propose()
+      assert.deepEqual(proposals.map((p) => [p.id, p.action, p.from, p.to]), [["C-demo", "recheck", "skill", "skill"]])
+      assert.match(proposals[0].reason, cause)
+    })
+  }
 
   it("propose_reviewsAnObservedRow_likeAnActiveOne", () => {
     box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST, enforced_at: "hook:git-guard", status: "observe" })])

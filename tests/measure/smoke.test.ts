@@ -5,7 +5,7 @@ import path from "node:path"
 
 import { addDays } from "../../measure/lib/measurekit/dates.ts"
 import { MAX_CONCURRENT_RUNNERS } from "../../measure/lib/measurekit/metrics.ts"
-import { CHECKOUT, FUTURE, NOW_TS, PAST, TODAY, charterRow, ledgerRow, readText } from "./helpers.ts"
+import { CHECKOUT, FUTURE, NOW_TS, PAST, TODAY, UNREADABLE_EVAL_CONFIGS, charterRow, givenKeelPluginEnabled, ledgerRow, readText } from "./helpers.ts"
 import { SmokeHarness } from "./smoke_helpers.ts"
 
 let harness: SmokeHarness
@@ -258,6 +258,18 @@ describe("ledger checks", () => {
       "failing: C-first-slow: runner first-slow exited 3: late; C-second-fast: runner second-fast exited 4: early; C-third-missing: no runner measure/metrics/third-missing in keel or overlay",
     )
   })
+
+  const crashesIdTaggingFirst = (name: string) => name === "PrinciplesMdCannotBeRead"
+  for (const { name, breakConfig, cause } of UNREADABLE_EVAL_CONFIGS.filter(({ name }) => !crashesIdTaggingFirst(name))) {
+    it(`metrics_reportsAnEvalsRowError_when${name}`, () => {
+      givenKeelPluginEnabled(harness.box)
+      keelRows(charterRow("K1"), ledgerRow("C-evals", { layer: "skill", enforced_at: "skill:demo", why_not_stronger: "Judgment.", metric: "evals:demo" }))
+      harness.box.appendLog("keel-evals.jsonl", { ts: NOW_TS, eval_id: "demo", rule_id: "C-evals", case: "suite", pass: true, model: "m" })
+      breakConfig(harness.box)
+      const item = assertStatus("metrics", "keel", "FAIL", "C-evals: cannot fingerprint the current config of eval demo: ")
+      assert.match(item.detail, cause)
+    })
+  }
 
   it("metrics_isGrace_whenRowCountsZeroBeforeGraceUntil", () => {
     keelRows(charterRow("K1"), ledgerRow("C-silent", { grace_until: FUTURE }))

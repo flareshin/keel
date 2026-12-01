@@ -5,7 +5,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { addDays } from "../../measure/lib/measurekit/dates.ts"
-import { FUTURE, NOW_TS, PAST, TODAY, MeasureSandbox, ledgerRow } from "./helpers.ts"
+import { FUTURE, NOW_TS, PAST, TODAY, MeasureSandbox, UNREADABLE_EVAL_CONFIGS, givenKeelPluginEnabled, ledgerRow } from "./helpers.ts"
 import type { LedgerRowValues } from "./helpers.ts"
 
 describe("measure run", () => {
@@ -253,9 +253,7 @@ describe("measure run", () => {
       ({ link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha(principles), skill_md_sha256: sha(skill), session_context_sha256: sha(principles) })
 
     beforeEach(() => {
-      box.env["CLAUDE_CONFIG_DIR"] = box.data
-      box.write("data/state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
-      box.write("data/settings.json", JSON.stringify({ enabledPlugins: { "keel@keel": true } }))
+      givenKeelPluginEnabled(box)
       box.write(PRINCIPLES_FILE, "# Principles\n")
       givenKeelRows(ledgerRow("C-demo", { layer: "skill", enforced_at: "skill:demo-skill", metric: "evals:demo", grace_until: PAST }))
     })
@@ -301,6 +299,18 @@ describe("measure run", () => {
       assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
       assert.match(result.error, /\(session_context_sha256 changed since\)/)
     })
+
+    for (const { name, breakConfig, cause } of UNREADABLE_EVAL_CONFIGS) {
+      it(`run_reportsARowErrorInsteadOfCrashing_when${name}`, () => {
+        box.write(SKILL_FILE, "# skill\n")
+        givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Principles\n") })
+        breakConfig(box)
+        const [completed, result] = box.runJson("run", ["C-demo"])
+        assert.deepEqual([completed.status, result?.count, result?.status], [1, 0, "FAIL"], completed.stderr)
+        assert.match(result.error, /^cannot fingerprint the current config of eval demo: /)
+        assert.match(result.error, cause)
+      })
+    }
 
     it("run_failsAsStale_whenTheNewestPassPredatesConfigFingerprints", () => {
       box.write(SKILL_FILE, "# skill\n")

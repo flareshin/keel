@@ -1,3 +1,4 @@
 ### Fixed
 
 - `measure/evals/eval` now reads the principles text it injects once, when it builds the plan, and both the `--append-system-prompt` value and `session_context_sha256` come from that one value. Before, `config.json` re-read `PRINCIPLES.md` and `PERSONAL.md` when it was saved after the runs, so an edit during a run recorded the hash of text the session never got.
+- `measure/run`, `measure/smoke` and `measure/propose` no longer crash on a skill-enforced `evals:` row when the current config fingerprint cannot be read: a malformed `link-state.json` or an unreadable `PRINCIPLES.md` or `PERSONAL.md` now gives that row 0 items and an `error` naming the read failure, and `measure/propose` proposes `recheck` for it instead of stopping (a crash) or demoting. Smoke still stops on an unreadable `PRINCIPLES.md`, earlier, in its id-tagging check.

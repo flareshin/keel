@@ -4,10 +4,11 @@ import os from "node:os"
 import path from "node:path"
 
 import { principlesContext } from "../../../../hooks/principles/principles.ts"
+import { Refused } from "../../../../lib/link/config.ts"
 import type { LinkMode } from "../../../../lib/link/config.ts"
-import { keelPluginSetting, readRecordedMode } from "../../../../lib/link/settings_json.ts"
+import { keelPluginSetting, LinkStateError, readRecordedMode } from "../../../../lib/link/settings_json.ts"
 import * as env from "../../../lib/measurekit/env.ts"
-import { expandHome, firstLine, isFile, isSymlink, readUtf8, resolveLinks } from "../../../lib/measurekit/files.ts"
+import { expandHome, firstLine, InvalidUtf8Error, isFile, isSymlink, isSystemError, readUtf8, resolveLinks } from "../../../lib/measurekit/files.ts"
 import { isJsonObject, parseJson } from "../../../lib/measurekit/json.ts"
 
 export const GENERATED_CLAUDE_MD_HEADER =
@@ -76,6 +77,10 @@ export function runConfigFingerprint(configDir: string, keelHome: string, skill:
 function withEmptyVaultFingerprinted(sessionContext: string | null): string | null {
   const emptyDir = emptyVaultDirToRecreate()
   return sessionContext === null || emptyDir === null ? sessionContext : sessionContext.replaceAll(emptyDir, FINGERPRINTED_EMPTY_VAULT)
+}
+
+export function isConfigReadError(error: unknown): error is Error {
+  return error instanceof Refused || error instanceof LinkStateError || error instanceof SyntaxError || error instanceof InvalidUtf8Error || isSystemError(error)
 }
 
 export function sessionContextToInject(configDir: string, keelHome: string, skill: string): string | null {

@@ -11,7 +11,8 @@ import { FIRES_LOG, isSyntheticSession, PROCEDURAL_KIND } from "./fireslog.ts"
 import { isJsonObject, parseJson } from "./json.ts"
 import type { JsonObject, JsonValue } from "./json.ts"
 import { runProcess, runProcessAsync } from "./subprocess.ts"
-import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint } from "../../evals/lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isConfigReadError } from "../../evals/lib/evalkit/liveconfig.ts"
+import type { ConfigFingerprint } from "../../evals/lib/evalkit/liveconfig.ts"
 import { TimeoutExpired } from "./timeout.ts"
 import type { RunResult } from "./subprocess.ts"
 
@@ -95,11 +96,20 @@ function evalItems(evalId: string, since: string, enforcedAt: string): MetricIte
 }
 
 function staleReason(evalId: string, newest: JsonObject, skill: string): string | null {
-  const current = configFingerprint(cliConfigDir(), env.keelHome(), skill)
+  const current = currentFingerprint(evalId, skill)
   const changed = CONFIG_FINGERPRINT_KEYS.filter((key) => newest[key] !== current[key])
   if (changed.length === 0) return null
   return `eval ${evalId}'s newest pass measured another config (${changed.join(", ")} changed since); `
     + `rerun measure/evals/eval --model ${String(newest["model"])} ${evalId}`
+}
+
+function currentFingerprint(evalId: string, skill: string): ConfigFingerprint {
+  try {
+    return configFingerprint(cliConfigDir(), env.keelHome(), skill)
+  } catch (error) {
+    if (isConfigReadError(error)) throw new MetricError(`cannot fingerprint the current config of eval ${evalId}: ${error.message}`)
+    throw error
+  }
 }
 
 function isRegradeOfLatestRun(regrade: JsonObject, lines: JsonObject[], since: string): boolean {

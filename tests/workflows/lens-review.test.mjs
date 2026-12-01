@@ -7,6 +7,7 @@ import {
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { blockingFindings } from '../../lib/evidence/findings.ts'
+import { reviewScore } from '../../lib/evidence/scores.ts'
 import { SPACE_CHARS } from '../../hooks/lib/hookkit/text.ts'
 import { isBlankEitherWay } from '../../lib/evidence/text.ts'
 
@@ -1447,4 +1448,48 @@ test('lensReview_scoresEachFiredLensOnlyByItsOwnNewFindings', async () => {
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   assert.equal(result.score.value, 84)
   assert.equal(result.report.split('\n')[3], 'Lens scores (high/medium/low): contract 90 (0/1/0), writing-readable-code 94 (0/0/2), rule-checks 100 (0/0/0)')
+})
+
+function scoreBreakdown(report) {
+  return report.split('\n\n').find((block) => block.startsWith('Score breakdown'))
+}
+
+test('lensReview_explainsEachDeductionWorstFirst_underItsLens_inTheScoreBreakdown', async () => {
+  const audits = {
+    contract: { findings: [finding('c1', 'low'), finding('c2', 'medium'), { ...finding('c3', 'high'), origin: 'pre-existing' }, finding('c4', 'high')] },
+  }
+  const verdicts = {
+    c1: { verdict: 'CONFIRMED', evidence: 'reran' }, c2: { verdict: 'CONFIRMED', evidence: 'reran' },
+    c3: { verdict: 'CONFIRMED', evidence: 'git show base:a.py has the same line', origin: 'pre-existing' },
+    c4: { verdict: 'REFUTED', evidence: 'by design' },
+  }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(scoreBreakdown(result.report), [
+    'Score breakdown (100 minus 25 per high, 10 per medium, 3 per low finding in the new code):',
+    '- contract 87: 2 deduction(s)',
+    '  -10 contract/c2 [medium]: summary c2',
+    '  -3 contract/c1 [low]: summary c1',
+    '- writing-readable-code 100: nothing deducted',
+    '- rule-checks 100: nothing deducted',
+    'Not deducted: 1 pre-existing, 1 refuted',
+  ].join('\n'))
+})
+
+test('lensReview_givesNoBreakdown_whenTheReviewIsIncomplete', async () => {
+  const rt = createRuntime({ respond: responder({ audits: { 'rule-checks': null } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.match(scoreBreakdown(result.report), /^Score breakdown \([^)]*\): n\/a \(the review is incomplete\)$/)
+})
+
+test('reviewScore_readsBackTheScoreAndLensScores_thatTheWorkflowReportWrites', async () => {
+  const audits = { contract: { findings: [finding('c1', 'medium')] }, 'writing-readable-code': { findings: [finding('r1', 'low')] } }
+  const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' }, r1: { verdict: 'CONFIRMED', evidence: 'reran' } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.deepEqual(reviewScore(result.report), {
+    value: result.score.value, high: result.score.high, medium: result.score.medium, low: result.score.low,
+    version: result.score.version, round: result.score.round,
+    lenses: result.score.lenses.map(({ value, ...rest }) => ({ ...rest, score: value })),
+  })
 })

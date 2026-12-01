@@ -605,6 +605,23 @@ function describeScore(score) {
   return `Score: ${score.value}/${SCORE_MAX} for the new code (high ${score.high}, medium ${score.medium}, low ${score.low}; ${scope})\nLens scores (high/medium/low): ${lensScores}`
 }
 
+function describeScoreBreakdown(score, outcome, audit) {
+  const title = `Score breakdown (${SCORE_MAX} minus ${SCORE_PENALTY.high} per high, ${SCORE_PENALTY.medium} per medium, ${SCORE_PENALTY.low} per low finding in the new code)`
+  if (score.value === null) return `${title}: n/a (the review is incomplete)`
+  const newFindings = [...outcome.blocking, ...outcome.nonBlocking]
+  const lensLines = score.lenses.map((l) => {
+    const deductions = newFindings.filter((f) => f.lens === l.lens).sort(byPenaltyDescending)
+      .map((f) => `\n  -${SCORE_PENALTY[f.impact]} ${toOneLine(f.lens)}/${toOneLine(f.id)} [${toOneLine(f.impact)}]: ${toOneLine(f.summary)}`)
+    return `- ${toOneLine(l.lens)} ${l.value}: ${deductions.length ? `${deductions.length} deduction(s)${deductions.join('')}` : 'nothing deducted'}`
+  })
+  const notDeducted = `Not deducted: ${outcome.preExisting.length} pre-existing, ${audit.refuted.length} refuted`
+  return `${title}:\n${lensLines.join('\n')}\n${notDeducted}`
+}
+
+function byPenaltyDescending(a, b) {
+  return SCORE_PENALTY[b.impact] - SCORE_PENALTY[a.impact]
+}
+
 function buildReport(outcome, score, audit, reviewed, evidenceLines, precheck) {
   return [
     `VERDICT: ${outcome.verdict}`,
@@ -618,6 +635,7 @@ function buildReport(outcome, score, audit, reviewed, evidenceLines, precheck) {
     describeFindings('Unverified (the verifier failed; re-verify before any PASS)', outcome.unverified),
     `Lenses that did not run (re-run the review): ${outcome.failedLenses.length ? toOneLine(outcome.failedLenses.join(', ')) : 'none'}`,
     `Refuted: ${audit.refuted.length}`,
+    describeScoreBreakdown(score, outcome, audit),
     ...(outcome.needsFixesRound >= NEEDS_FIXES_ROUND_CAP && outcome.verdict === 'NEEDS_FIXES' ? [describeStepBack(outcome.needsFixesRound)] : []),
     ...(outcome.verdict === 'PASS' ? [describeApproval()] : []),
     describeLensNotes(audit.lensNotes || []),

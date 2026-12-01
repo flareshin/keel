@@ -186,7 +186,7 @@ function summarize(formula: ScoreFormula, scores: RunScore[], lowest: number): o
     by_lens: [...lenses].map(([lens, lensValues]) => ({ lens, runs: lensValues.length, ...distribution(lensValues) }))
       .sort((left, right) => (left.mean ?? 0) - (right.mean ?? 0) || compareCodePoints(left.lens, right.lens)),
     lowest: scores.filter(({ score }) => score.value !== null)
-      .sort((left, right) => (left.score.value as number) - (right.score.value as number) || compareCodePoints(left.run.runId, right.run.runId))
+      .sort((left, right) => (left.score.value as number) - (right.score.value as number))
       .slice(0, lowest).map(describeRun),
   }
 }
@@ -216,8 +216,8 @@ function describeRun({ run, score }: RunScore): object {
 
 function moved(before: RunScore[], after: RunScore[], lowest: number): object[] {
   return after.map((entry, index) => ({ entry, delta: (entry.score.value ?? 0) - (before[index]!.score.value ?? 0), from: before[index]!.score.value }))
-    .filter(({ entry, delta }) => entry.score.value !== null && delta !== 0)
-    .sort((left, right) => Math.abs(right.delta) - Math.abs(left.delta) || compareCodePoints(left.entry.run.runId, right.entry.run.runId))
+    .filter(({ delta }) => delta !== 0)
+    .sort((left, right) => Math.abs(right.delta) - Math.abs(left.delta))
     .slice(0, lowest)
     .map(({ entry, delta, from }) => ({ run_id: entry.run.runId, from, to: entry.score.value, delta }))
 }

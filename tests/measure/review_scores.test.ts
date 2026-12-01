@@ -11,9 +11,9 @@ const TOOL = "metrics/review-scores"
 const V1 = { version: 1, max: 100, penalty: { high: 25, medium: 10, low: 3 } }
 const V2 = { version: 2, max: 100, penalty: { high: 30, medium: 5, low: 1 } }
 
-function report(lines: { runId: string, rootRunId?: string, repoRoot?: string, merge?: string[], non?: string[], pre?: string[], unverified?: string[], notRun?: string, fired?: string }): string {
+function report(lines: { runId: string, rootRunId?: string, repoRoot?: string, merge?: string[], non?: string[], pre?: string[], unverified?: string[], notRun?: string, fired?: string, claim?: Record<string, unknown> }): string {
   const section = (title: string, items: string[] | undefined) => items?.length ? `${title} (${items.length}):\n${items.join("\n")}` : `${title}: none`
-  const claim = { v: 1, repo_root: lines.repoRoot ?? "/work/app", run_id: lines.runId, root_run_id: lines.rootRunId ?? lines.runId }
+  const claim = lines.claim ?? { v: 1, repo_root: lines.repoRoot ?? "/work/app", run_id: lines.runId, root_run_id: lines.rootRunId ?? lines.runId }
   return [
     `VERDICT: ${lines.merge?.length ? "NEEDS_FIXES" : "PASS"}`,
     "Score: 100/100 for the new code (high 0, medium 0, low 0; score v1, root review)",
@@ -60,6 +60,15 @@ describe("review score parsing", () => {
     assert.equal(parseReport("VERDICT: PASS\n\nMerge-blocking: none"), null)
   })
 
+  it("parseReport_readsNoLensFromAnEmptyOrNoneLensesFiredLine", () => {
+    assert.deepEqual(parseReport(report({ runId: "rv-1", fired: "none" }))?.lensesFired, [])
+    assert.deepEqual(parseReport(report({ runId: "rv-1", fired: "" }))?.lensesFired, [])
+  })
+
+  it("parseReport_countsAReportWithoutNotRunOrUnverifiedLinesAsComplete", () => {
+    assert.equal(parseReport("VERDICT: PASS\n\nLenses fired: tests\n\nMerge-blocking: none")?.complete, true)
+  })
+
   it("rescore_appliesEachFormulaPerImpact_andScoresEveryFiredLensByItsOwnFindings", () => {
     const parsed = parseReport(report({ runId: "rv-20261101T000000Z-aaaaaa", merge: [finding("high", "tests/T1"), finding("medium", "contract/C1")], non: [finding("low", "contract/C2")] }))!
 
@@ -91,6 +100,27 @@ describe("review score parsing", () => {
     fs.writeFileSync(file, JSON.stringify({ max: 100, versions: [{ version: 1, penalty: { high: 25, medium: 10 } }] }))
 
     assert.throws(() => loadFormulas(file), /penalty\.low must be a number >= 0/)
+  })
+
+  it("loadFormulas_refusesEachMalformedShape", (t) => {
+    const dir = fs.mkdtempSync(path.join(process.env["TMPDIR"] ?? "/tmp", "review-score-"))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const penalty = { high: 25, medium: 10, low: 3 }
+    const cases: Array<[unknown, RegExp]> = [
+      [[], /expected \{"max": number, "versions"/],
+      [{ versions: [] }, /expected \{"max": number, "versions"/],
+      [{ max: 100, versions: {} }, /expected \{"max": number, "versions"/],
+      [{ max: 100, versions: [7] }, /versions\[0\]: expected \{"version": integer/],
+      [{ max: 100, versions: [{ version: 1.5, penalty }] }, /versions\[0\]: expected \{"version": integer/],
+      [{ max: 100, versions: [{ version: 1 }] }, /versions\[0\]: expected \{"version": integer/],
+      [{ max: 100, versions: [{ version: 1, penalty: { ...penalty, high: "25" } }] }, /penalty\.high must be a number >= 0/],
+      [{ max: 100, versions: [{ version: 1, penalty: { ...penalty, medium: -1 } }] }, /penalty\.medium must be a number >= 0/],
+    ]
+    for (const [content, message] of cases) {
+      const file = path.join(dir, "review-score.json")
+      fs.writeFileSync(file, JSON.stringify(content))
+      assert.throws(() => loadFormulas(file), message, JSON.stringify(content))
+    }
   })
 
   it("theShippedFormulaFile_loads_withVersionsInIncreasingOrder", () => {
@@ -126,26 +156,58 @@ describe("review-scores runner", () => {
 
   it("scoresRootRoundsOnly_underEveryVersion_skippingSandboxesDeltasAndUnreadableReports", () => {
     journal("s1", "wf_1", [
-      report({ runId: "rv-20261101T000000Z-aaaaaa", merge: [finding("high", "tests/T1")] }),
+      report({ runId: "rv-20261101T000000Z-aaaaaa", non: [finding("low", "contract/C1")] }),
       report({ runId: "rv-20261101T010000Z-bbbbbb", rootRunId: "rv-20261101T000000Z-aaaaaa" }),
     ])
     journal("s2", "wf_2", [
-      report({ runId: "rv-20261102T000000Z-cccccc", non: [finding("low", "contract/C1")] }),
+      report({ runId: "rv-20261102T000000Z-cccccc", merge: [finding("high", "tests/T1")] }),
       report({ runId: "rv-20261102T000000Z-dddddd", repoRoot: "/private/var/folders/x/eval" }),
       "The reporter failed.",
+      report({ runId: "rv-20261104T000000Z-eeeeee" }),
     ])
 
     const [completed, result] = box.runJson(TOOL)
 
     assert.equal(completed.status, 0, completed.stderr)
-    assert.equal(result.runs, 2)
+    assert.equal(result.runs, 3)
     assert.deepEqual(result.skipped, { "delta round": 1, "eval sandbox repo": 1, "no verdict or lenses-fired line": 1 })
-    assert.deepEqual(result.versions.map((v: any) => [v.version, v.scored, v.mean, v.below_90]), [[1, 2, 86, 0.5], [2, 2, 84.5, 0.5]])
-    assert.deepEqual(result.versions[0].lowest.map((run: any) => [run.run_id, run.score]), [["rv-20261101T000000Z-aaaaaa", 75], ["rv-20261102T000000Z-cccccc", 97]])
+    assert.deepEqual(result.versions.map((v: any) => [v.version, v.scored, v.na, v.mean, v.median, v.p10, v.below_90]), [[1, 3, 0, 90.67, 97, 75, 0.33], [2, 3, 0, 89.67, 99, 70, 0.33]])
+    assert.deepEqual(result.versions[0].lowest.map((run: any) => [run.run_id, run.score]), [["rv-20261102T000000Z-cccccc", 75], ["rv-20261101T000000Z-aaaaaa", 97], ["rv-20261104T000000Z-eeeeee", 100]])
+    assert.deepEqual(result.versions[0].by_lens.map((lens: any) => [lens.lens, lens.runs, lens.mean]), [["tests", 3, 91.67], ["contract", 3, 99]])
     assert.deepEqual(result.moved, [
-      { run_id: "rv-20261101T000000Z-aaaaaa", from: 75, to: 70, delta: -5 },
-      { run_id: "rv-20261102T000000Z-cccccc", from: 97, to: 99, delta: 2 },
+      { run_id: "rv-20261102T000000Z-cccccc", from: 75, to: 70, delta: -5 },
+      { run_id: "rv-20261101T000000Z-aaaaaa", from: 97, to: 99, delta: 2 },
     ])
+  })
+
+  it("ordersLensesOfEqualMeanByName_andReadsOnlyStringResultsOfTheReportStep", () => {
+    const text = report({ runId: "rv-20261101T000000Z-aaaaaa", fired: "tests, contract" })
+    const lines = [
+      { type: "started", key: "k0", label: "report" },
+      { type: "progress", key: "k0", result: report({ runId: "rv-20261101T000000Z-ffffff", fired: "tests, contract" }) },
+      { type: "result", key: "k0", result: { error: "reporter crashed" } },
+      { type: "result", key: "k0", result: text },
+    ]
+    box.write("data/projects/-work/s1/subagents/workflows/wf_1/journal.jsonl", lines.map((line) => JSON.stringify(line)).join("\n") + "\n")
+
+    const [, result] = box.runJson(TOOL, ["--versions", "1"])
+
+    assert.equal(result.runs, 1)
+    assert.deepEqual(result.skipped, {})
+    assert.deepEqual(result.versions[0].by_lens.map((lens: any) => lens.lens), ["contract", "tests"])
+  })
+
+  it("skipsAClaimWithoutRunIdOrRootRunId_andScoresAClaimWithoutRepoRoot", () => {
+    journal("s1", "wf_1", [
+      report({ runId: "x", claim: { v: 1, repo_root: "/work/app", root_run_id: "rv-20261101T000000Z-aaaaaa" } }),
+      report({ runId: "x", claim: { v: 1, repo_root: "/work/app", run_id: "rv-20261101T000000Z-bbbbbb" } }),
+      report({ runId: "x", claim: { v: 1, run_id: "rv-20261101T000000Z-cccccc", root_run_id: "rv-20261101T000000Z-cccccc" } }),
+    ])
+
+    const [, result] = box.runJson(TOOL, ["--versions", "1"])
+
+    assert.deepEqual(result.skipped, { "no run_id": 2 })
+    assert.deepEqual(result.versions[0].lowest.map((run: any) => [run.run_id, run.repo_roots]), [["rv-20261101T000000Z-cccccc", []]])
   })
 
   it("keepsTheLastReportOfARun_andHonoursSinceAndAllRounds", () => {
@@ -184,6 +246,13 @@ describe("review-scores runner", () => {
       verdict: "NEEDS_FIXES", score: 90, high: 0, medium: 1, low: 0, score_version: 1, round: "root",
       lenses: [{ lens: "contract", score: 100, high: 0, medium: 0, low: 0 }, { lens: "tests", score: 90, high: 0, medium: 1, low: 0 }],
     })
+  })
+
+  it("refusesAPositionalArgument_asAUsageError", () => {
+    const completed = box.runMeasure(TOOL, ["stray"])
+
+    assert.equal(completed.status, 2)
+    assert.equal(completed.stdout, "")
   })
 
   it("refusesBackfillAcrossSeveralVersions_andAnUnknownVersion_asUsageErrors", () => {

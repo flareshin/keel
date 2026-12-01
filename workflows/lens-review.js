@@ -113,10 +113,10 @@ if (prepared.error) return failed(prepared.error)
 const { runId, rootRunId, reviewed, lensSet, priorNeedsFixesRounds, effort } = prepared
 const missingPrecheck = findMissingPrecheck(reviewed[0])
 if (missingPrecheck) return failed(missingPrecheck)
+log(`audit effort: ${effort}`)
 const precheck = PRECHECK && bindPrecheck(PRECHECK, reviewed[0])
 const undisposedSurvivors = findUndisposedSurvivors(precheck, reviewed[0])
 if (undisposedSurvivors) return failed(undisposedSurvivors)
-log(`audit effort: ${effort}`)
 if (precheck) log(`precheck: ${describePrecheck(precheck)}`)
 
 const audit = await runAudit(reviewed, lensSet, effort, precheck)
@@ -301,12 +301,8 @@ function findMissingPrecheck(target) {
   return `this diff changes ${requirement.sources} non-test script sources in a repo with precheck tests, so the author's precheck comes first: run keel precheck run --repo '${diff.repo}' --base '${diff.base}' after the tests are green and pass its output verbatim as args.precheck`
 }
 
-function isPrecheckDecidable() {
-  return typeof A.precheck === 'string' && DIFFS.length === 1 && !DIFFS[0].since
-}
-
 function findUndisposedSurvivors(precheck, target) {
-  if (!isPrecheckDecidable() || !precheck || precheck.status !== 'bound') return null
+  if (DIFFS[0].since || precheck?.status !== 'bound') return null
   const survivors = target.precheck_survivors
   if (!isSurvivorsShaped(survivors)) return 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed'
   const { open, refused_dispositions: refused } = survivors

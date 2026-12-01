@@ -48,6 +48,23 @@ describe("review score parsing", () => {
     assert.equal(parsed?.complete, true)
   })
 
+  it("parseReport_takesTheLensFromTheFindingId_whenTheSummaryHoldsAnotherLensSlashIdColon", () => {
+    const parsed = parseReport(report({
+      runId: "rv-20261101T000000Z-aaaaaa",
+      fired: "tests, writing-readable-code",
+      merge: [
+        "- [high] tests/T1: Residual of prior finding contract/caller-delta-2: no test fails\n  At: /work/app/a.ts - a.ts:1 x",
+        "- [medium] writing-readable-code/W1: breaks K5.5/K5.10: one name, two meanings\n  At: /work/app/a.ts - a.ts:1 x",
+      ],
+    }))!
+
+    assert.deepEqual(parsed.findings, [{ impact: "high", lens: "tests" }, { impact: "medium", lens: "writing-readable-code" }])
+    assert.deepEqual(rescore(parsed, V1).lenses, [
+      { lens: "tests", value: 75, high: 1, medium: 0, low: 0 },
+      { lens: "writing-readable-code", value: 90, high: 0, medium: 1, low: 0 },
+    ])
+  })
+
   it("parseReport_readsTheReport_afterALeadingHandBackMarker", () => {
     const parsed = parseReport(`<<<KEEL-REPORT\n${report({ runId: "rv-20261101T000000Z-aaaaaa", merge: [finding("high", "tests/T1")] })}`)
 

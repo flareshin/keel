@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { FINDING_LENS_AND_ID } from "../../../lib/evidence/findings.ts"
 import { isJsonObject } from "./json.ts"
 
 export const IMPACTS = ["high", "medium", "low"] as const
@@ -30,7 +31,7 @@ export interface Rescored {
 const VERDICT_LINE = /^VERDICT: (PASS|NEEDS_FIXES)\b/m
 const SECTION_HEADER = /^(\S[^:(]*?)(?: \([^)]*\))*:/
 const SCORED_SECTIONS = new Set(["Merge-blocking", "Non-blocking"])
-const FINDING_LINE = /^- \[(high|medium|low)\b[^\]]*\] (.+)\/[^\s/]+: /
+const FINDING_LINE = new RegExp(String.raw`^- \[(high|medium|low)\b[^\]]*\] ${FINDING_LENS_AND_ID}`)
 const LENSES_FIRED = /^Lenses fired: (.*)$/m
 const LENSES_NOT_RUN = /^Lenses that did not run \(re-run the review\): (.*)$/m
 const UNVERIFIED = /^Unverified \(the verifier failed; re-verify before any PASS\):? (.*)$/m

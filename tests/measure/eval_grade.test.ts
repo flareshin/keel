@@ -558,6 +558,12 @@ describe("live config", () => {
       assert.equal(sessionContextToInject(config, keel, "refining-requests"), expected)
     })
 
+    it("sessionContextToInject_andConfigFingerprint_neverResolveTheTempDir_whenTheOverlayDeclaresNoVaultRoot", () => {
+      process.env["TMPDIR"] = path.join(root, "missing-tmp")
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)
+      assert.equal(configFingerprint(config, keel, "refining-requests").session_context_sha256, sha("# keel principles\n\n" + personal))
+    })
+
     it("sessionContextToInject_keepsTheVaultPath_whenTheDeclarationFileIsBlank", () => {
       declareVaultRoot("\n")
       assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)

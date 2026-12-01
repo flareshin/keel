@@ -65,6 +65,23 @@ describe("eval cli", () => {
     assert.deepEqual([...new Set(box.evalLines().map((line) => line.session_context_sha256))], [sessionContextSha])
   })
 
+  it("fullRun_fingerprintsTheSessionContextItSent_whenPersonalMdChangesDuringTheRun", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Owner\n")
+    const rewritesPersonal = box.scenario("ask-then-rewrite", {
+      events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], overwriteFiles: { [path.join(box.overlay, "PERSONAL.md")]: "## Owner changed mid-run\n" },
+    })
+    box.seedSuite(rewritesPersonal, box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const sentText = "# Principles\n\n## Owner\n"
+    const appended = box.stubCalls().map((call) => call.argv[call.argv.indexOf("--append-system-prompt") + 1])
+    assert.deepEqual([...new Set(appended)], [sentText + "\n" + QUESTION_PROTOCOL])
+    const sentSha = createHash("sha256").update(sentText).digest("hex")
+    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, sentSha)
+    assert.deepEqual([...new Set(box.evalLines().map((line) => line.session_context_sha256))], [sentSha])
+  })
+
   it("fullRun_appendsOnlyTheQuestionProtocol_andRecordsNoSessionContext_whenTheLinkedClaudeMdCarriesThePrinciples", () => {
     box.linkKeel()
     box.seedSuite(box.askScenario(), box.editScenario())

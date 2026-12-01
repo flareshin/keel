@@ -9,6 +9,7 @@ interface Scenario {
   sleep?: number
   leave_project_dir?: boolean
   leave_session_files?: string[]
+  overwrite_files?: Record<string, string>
   rounds?: Scenario[]
 }
 
@@ -47,6 +48,7 @@ function main(): number {
     const slug = fs.realpathSync(process.cwd()).replace(/[^A-Za-z0-9]/g, "-")
     fs.mkdirSync(path.join(process.env["CLAUDE_CONFIG_DIR"] as string, "projects", slug), { recursive: true })
   }
+  for (const [absolutePath, content] of Object.entries(scenario.overwrite_files ?? {})) fs.writeFileSync(absolutePath, content)
   for (const relativePath of scenario.leave_session_files ?? []) {
     const slug = fs.realpathSync(process.cwd()).replace(/[^A-Za-z0-9]/g, "-")
     const target = path.join(process.env["CLAUDE_CONFIG_DIR"] as string, "projects", slug, relativePath)

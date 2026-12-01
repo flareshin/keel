@@ -58,6 +58,10 @@ export function suiteEvalId(evalId: string, keelLive: boolean): string {
 }
 
 export function configFingerprint(configDir: string, keelHome: string, skill: string): ConfigFingerprint {
+  return runConfigFingerprint(configDir, keelHome, skill, sessionContextToInject(configDir, keelHome, skill))
+}
+
+export function runConfigFingerprint(configDir: string, keelHome: string, skill: string, sessionContext: string | null): ConfigFingerprint {
   const mode = linkMode(configDir, keelHome)
   const pluginServes = mode === "plugin"
   return {
@@ -65,8 +69,13 @@ export function configFingerprint(configDir: string, keelHome: string, skill: st
     claude_md_sha256: sha256(path.join(configDir, "CLAUDE.md")),
     principles_md_sha256: pluginServes ? sha256(principlesFile(keelHome)) : null,
     skill_md_sha256: sha256(pluginServes ? pluginSkillFile(keelHome, skill) : path.join(configDir, "skills", skill, "SKILL.md")),
-    session_context_sha256: textSha256(sessionContextWithEmptyVaultAt(configDir, keelHome, skill, () => FINGERPRINTED_EMPTY_VAULT)),
+    session_context_sha256: textSha256(withEmptyVaultFingerprinted(sessionContext)),
   }
+}
+
+function withEmptyVaultFingerprinted(sessionContext: string | null): string | null {
+  const emptyDir = emptyVaultDirToRecreate()
+  return sessionContext === null || emptyDir === null ? sessionContext : sessionContext.replaceAll(emptyDir, FINGERPRINTED_EMPTY_VAULT)
 }
 
 export function sessionContextToInject(configDir: string, keelHome: string, skill: string): string | null {

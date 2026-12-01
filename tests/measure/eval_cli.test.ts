@@ -89,7 +89,8 @@ describe("eval cli", () => {
     const redirected = "# Principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first\n"
     const argv: string[] = box.stubCalls()[0].argv
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], redirected + "\n" + QUESTION_PROTOCOL)
-    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, createHash("sha256").update(redirected).digest("hex"))
+    const fingerprinted = "# Principles\n\n## Vault: `<keel-eval-empty-vault>/`\n- read `<keel-eval-empty-vault>/` first\n"
+    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, createHash("sha256").update(fingerprinted).digest("hex"))
     assert.deepEqual(fs.readdirSync(emptyVault), [])
   })
 

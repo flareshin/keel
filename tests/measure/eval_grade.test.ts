@@ -532,7 +532,7 @@ describe("live config", () => {
     }
     const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 
-    it("emptyVaultDirToRecreate_liesUnderTheTempDir_outsideTheConfigAndDataDirsWhereTheCliDeniesLookups", () => {
+    it("emptyVaultDirToRecreate_liesUnderTheTempDir_outsideTheConfigAndDataDirs", () => {
       declareVaultRoot("~/notes/vault/\n")
       const emptyDir = emptyVaultDirToRecreate() as string
       assert.equal(emptyDir, path.join(root, "tmp", "keel-eval-empty-vault"))
@@ -564,10 +564,13 @@ describe("live config", () => {
       assert.equal(emptyVaultDirToRecreate(), null)
     })
 
-    it("configFingerprint_hashesTheRedirectedText_andIsTheSameOnEveryCall", () => {
+    it("configFingerprint_hashesTheRedirectedTextWithAFixedVaultToken_soItIsTheSameUnderEveryTempDir", () => {
       declareVaultRoot("~/notes/vault/\n")
-      const redirected = "# keel principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first; also " + emptyVault + "/Learnings\n"
+      const token = "<keel-eval-empty-vault>"
+      const redirected = "# keel principles\n\n## Vault: `" + token + "/`\n- read `" + token + "/` first; also " + token + "/Learnings\n"
       const first = configFingerprint(config, keel, "refining-requests")
+      fs.mkdirSync(path.join(root, "other-tmp"))
+      process.env["TMPDIR"] = path.join(root, "other-tmp")
       const second = configFingerprint(config, keel, "refining-requests")
       assert.equal(first.session_context_sha256, sha(redirected))
       assert.deepEqual(second, first)

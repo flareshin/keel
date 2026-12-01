@@ -17,6 +17,7 @@ const V1_BASELINE_SUFFIX = "-v1baseline"
 const PROJECT_SLUG_CHARS = /[^A-Za-z0-9]/gu
 const VAULT_ROOT_DECLARATION = path.join("measure", "evals", "vault-root")
 const EMPTY_VAULT_DIR_NAME = "keel-eval-empty-vault"
+const FINGERPRINTED_EMPTY_VAULT = "<keel-eval-empty-vault>"
 
 export interface ConfigFingerprint {
   link_mode: LinkMode
@@ -64,16 +65,20 @@ export function configFingerprint(configDir: string, keelHome: string, skill: st
     claude_md_sha256: sha256(path.join(configDir, "CLAUDE.md")),
     principles_md_sha256: pluginServes ? sha256(principlesFile(keelHome)) : null,
     skill_md_sha256: sha256(pluginServes ? pluginSkillFile(keelHome, skill) : path.join(configDir, "skills", skill, "SKILL.md")),
-    session_context_sha256: textSha256(sessionContextToInject(configDir, keelHome, skill)),
+    session_context_sha256: textSha256(sessionContextWithEmptyVaultAt(configDir, keelHome, skill, FINGERPRINTED_EMPTY_VAULT)),
   }
 }
 
 export function sessionContextToInject(configDir: string, keelHome: string, skill: string): string | null {
+  return sessionContextWithEmptyVaultAt(configDir, keelHome, skill, emptyVaultDir())
+}
+
+function sessionContextWithEmptyVaultAt(configDir: string, keelHome: string, skill: string, emptyDir: string): string | null {
   if (linkMode(configDir, keelHome) !== "plugin" || !isKeelLive(configDir, keelHome, skill)) return null
   const overlayDir = env.overlayDir()
   const principles = principlesContext(keelHome, overlayDir)
   const vaultRoot = declaredVaultRoot(overlayDir)
-  return vaultRoot === null ? principles : withVaultRedirected(principles, vaultRoot, emptyVaultDir())
+  return vaultRoot === null ? principles : withVaultRedirected(principles, vaultRoot, emptyDir)
 }
 
 export function emptyVaultDirToRecreate(): string | null {

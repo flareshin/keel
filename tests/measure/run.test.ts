@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
+import { skillCatalogSha256 } from "../../measure/evals/lib/evalkit/skillcatalog.ts"
 import { addDays } from "../../measure/lib/measurekit/dates.ts"
 import { FUTURE, NOW_TS, PAST, TODAY, MeasureSandbox, UNREADABLE_EVAL_CONFIGS, givenKeelPluginEnabled, ledgerRow } from "./helpers.ts"
 import type { LedgerRowValues } from "./helpers.ts"
@@ -311,6 +312,40 @@ describe("measure run", () => {
         assert.match(result.error, cause)
       })
     }
+
+    it("run_countsThePassWithANote_whenOnlyTheSkillCatalogChangedSinceIt", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      const passCatalog = skillCatalogSha256(box.keel, box.data)
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Principles\n"), skill_catalog_sha256: passCatalog })
+      box.write("data/skills/owner-skill/SKILL.md", "---\nname: owner-skill\ndescription: Added after the pass.\n---\n")
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status, result.error], [0, 1, "PASS", undefined], completed.stderr)
+      assert.match(result.note, /^the skill catalog changed since eval demo's newest pass; it still counts/)
+    })
+
+    it("run_countsThePassWithoutANote_whenTheSkillCatalogIsUnchanged", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Principles\n"), skill_catalog_sha256: skillCatalogSha256(box.keel, box.data) })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status, result.note], [0, 1, "PASS", undefined], completed.stderr)
+    })
+
+    it("run_addsNoCatalogNote_whenTheNewestPassRecordedNoSkillCatalog", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Principles\n") })
+      box.write("data/skills/owner-skill/SKILL.md", "---\nname: owner-skill\ndescription: Added after the pass.\n---\n")
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status, result.note], [0, 1, "PASS", undefined], completed.stderr)
+    })
+
+    it("run_countsThePassWithANoteNamingTheReadError_whenASkillMdOfTheCatalogCannotBeRead", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Principles\n"), skill_catalog_sha256: skillCatalogSha256(box.keel, box.data) })
+      fs.chmodSync(box.write("data/skills/locked/SKILL.md", "---\nname: locked\n---\n"), 0o000)
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status, result.error], [0, 1, "PASS", undefined], completed.stderr)
+      assert.match(result.note, /^cannot hash the current skill catalog to compare with eval demo's newest pass: EACCES/)
+    })
 
     it("run_failsAsStale_whenTheNewestPassPredatesConfigFingerprints", () => {
       box.write(SKILL_FILE, "# skill\n")

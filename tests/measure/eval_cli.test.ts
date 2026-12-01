@@ -7,6 +7,7 @@ import path from "node:path"
 
 import { graderCommit } from "../../measure/evals/lib/evalkit/grade.ts"
 import { QUESTION_PROTOCOL } from "../../measure/evals/lib/evalkit/runner.ts"
+import { skillCatalogSha256 } from "../../measure/evals/lib/evalkit/skillcatalog.ts"
 import { ASK_EVENT, ASK_TEXT, EDIT_EVENT, MODEL, EvalSandbox, caseRow, initEvent, readJson, readJsonl, resultEvent, toolUse } from "./eval_helpers.ts"
 import type { RawRun } from "./eval_helpers.ts"
 import { CHECKOUT, charterRow, readText } from "./helpers.ts"
@@ -33,7 +34,10 @@ describe("eval cli", () => {
     const suite = linesOf("K4")
     const config = JSON.parse(fs.readFileSync(path.join(report.raw_dir, "config.json"), "utf8"))
     const fingerprint = { link_mode: "full", claude_md_sha256: config.claude_md_sha256, principles_md_sha256: null, skill_md_sha256: config.skill_md_sha256, session_context_sha256: null }
-    assert.deepEqual(suite, [{ ts: suite[0].ts, eval_id: "K4", rule_id: "K4", case: "suite train=2/2 holdout=2/2", pass: true, model: MODEL, run_ts: config.started_ts, ...fingerprint }])
+    const catalog = skillCatalogSha256(box.keel, box.data)
+    assert.equal(config.skill_catalog_sha256, catalog)
+    assert.deepEqual(suite, [{ ts: suite[0].ts, eval_id: "K4", rule_id: "K4", case: "suite train=2/2 holdout=2/2", pass: true, model: MODEL, run_ts: config.started_ts, ...fingerprint, skill_catalog_sha256: catalog }])
+    assert.deepEqual([...new Set(linesOf("K4.case").map((line) => line.skill_catalog_sha256))], [catalog])
     assert.deepEqual(linesOf("K4.case").map((line) => [line.case, line.pass]), [["a1", true], ["c1", true], ["h1", true], ["h2", true]])
   })
 
@@ -175,6 +179,29 @@ describe("eval cli", () => {
     })
     assert.deepEqual(linesOf("K4").map(fingerprintOf), [fingerprint, fingerprint])
     assert.deepEqual(linesOf("K4.case").map(fingerprintOf), Array(8).fill(fingerprint))
+  })
+
+  it("regradeLines_carryTheSkillCatalogOfTheRegradedRun_notTheCatalogAtRegradeTime", () => {
+    box.linkKeel()
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [, runReport] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    const runCatalog = readJson(path.join(runReport.raw_dir, "config.json")).skill_catalog_sha256
+    assert.match(runCatalog, /^[0-9a-f]{64}$/)
+    box.write("data/skills/owner-skill/SKILL.md", "---\nname: owner-skill\ndescription: Added after the run.\n---\n")
+    assert.notEqual(skillCatalogSha256(box.keel, box.data), runCatalog)
+    const [completed] = box.runEvalJson("K4", "--regrade", runReport.raw_dir)
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual([...new Set(box.evalLines().map((line) => line.skill_catalog_sha256))], [runCatalog])
+  })
+
+  it("usageError_beforeAnyRun_whenASkillMdOfTheCatalogCannotBeRead", () => {
+    box.linkKeel()
+    fs.chmodSync(box.write("data/skills/locked/SKILL.md", "---\nname: locked\n---\n"), 0o000)
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const completed = box.runEval("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 2, completed.stderr)
+    assert.match(completed.stderr, /^eval: cannot hash the skill catalog: EACCES/m)
+    assert.deepEqual([box.stubCalls().length, box.rawDirs().length], [0, 0])
   })
 
   it("evalLines_carryTheRunsStartTime_onAFullRunAndOnItsRegrade", () => {
@@ -663,7 +690,7 @@ describe("eval cli", () => {
     assert.deepEqual(suite, [{
       ts: suite[0].ts, eval_id: "K4", rule_id: "K4", case: "suite train=2/2 holdout=2/2", pass: true,
       model: MODEL, regraded_from: "keel-eval-K4-old", grader: graderCommit(CHECKOUT), run_ts: null,
-      link_mode: null, claude_md_sha256: null, principles_md_sha256: null, skill_md_sha256: null, session_context_sha256: null,
+      link_mode: null, claude_md_sha256: null, principles_md_sha256: null, skill_md_sha256: null, session_context_sha256: null, skill_catalog_sha256: null,
     }])
     assert.deepEqual(linesOf("K4.case").map((line) => [line.case, line.regraded_from]), ["a1", "c1", "h1", "h2"].map((name) => [name, "keel-eval-K4-old"]))
   })

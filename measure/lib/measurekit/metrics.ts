@@ -13,6 +13,7 @@ import type { JsonObject, JsonValue } from "./json.ts"
 import { runProcess, runProcessAsync } from "./subprocess.ts"
 import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isConfigReadError } from "../../evals/lib/evalkit/liveconfig.ts"
 import type { ConfigFingerprint } from "../../evals/lib/evalkit/liveconfig.ts"
+import { SKILL_CATALOG_KEY, skillCatalogSha256 } from "../../evals/lib/evalkit/skillcatalog.ts"
 import { TimeoutExpired } from "./timeout.ts"
 import type { RunResult } from "./subprocess.ts"
 
@@ -38,6 +39,7 @@ export interface MetricResult {
   items: JsonValue[]
   status: string
   error?: string
+  note?: string
 }
 
 export type MetricItems = [count: number, items: JsonValue[], extraKeys?: JsonObject]
@@ -92,7 +94,9 @@ function evalItems(evalId: string, since: string, enforcedAt: string): MetricIte
   if ("regraded_from" in newest && !isRegradeOfLatestRun(newest, lines, since)) return [0, []]
   const skill = enforcingSkill(enforcedAt)
   const stale = skill === null ? null : staleReason(evalId, newest, skill)
-  return stale === null ? [1, [newest]] : [0, [], { error: stale }]
+  if (stale !== null) return [0, [], { error: stale }]
+  const note = skillCatalogNote(evalId, newest)
+  return note === null ? [1, [newest]] : [1, [newest], { note }]
 }
 
 function staleReason(evalId: string, newest: JsonObject, skill: string): string | null {
@@ -110,6 +114,19 @@ function currentFingerprint(evalId: string, skill: string): ConfigFingerprint {
     if (isConfigReadError(error)) throw new MetricError(`cannot fingerprint the current config of eval ${evalId}: ${error.message}`)
     throw error
   }
+}
+
+function skillCatalogNote(evalId: string, newest: JsonObject): string | null {
+  const recorded = newest[SKILL_CATALOG_KEY]
+  if (typeof recorded !== "string") return null
+  try {
+    if (skillCatalogSha256(env.keelHome(), cliConfigDir()) === recorded) return null
+  } catch (error) {
+    if (isConfigReadError(error)) return `cannot hash the current skill catalog to compare with eval ${evalId}'s newest pass: ${error.message}`
+    throw error
+  }
+  return `the skill catalog changed since eval ${evalId}'s newest pass; it still counts, `
+    + `but rerun measure/evals/eval --model ${String(newest["model"])} ${evalId} to measure the skills now installed`
 }
 
 function isRegradeOfLatestRun(regrade: JsonObject, lines: JsonObject[], since: string): boolean {

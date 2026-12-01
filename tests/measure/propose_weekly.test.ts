@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { afterEach, beforeEach, describe, it } from "node:test"
 import fs from "node:fs"
 import path from "node:path"
@@ -75,6 +76,21 @@ describe("propose", () => {
       assert.match(proposals[0].reason, cause)
     })
   }
+
+  it("propose_extendsAnEvalsRow_whoseCountedPassMeasuredAnotherSkillCatalog", () => {
+    givenKeelPluginEnabled(box)
+    box.write("keel/PRINCIPLES.md", "# Principles\n")
+    box.write("keel/skills/demo-skill/SKILL.md", "# skill\n")
+    box.writeLedger("keel/ledger.tsv", [
+      ledgerRow("C-demo", { review_by: PAST, layer: "skill", enforced_at: "skill:demo-skill", why_not_stronger: "Judgment.", metric: "evals:demo" }),
+    ])
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+    box.appendLog("keel-evals.jsonl", {
+      ts: NOW_TS, eval_id: "demo", rule_id: "C-demo", case: "suite", pass: true, model: "m", link_mode: "plugin", claude_md_sha256: null,
+      principles_md_sha256: sha("# Principles\n"), skill_md_sha256: sha("# skill\n"), session_context_sha256: sha("# Principles\n"), skill_catalog_sha256: "0".repeat(64),
+    })
+    assert.deepEqual(propose().map((p) => [p.id, p.action]), [["C-demo", "extend"]])
+  })
 
   it("propose_reviewsAnObservedRow_likeAnActiveOne", () => {
     box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST, enforced_at: "hook:git-guard", status: "observe" })])

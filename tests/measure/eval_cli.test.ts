@@ -703,6 +703,24 @@ describe("eval cli", () => {
     assert.deepEqual(box.evalLines().map((line) => line.run_ts), Array(5).fill("2026-11-01T10:00:00Z"))
   })
 
+  describe("regrade reports the raw dir's observed model, or its requested model when no run observed one", () => {
+    const variants: [string, string | null, string][] = [
+      ["observed", "observed-model", "observed-model"],
+      ["requested", null, "requested-model"],
+    ]
+    for (const [name, observed, reported] of variants) {
+      it(name, () => {
+        box.seedSuite("unused", "unused")
+        const runsWithoutInit = suiteRuns().map((run) => ({ ...run, events: run.events.filter((event) => event["subtype"] !== "init") }))
+        const raw = box.writeRawDir("K4-model-" + name, runsWithoutInit)
+        const configFile = path.join(raw, "config.json")
+        fs.writeFileSync(configFile, JSON.stringify({ ...readJson(configFile), model_requested: "requested-model", model_observed: observed }))
+        const [completed, report] = box.runEvalJson("K4", "--regrade", raw)
+        assert.deepEqual([completed.status, report?.model], [0, reported], completed.stderr)
+      })
+    }
+  })
+
   it("regrade_matchesTheRunThatWroteTheRawDir", () => {
     box.linkKeel()
     const silent = box.scenario("silent", { events: [initEvent(), resultEvent("I would rename it, but which one?")] })

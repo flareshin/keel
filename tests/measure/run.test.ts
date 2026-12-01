@@ -313,6 +313,24 @@ describe("measure run", () => {
       })
     }
 
+    const LINK_STATE_FILE = "data/state/keel/link-state.json"
+    const MALFORMED_LINK_CONFIGS = [
+      { name: "TheLinkStateModeIsUnknown", breakConfig: () => box.write(LINK_STATE_FILE, JSON.stringify({ schema: 1, mode: "partial" })), cause: /mode must be "full" or "plugin", got "partial"/ },
+      { name: "TheSettingsJsonIsMalformed", breakConfig: () => box.write("data/settings.json", "{not json"), cause: /in JSON at position/ },
+      { name: "TheLinkStateIsNotUtf8", breakConfig: () => fs.writeFileSync(path.join(box.root, LINK_STATE_FILE), Buffer.from([0xff, 0xfe])), cause: /link-state\.json is not valid UTF-8/ },
+    ]
+    for (const { name, breakConfig, cause } of MALFORMED_LINK_CONFIGS) {
+      it(`run_reportsARowErrorInsteadOfCrashing_when${name}`, () => {
+        box.write(SKILL_FILE, "# skill\n")
+        givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Principles\n") })
+        breakConfig()
+        const [completed, result] = box.runJson("run", ["C-demo"])
+        assert.deepEqual([completed.status, result?.count, result?.status], [1, 0, "FAIL"], completed.stderr)
+        assert.match(result.error, /^cannot fingerprint the current config of eval demo: /)
+        assert.match(result.error, cause)
+      })
+    }
+
     it("run_countsThePassWithANote_whenOnlyTheSkillCatalogChangedSinceIt", () => {
       box.write(SKILL_FILE, "# skill\n")
       const passCatalog = skillCatalogSha256(box.keel, box.data)

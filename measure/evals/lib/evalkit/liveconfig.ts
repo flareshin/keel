@@ -14,6 +14,8 @@ export const GENERATED_CLAUDE_MD_HEADER =
   "Edit the sources, then run bin/link --write. -->"
 const V1_BASELINE_SUFFIX = "-v1baseline"
 const PROJECT_SLUG_CHARS = /[^A-Za-z0-9]/gu
+const VAULT_ROOT_DECLARATION = path.join("measure", "evals", "vault-root")
+const EMPTY_VAULT_DIR = path.join("state", "keel", "eval-empty-vault")
 
 export interface ConfigFingerprint {
   link_mode: LinkMode
@@ -29,6 +31,11 @@ const CONFIG_FINGERPRINT_FIELDS: Record<keyof ConfigFingerprint, true> = {
   principles_md_sha256: true,
   skill_md_sha256: true,
   session_context_sha256: true,
+}
+
+export interface SessionContext {
+  text: string
+  emptyVaultDir: string | null
 }
 
 export const CONFIG_FINGERPRINT_KEYS = Object.keys(CONFIG_FINGERPRINT_FIELDS) as Array<keyof ConfigFingerprint>
@@ -61,13 +68,30 @@ export function configFingerprint(configDir: string, keelHome: string, skill: st
     claude_md_sha256: sha256(path.join(configDir, "CLAUDE.md")),
     principles_md_sha256: pluginServes ? sha256(principlesFile(keelHome)) : null,
     skill_md_sha256: sha256(pluginServes ? pluginSkillFile(keelHome, skill) : path.join(configDir, "skills", skill, "SKILL.md")),
-    session_context_sha256: textSha256(sessionContextToInject(configDir, keelHome, skill)),
+    session_context_sha256: textSha256(sessionContextToInject(configDir, keelHome, skill)?.text ?? null),
   }
 }
 
-export function sessionContextToInject(configDir: string, keelHome: string, skill: string): string | null {
+export function sessionContextToInject(configDir: string, keelHome: string, skill: string): SessionContext | null {
   if (linkMode(configDir, keelHome) !== "plugin" || !isKeelLive(configDir, keelHome, skill)) return null
-  return principlesContext(keelHome, env.overlayDir())
+  const overlayDir = env.overlayDir()
+  const principles = principlesContext(keelHome, overlayDir)
+  const vaultRoot = declaredVaultRoot(overlayDir)
+  if (vaultRoot === null) return { text: principles, emptyVaultDir: null }
+  const emptyVaultDir = path.join(env.dataDir(), EMPTY_VAULT_DIR)
+  return { text: withVaultRedirected(principles, vaultRoot, emptyVaultDir), emptyVaultDir }
+}
+
+function declaredVaultRoot(overlayDir: string): string | null {
+  const declaration = path.join(overlayDir, VAULT_ROOT_DECLARATION)
+  if (!isFile(declaration)) return null
+  const vaultRoot = firstLine(declaration).trim()
+  return vaultRoot === "" ? null : vaultRoot
+}
+
+function withVaultRedirected(text: string, vaultRoot: string, emptyVaultDir: string): string {
+  const replacement = vaultRoot.endsWith("/") ? emptyVaultDir + "/" : emptyVaultDir
+  return text.replaceAll(vaultRoot, replacement).replaceAll(expandHome(vaultRoot), replacement)
 }
 
 export function servedFilesRoot(configDir: string, keelHome: string): string {

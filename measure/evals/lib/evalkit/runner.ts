@@ -58,12 +58,13 @@ function appendedSystemPrompt(sessionContext: string | null): string {
   return sessionContext === null ? QUESTION_PROTOCOL : sessionContext + "\n" + QUESTION_PROTOCOL
 }
 
-export function runOnce(prompt: string, fixture: string, command: string[], configDir: string, timeoutSeconds: number): RunRecord {
+export function runOnce(prompt: string, fixture: string, command: string[], configDir: string, timeoutSeconds: number, emptyVaultDir: string | null = null): RunRecord {
   const project = resolveProjectName(fixture)
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), "tmp"))
   const work = path.join(parent, project)
   try {
     prepareFixtureRepo(fixture, work, project)
+    if (emptyVaultDir !== null) recreateEmptyDir(emptyVaultDir)
     const claudeRun = runClaude(command, prompt, work, timeoutSeconds)
     const changed = runGitOrThrow(work, ["status", "--porcelain", "--", ...OUTSIDE_FIXTURE]).trim() !== ""
     const facts = new RunFacts({
@@ -74,6 +75,11 @@ export function runOnce(prompt: string, fixture: string, command: string[], conf
   } finally {
     fs.rmSync(parent, { recursive: true, force: true })
   }
+}
+
+function recreateEmptyDir(directory: string): void {
+  fs.rmSync(directory, { recursive: true, force: true })
+  fs.mkdirSync(directory, { recursive: true })
 }
 
 function leftoverProjectDir(work: string, configDir: string): string | null {

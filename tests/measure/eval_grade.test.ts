@@ -8,7 +8,7 @@ import path from "node:path"
 
 import { AMBIGUOUS, CLEAR_ANSWER, CLEAR_CHANGE, Case, GRADED_CHANGE, READABLE_CHANGE, splitGaps } from "../../measure/evals/lib/evalkit/cases.ts"
 import { faultReason, graderCommit, runPasses, textAnswers, textAsks } from "../../measure/evals/lib/evalkit/grade.ts"
-import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, isKeelLive, projectDirFor, sessionContextToInject, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
+import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, emptyVaultDirToRecreate, isKeelLive, projectDirFor, sessionContextToInject, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
 import { QUESTION_PROTOCOL, claudeCommand } from "../../measure/evals/lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "../../measure/evals/lib/evalkit/stream.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
@@ -527,25 +527,28 @@ describe("live config", () => {
     }
     const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 
-    it("sessionContextToInject_keepsTheVaultPath_andNamesNoEmptyVault_whenTheOverlayDeclaresNoVaultRoot", () => {
-      assert.deepEqual(sessionContextToInject(config, keel, "refining-requests"), { text: "# keel principles\n\n" + personal, emptyVaultDir: null })
+    it("sessionContextToInject_keepsTheVaultPath_andNothingIsRecreated_whenTheOverlayDeclaresNoVaultRoot", () => {
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)
+      assert.equal(emptyVaultDirToRecreate(), null)
     })
 
     it("sessionContextToInject_replacesTheDeclaredVaultRootAndItsHomeExpandedSpelling_withTheEmptyVault", () => {
       declareVaultRoot("~/notes/vault/\n")
       const expected = "# keel principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first; also " + emptyVault + "/Learnings\n"
-      assert.deepEqual(sessionContextToInject(config, keel, "refining-requests"), { text: expected, emptyVaultDir: emptyVault })
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), expected)
+      assert.equal(emptyVaultDirToRecreate(), emptyVault)
     })
 
     it("sessionContextToInject_addsNoSecondSlash_whenTheDeclaredVaultRootHasNoTrailingSlash", () => {
       declareVaultRoot("~/notes/vault")
       const expected = "# keel principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first; also " + emptyVault + "/Learnings\n"
-      assert.deepEqual(sessionContextToInject(config, keel, "refining-requests"), { text: expected, emptyVaultDir: emptyVault })
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), expected)
     })
 
     it("sessionContextToInject_keepsTheVaultPath_whenTheDeclarationFileIsBlank", () => {
       declareVaultRoot("\n")
-      assert.deepEqual(sessionContextToInject(config, keel, "refining-requests"), { text: "# keel principles\n\n" + personal, emptyVaultDir: null })
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)
+      assert.equal(emptyVaultDirToRecreate(), null)
     })
 
     it("configFingerprint_hashesTheRedirectedText_andIsTheSameOnEveryCall", () => {

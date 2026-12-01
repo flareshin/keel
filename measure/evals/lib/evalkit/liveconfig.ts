@@ -33,11 +33,6 @@ const CONFIG_FINGERPRINT_FIELDS: Record<keyof ConfigFingerprint, true> = {
   session_context_sha256: true,
 }
 
-export interface SessionContext {
-  text: string
-  emptyVaultDir: string | null
-}
-
 export const CONFIG_FINGERPRINT_KEYS = Object.keys(CONFIG_FINGERPRINT_FIELDS) as Array<keyof ConfigFingerprint>
 
 export function cliConfigDir(): string {
@@ -68,18 +63,24 @@ export function configFingerprint(configDir: string, keelHome: string, skill: st
     claude_md_sha256: sha256(path.join(configDir, "CLAUDE.md")),
     principles_md_sha256: pluginServes ? sha256(principlesFile(keelHome)) : null,
     skill_md_sha256: sha256(pluginServes ? pluginSkillFile(keelHome, skill) : path.join(configDir, "skills", skill, "SKILL.md")),
-    session_context_sha256: textSha256(sessionContextToInject(configDir, keelHome, skill)?.text ?? null),
+    session_context_sha256: textSha256(sessionContextToInject(configDir, keelHome, skill)),
   }
 }
 
-export function sessionContextToInject(configDir: string, keelHome: string, skill: string): SessionContext | null {
+export function sessionContextToInject(configDir: string, keelHome: string, skill: string): string | null {
   if (linkMode(configDir, keelHome) !== "plugin" || !isKeelLive(configDir, keelHome, skill)) return null
   const overlayDir = env.overlayDir()
   const principles = principlesContext(keelHome, overlayDir)
   const vaultRoot = declaredVaultRoot(overlayDir)
-  if (vaultRoot === null) return { text: principles, emptyVaultDir: null }
-  const emptyVaultDir = path.join(env.dataDir(), EMPTY_VAULT_DIR)
-  return { text: withVaultRedirected(principles, vaultRoot, emptyVaultDir), emptyVaultDir }
+  return vaultRoot === null ? principles : withVaultRedirected(principles, vaultRoot, emptyVaultDir())
+}
+
+export function emptyVaultDirToRecreate(): string | null {
+  return declaredVaultRoot(env.overlayDir()) === null ? null : emptyVaultDir()
+}
+
+function emptyVaultDir(): string {
+  return path.join(env.dataDir(), EMPTY_VAULT_DIR)
 }
 
 function declaredVaultRoot(overlayDir: string): string | null {
@@ -89,8 +90,8 @@ function declaredVaultRoot(overlayDir: string): string | null {
   return vaultRoot === "" ? null : vaultRoot
 }
 
-function withVaultRedirected(text: string, vaultRoot: string, emptyVaultDir: string): string {
-  const replacement = vaultRoot.endsWith("/") ? emptyVaultDir + "/" : emptyVaultDir
+function withVaultRedirected(text: string, vaultRoot: string, emptyDir: string): string {
+  const replacement = vaultRoot.endsWith("/") ? emptyDir + "/" : emptyDir
   return text.replaceAll(vaultRoot, replacement).replaceAll(expandHome(vaultRoot), replacement)
 }
 

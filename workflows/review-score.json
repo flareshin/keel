@@ -6,6 +6,12 @@
       "since": "2026-11-30",
       "penalty": { "high": 25, "medium": 10, "low": 3 },
       "why": "First formula: a high finding costs a quarter of the score, a medium a tenth, a low a nudge; floored at 0."
+    },
+    {
+      "version": 2,
+      "since": "2026-12-01",
+      "penalty": { "high": 22, "medium": 11, "low": 1 },
+      "why": "A medium alone puts its lens under 90, matching merge-blocking; a high costs two mediums; an unverified low is a 1-point nudge that cannot fail a lens."
     }
   ]
 }

@@ -586,17 +586,23 @@ function findNoTestReason(audit, target) {
 
 function scoreNewCode(outcome, isRootReview) {
   const round = isRootReview ? 'root' : 'delta'
-  if (outcome.unverified.length || outcome.failedLenses.length) return { version: SCORE_VERSION, round, value: null }
+  if (outcome.unverified.length || outcome.failedLenses.length) return { version: SCORE_VERSION, round, value: null, lenses: null }
   const newFindings = [...outcome.blocking, ...outcome.nonBlocking]
-  const counts = Object.fromEntries(Object.keys(SCORE_PENALTY).map((impact) => [impact, newFindings.filter((f) => f.impact === impact).length]))
+  const lenses = outcome.lensesFired.map((key) => ({ lens: key, ...scoreFindings(newFindings.filter((f) => f.lens === key)) }))
+  return { version: SCORE_VERSION, round, ...scoreFindings(newFindings), lenses }
+}
+
+function scoreFindings(findings) {
+  const counts = Object.fromEntries(Object.keys(SCORE_PENALTY).map((impact) => [impact, findings.filter((f) => f.impact === impact).length]))
   const penalty = Object.entries(counts).reduce((sum, [impact, count]) => sum + SCORE_PENALTY[impact] * count, 0)
-  return { version: SCORE_VERSION, round, value: Math.max(0, SCORE_MAX - penalty), ...counts }
+  return { value: Math.max(0, SCORE_MAX - penalty), ...counts }
 }
 
 function describeScore(score) {
   const scope = `score v${score.version}, ${score.round} review`
-  if (score.value === null) return `Score: n/a (the review is incomplete; ${scope})`
-  return `Score: ${score.value}/${SCORE_MAX} for the new code (high ${score.high}, medium ${score.medium}, low ${score.low}; ${scope})`
+  if (score.value === null) return `Score: n/a (the review is incomplete; ${scope})\nLens scores: n/a`
+  const lensScores = score.lenses.map((l) => `${toOneLine(l.lens)} ${l.value} (${l.high}/${l.medium}/${l.low})`).join(', ')
+  return `Score: ${score.value}/${SCORE_MAX} for the new code (high ${score.high}, medium ${score.medium}, low ${score.low}; ${scope})\nLens scores (high/medium/low): ${lensScores}`
 }
 
 function buildReport(outcome, score, audit, reviewed, evidenceLines, precheck) {

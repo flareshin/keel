@@ -976,6 +976,23 @@ describe('ScoreLogTest', () => {
     assert.equal(run.json.score, 87);
     const logged = scoresLog(sandbox).map((r) => [r.evidence_id, r.repo, r.run_id, r.verdict, r.paths, r.score, r.high, r.medium, r.low, r.score_version, r.round]);
     assert.deepEqual(logged, [[run.json.evidence_id, 'acme/app', 'rv-root-0001', 'PASS', 2, 87, 0, 1, 1, 1, 'root']]);
+    assert.equal(scoresLog(sandbox)[0].lenses, null);
+  });
+
+  test('writeReview_logsEachLensScore_whenTheReportCarriesALensScoresLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = [
+      'VERDICT: PASS', '',
+      'Score: 87/100 for the new code (high 0, medium 1, low 1; score v1, root review)',
+      'Lens scores (high/medium/low): contract 90 (0/1/0), writing-readable-code 97 (0/0/1), rule-checks 100 (0/0/0)',
+    ].join('\n');
+    assert.equal(writeWithReport(sandbox, repo, 'PASS', report).rc, 0);
+    assert.deepEqual(scoresLog(sandbox)[0].lenses, [
+      { lens: 'contract', score: 90, high: 0, medium: 1, low: 0 },
+      { lens: 'writing-readable-code', score: 97, high: 0, medium: 0, low: 1 },
+      { lens: 'rule-checks', score: 100, high: 0, medium: 0, low: 0 },
+    ]);
   });
 
   test('writeReview_logsANullScore_whenTheReviewWasIncomplete', (t) => {

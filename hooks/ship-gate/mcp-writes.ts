@@ -28,6 +28,7 @@ const GH_MERGE_METHODS: ReadonlySet<string> = new Set(["merge", "squash", "rebas
 const GITHUB_MCP_DEFAULT_METHOD = "merge";
 const AUTO_MERGE_DEFAULT_METHOD = "squash";
 const PULL_NUMBER = /^[1-9][0-9]*$/;
+const HOST_AUTHORITY = /^[A-Za-z0-9.-]+(?::[0-9]+)?$/;
 
 export interface McpWrite {
   tool: string;
@@ -76,7 +77,7 @@ export function autoMergeWrite(input: Payload): McpWrite {
 
 function canonicalPullRequest(url: string): PullRequestUrl | null {
   const pull = parsePullRequestUrl(url);
-  if (pull === null || !PULL_NUMBER.test(pull.number) || slugKey(pull.repo) === null) return null;
+  if (pull === null || !HOST_AUTHORITY.test(pull.authority) || !PULL_NUMBER.test(pull.number) || slugKey(pull.repo) === null) return null;
   const canonical = `https://${pull.authority}/${pull.repo}/pull/${pull.number}`;
   return url === canonical || url === `${canonical}/` ? pull : null;
 }

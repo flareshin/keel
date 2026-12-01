@@ -4,7 +4,7 @@ import path from "node:path"
 import * as env from "./env.ts"
 import { readJsonl } from "./datafiles.ts"
 import { gitSucceeds } from "./gitutil.ts"
-import { EMPTY } from "./ledger.ts"
+import { EMPTY, enforcingSkill } from "./ledger.ts"
 import type { LedgerRow } from "./ledger.ts"
 import { expandHome, isDir, isExecutable, isFile, isSystemError } from "./files.ts"
 import { FIRES_LOG, isSyntheticSession, PROCEDURAL_KIND } from "./fireslog.ts"
@@ -27,7 +27,6 @@ export const MAX_CONCURRENT_RUNNERS = 6
 const ISO_DATE_LENGTH = 10
 const STDERR_EXCERPT_CHARS = 200
 const NON_DECISION_OUTCOMES = new Set(["error", "contract-miss", "warn"])
-const SKILL_ENFORCEMENT = "skill:"
 
 export class MetricError extends Error {}
 
@@ -90,16 +89,17 @@ function evalItems(evalId: string, since: string, enforcedAt: string): MetricIte
   const newest = inWindow.reduce<JsonObject | null>((latest, line) => latest === null || (line["ts"] as string) >= (latest["ts"] as string) ? line : latest, null)
   if (newest?.["pass"] !== true) return [0, []]
   if ("regraded_from" in newest && !isRegradeOfLatestRun(newest, lines, since)) return [0, []]
-  if (enforcedAt.startsWith(SKILL_ENFORCEMENT)) refuseStalePass(evalId, newest, enforcedAt.slice(SKILL_ENFORCEMENT.length))
-  return [1, [newest]]
+  const skill = enforcingSkill(enforcedAt)
+  const stale = skill === null ? null : staleReason(evalId, newest, skill)
+  return stale === null ? [1, [newest]] : [0, [], { error: stale }]
 }
 
-function refuseStalePass(evalId: string, newest: JsonObject, skill: string): void {
+function staleReason(evalId: string, newest: JsonObject, skill: string): string | null {
   const current = configFingerprint(cliConfigDir(), env.keelHome(), skill)
   const changed = CONFIG_FINGERPRINT_KEYS.filter((key) => newest[key] !== current[key])
-  if (changed.length === 0) return
-  throw new MetricError(`eval ${evalId}'s newest pass measured another config (${changed.join(", ")} changed since); `
-    + `rerun measure/evals/eval --model ${String(newest["model"])} ${evalId}`)
+  if (changed.length === 0) return null
+  return `eval ${evalId}'s newest pass measured another config (${changed.join(", ")} changed since); `
+    + `rerun measure/evals/eval --model ${String(newest["model"])} ${evalId}`
 }
 
 function isRegradeOfLatestRun(regrade: JsonObject, lines: JsonObject[], since: string): boolean {

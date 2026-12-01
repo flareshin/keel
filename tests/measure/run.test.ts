@@ -284,6 +284,15 @@ describe("measure run", () => {
       assert.match(result.error, /principles_md_sha256/)
     })
 
+    it("run_reportsGraceWithTheStaleReason_whenTheRowIsStillInGrace", () => {
+      givenKeelRows(ledgerRow("C-demo", { layer: "skill", enforced_at: "skill:demo-skill", metric: "evals:demo", grace_until: FUTURE }))
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v1\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [0, 0, "GRACE"])
+      assert.match(result.error, /skill_md_sha256/)
+    })
+
     it("run_failsAsStale_whenTheNewestPassPredatesConfigFingerprints", () => {
       box.write(SKILL_FILE, "# skill\n")
       givenEvalLine({ ts: NOW_TS, pass: true })

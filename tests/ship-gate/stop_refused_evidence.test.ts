@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
+import { CALL_ADVISOR } from '../../hooks/ship-gate/stop-advisor.ts';
 import { DEFAULT_REGISTRY, Sandbox } from './helpers.ts';
 import type { Run } from './helpers.ts';
 
@@ -90,6 +91,40 @@ describe('StopRefusedEvidenceTest', () => {
     const run = stop(sandbox, [ownerPrompt()]);
     assertSilent(run);
     assert.ok(run.stderr.includes('refused review evidence at Stop not judged'), run.stderr);
+  });
+
+  test('stop_isSilentAndSaysSo_whenATranscriptLineCannotBeParsed', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [fire('2026-12-01T10:05:00Z', REFUSAL)]);
+    const transcript = sandbox.mainTranscript();
+    writeFileSync(transcript, JSON.stringify(ownerPrompt()) + '\n' + '['.repeat(10050) + ']'.repeat(10050) + '\n');
+    const run = sandbox.hook({
+      session_id: SESSION, transcript_path: transcript, cwd: sandbox.home, permission_mode: 'default',
+      hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'done',
+    });
+    assertSilent(run);
+    assert.ok(run.stderr.includes('refused review evidence at Stop not judged'), run.stderr);
+  });
+
+  test('stop_blocksWithTheRefusalAndTheAdvisorReminderInOneMessage_whenBothFire', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [fire('2026-12-01T10:05:00Z', REFUSAL)]);
+    const reason = blockReason(stop(sandbox, [
+      { type: 'attachment', attachment: { type: 'advisor_tool', available: true, model: 'claude-fable-5-2', toolChange: 'add' } },
+      ownerPrompt(),
+      { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Edit', input: {} }] } },
+      { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] } },
+    ]));
+    assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
+    assert.ok(reason.includes(CALL_ADVISOR), reason);
+  });
+
+  test('stop_stillBlocks_whenAMalformedFiresLineComesBeforeTheRefusal', (t) => {
+    const sandbox = sandboxFor(t);
+    mkdirSync(join(sandbox.data, 'logs'), { recursive: true });
+    writeFileSync(join(sandbox.data, 'logs', 'keel-fires.jsonl'), '{not json\n' + JSON.stringify(fire('2026-12-01T10:05:00Z', REFUSAL)) + '\n');
+    const reason = blockReason(stop(sandbox, [ownerPrompt()]));
+    assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
   });
 
   test('stop_blocks_whenTheRefusalHasTheOwnersPromptTimestamp', (t) => {

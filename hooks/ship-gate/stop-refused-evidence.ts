@@ -32,7 +32,6 @@ export function refusedEvidenceReminder(payload: Payload, session: string): stri
     const summary = `report-gate refused ${refusals.length} review evidence write(s) since the owner's latest prompt, so those verdicts are not evidence`;
     return protocol.formatMessage(HOOK, summary, bullets, RERUN_REFUSED_REVIEWS);
   } catch (error) {
-    if (!isSystemError(error)) throw error;
     writeStderr(`${HOOK}: refused review evidence at Stop not judged: ${describeError(error)}\n`);
     return null;
   }

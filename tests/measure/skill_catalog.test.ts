@@ -100,3 +100,11 @@ describe("skill catalog", () => {
     assert.throws(catalog, (error) => isConfigReadError(error) && /EACCES/.test((error as Error).message))
   })
 })
+
+describe("isConfigReadError", () => {
+  it("isConfigReadError_isFalse_forAnErrorThatDidNotComeFromReadingTheConfig", () => {
+    assert.equal(isConfigReadError(new TypeError("x is not a function")), false)
+    assert.equal(isConfigReadError(new Error("bug")), false)
+    assert.equal(isConfigReadError("EACCES"), false)
+  })
+})

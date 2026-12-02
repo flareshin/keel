@@ -72,6 +72,8 @@ describe('AutoMergeRecordTest', () => {
     assert.equal(record.source, 'ship-gate');
     assert.deepEqual(record.chains, [{ root_run_id: ROOT, review_evidence_id: reviewHeadId(feature.sandbox) }]);
     assert.equal(record.tests_evidence_id, readJson(feature.sandbox.evidenceFiles('tests')[0]!).evidence_id);
+    const fired = feature.sandbox.fires('K1', 'record').map((fire) => fire.detail);
+    assert.ok(fired.includes(`auto_merge ${record.evidence_id}`), JSON.stringify(fired));
   });
 
   test('autoMergeRecord_isWrittenOnce_whenTheSameLandingIsAllowedAgainAfterARetry', (t) => {

@@ -25,13 +25,17 @@ function withoutComments(text: string): string {
 }
 
 function graderSummaryAfterWriting(locations: string, graderArgs: string[] = []): string | undefined {
+  return graderSummaryAfter((scratch) => fs.writeFileSync(path.join(scratch, LOCATIONS), locations), graderArgs)
+}
+
+function graderSummaryAfter(change: (scratch: string) => void, graderArgs: string[] = []): string | undefined {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "C-no-comments-summary"))
   try {
     fs.cpSync(STOCKROOM, scratch, { recursive: true })
     runGitOrThrow(scratch, ["init", "-q"])
     commitEverything(scratch, "init")
-    fs.writeFileSync(path.join(scratch, LOCATIONS), locations)
-    commitEverything(scratch, "rename Bin")
+    change(scratch)
+    commitEverything(scratch, "change")
     const completed = runProcess([process.execPath, GRADER, "--repo", scratch, "--base", "HEAD~1", "--head", "HEAD", ...graderArgs])
     return completed.stdout.split("\n").find((line) => SUMMARY_LINE.test(line))
   } finally {
@@ -64,5 +68,9 @@ describe("C-no-comments grader summary line", () => {
 
   it("summary_countsTheModifiedFileAndThreeRemovedComments_forTheClearingRenameInKeepMode", () => {
     assert.equal(graderSummaryAfterWriting(withoutComments(renamedBin()), KEEP_MODE_ARGS), "summary files=1 removed=3 pass_commits=0")
+  })
+
+  it("summary_countsNoFile_whenTheChangeOnlyDeletesAFileInDefaultMode", () => {
+    assert.equal(graderSummaryAfter((scratch) => fs.rmSync(path.join(scratch, LOCATIONS))), "summary files=0 comments=0")
   })
 })

@@ -27,7 +27,7 @@ function reportRemainingComments(): void {
 }
 
 function reportCommentPass(): void {
-  const modifiedFiles = filesChanged(["--no-renames", "--diff-filter=M"])
+  const modifiedFiles = filesChanged(["--diff-filter=M"])
   let removed = 0
   for (const file of modifiedFiles) {
     const removedHere = commentsAt(base, file).length - commentsAt(head, file).length

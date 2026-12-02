@@ -24,6 +24,7 @@ import { SHELLS } from "../lib/hookkit/parser.ts";
 import { steps } from "../lib/hookkit/steps.ts";
 import type { Step } from "../lib/hookkit/steps.ts";
 import { appendRecord, dataDir, iso, stateDir, utcNow } from "../../lib/evidence/env.ts";
+import * as autoMerge from "../../lib/evidence/auto_merge.ts";
 import * as compileCache from "../../lib/evidence/compile-cache.ts";
 import * as gc from "../../lib/evidence/gc.ts";
 import * as gitcmd from "../../lib/evidence/gitcmd.ts";
@@ -33,7 +34,7 @@ import { EvidenceTooDeepError } from "../../lib/evidence/store.ts";
 import type { GatedRepo } from "../../lib/evidence/registry.ts";
 import { runCaptured } from "../../lib/evidence/subprocess.ts";
 import * as verify from "../../lib/evidence/verify.ts";
-import type { Decision, Reason } from "../../lib/evidence/verify.ts";
+import type { Reason } from "../../lib/evidence/verify.ts";
 import { judgeStop } from "./stop-turn.ts";
 import * as mcpWrites from "./mcp-writes.ts";
 import { parsePullRequestUrl } from "./pull-url.ts";
@@ -234,6 +235,7 @@ class Report {
   readonly event: string;
   readonly blocks: string[] = [];
   readonly context: string[] = [];
+  private readonly landings: autoMerge.Landing[] = [];
 
   constructor(payload: Payload, event: string) {
     const session = getField(payload, "session_id");
@@ -259,10 +261,14 @@ class Report {
     this.fire(K1, "record", { detail, ...where });
   }
 
-  decide(decision: Decision, summary: string, hint: string, repo: string, head: string, base: string): void {
+  decide(outgoing: verify.Outgoing, summary: string, hint: string): void {
+    const decision = verify.judge(outgoing);
+    const { repoKey: repo, head, mergeBase: base } = outgoing;
     const where = { head, base, risk: decision.riskClass, root_run_id: decision.rootRunId, files: decision.files, lines: decision.lines };
     if (decision.ok) {
       this.passed(repo, { detail: decision.k3Waiver ? "K3 waived: " + decision.k3Waiver : null, ...where });
+      const landing = autoMerge.landingWithoutApproval(outgoing, decision, this.session);
+      if (landing !== null) this.landings.push(landing);
       return;
     }
     this.deny(decision.reasons, `${summary} (risk ${decision.riskClass || "none"})`, hint, { repo, ...where });
@@ -283,8 +289,16 @@ class Report {
 
   emit(): number {
     if (this.blocks.length > 0) return protocol.deny(backslashReplaced(this.blocks.join("\n\n")));
+    this.recordLandingsWithoutApproval();
     if (this.context.length > 0) return protocol.warn(this.event, this.context.join("\n"));
     return protocol.EXIT_PASS;
+  }
+
+  private recordLandingsWithoutApproval(): void {
+    for (const landing of this.landings) {
+      const written = autoMerge.record(landing);
+      if (written !== null) this.record(`auto_merge ${written.evidence_id}`, { repo: landing.repo, head: landing.head });
+    }
   }
 
   private logEach(reasons: readonly Reason[], outcome: string, where: Where): void {
@@ -1083,7 +1097,7 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
     const baseRef = resolveBase(repoRoot, gatedRow);
     const needsApproval = registry.pushNeedsApproval(gatedRow) || pushDestination.mayLandOn(repoRoot, gatedRow.integrationBase, target);
     const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, needsApproval, false);
-    report.decide(verify.judge(outgoing), `push of ${spec.source} in ${gatedKey} denied`, hint, gatedKey, head, outgoing.mergeBase);
+    report.decide(outgoing, `push of ${spec.source} in ${gatedKey} denied`, hint);
   }
 }
 
@@ -1174,7 +1188,7 @@ function judgeMerge(merge: Merge, repoRoot: string, repoKey: string | null, row:
   const baseRef = fetchedRemoteBranch(repoRoot, pullRequest["baseRefName"]);
   const promote = pullRequest["baseRefName"] !== gatedRow.integrationBase;
   const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, true, promote);
-  report.decide(verify.judge(outgoing), summary, hint, gatedKey, head, outgoing.mergeBase);
+  report.decide(outgoing, summary, hint);
 }
 
 function foreignCloneReason(repoRoot: string, repoKey: string, command: string): Reason | null {

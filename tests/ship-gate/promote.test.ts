@@ -124,6 +124,8 @@ describe('PromoteTest', () => {
     const develop = developAheadOfProduction(t, undefined, AUTO_MERGE_REGISTRY);
     const run = promote(develop);
     assert.equal(run.rc, 0, run.stderr);
+    const records = develop.sandbox.evidenceFiles('auto_merge').map(readJson);
+    assert.deepEqual(records.map((record) => [record.head, record.promote]), [[develop.head, true]]);
   });
 
   test('approve_promote_stores_the_repo_key_in_lowercase_so_the_gate_finds_it', (t) => {

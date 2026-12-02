@@ -6,6 +6,7 @@ import * as affected from '../precheck/affected.ts';
 import { ruleCheckLines, typecheck } from '../precheck/author.ts';
 import { bindPrecheck, missingRunnableTestReason, precheckRequirement } from '../precheck/binding.ts';
 import { renderCensus, renderRerun, summarizeCensus, summarizeRerun } from '../precheck/render.ts';
+import * as autoMerge from './auto_merge.ts';
 import { buildChains } from './chain.ts';
 import * as codexLenses from './codex_lenses.ts';
 import * as compileCache from './compile-cache.ts';
@@ -350,6 +351,7 @@ export function show(repoPath: string, rootRunId: string | null): JsonObject {
   const repoRoot = gitcmd.toplevel(repoPath);
   const repoKey = repoRoot ? registry.originKey(repoRoot) : null;
   if (repoKey === null) throw new writers.Usage(`${repoPath} is not a git repository with an origin remote`);
+  const row = registry.lookup(repoKey);
   const chains = [];
   for (const chain of buildChains(store.loadReviews(repoKey))) {
     if (rootRunId && chain.rootRunId !== rootRunId) continue;
@@ -359,6 +361,7 @@ export function show(repoPath: string, rootRunId: string | null): JsonObject {
       review_kind: head.review_kind, paths: chain.reviewed.size,
       approved: verify.boundApproval(chain, repoKey) !== null,
       acked: verify.boundEvidence('ack', chain.rootRunId, repoKey, head.evidence_id) !== null,
+      auto_merge: autoMerge.autoMerged(chain, repoKey, row),
     });
   }
   return {

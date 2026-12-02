@@ -5,7 +5,7 @@ import { isDir, readUtf8 } from '../../measure/lib/measurekit/files.ts';
 import { compareCodePoints, isJsonObject, MAX_JSON_DEPTH, nestsPastMaxJsonDepth, parseJsonKeepingIntegers, stringifySorted } from '../../measure/lib/measurekit/json.ts';
 import * as env from './env.ts';
 
-export const REPO_SCOPED_KINDS = ['review', 'tests', 'smoke', 'promote'];
+export const REPO_SCOPED_KINDS = ['review', 'tests', 'smoke', 'promote', 'auto_merge'];
 export const GLOBAL_KINDS = ['approval', 'ack'];
 const SCHEMA = 1;
 const FILE_MODE = 0o600;
@@ -68,7 +68,7 @@ export function write(kind: string, body: { [key: string]: unknown }, repoKey: s
 
 export function compose(kind: string, body: { [key: string]: unknown }): Evidence {
   const now = env.utcNow();
-  const lifetime = env.CONSENT_KINDS.includes(kind) ? env.CONSENT_TTL_MS : env.EVIDENCE_TTL_MS;
+  const lifetime = env.CHAIN_LIFETIME_KINDS.includes(kind) ? env.CONSENT_TTL_MS : env.EVIDENCE_TTL_MS;
   return {
     schema: SCHEMA,
     kind,

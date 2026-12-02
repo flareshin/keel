@@ -52,6 +52,7 @@ export interface Decision {
   lines: number;
   k3Waiver: string | null;
   rootRunIds: string[];
+  testsEvidenceId: string | null;
 }
 
 type Predecessor = [base: string, rootRunId: string];
@@ -77,16 +78,17 @@ interface Reach {
 export function judge(outgoing: Outgoing): Decision {
   const entries = gitcmd.diffEntries(outgoing.repoRoot, outgoing.mergeBase, outgoing.head);
   if (entries.length === 0) {
-    return { ok: true, reasons: [], riskClass: null, rootRunId: null, files: 0, lines: 0, k3Waiver: null, rootRunIds: [] };
+    return { ok: true, reasons: [], riskClass: null, rootRunId: null, files: 0, lines: 0, k3Waiver: null, rootRunIds: [], testsEvidenceId: null };
   }
   const stats = gitcmd.diffStats(outgoing.repoRoot, outgoing.mergeBase, outgoing.head);
   const risk = classify(entries, stats, registry.riskRules(outgoing.row.riskRules));
   if (outgoing.row.gate === GATE_SMOKE || risk.riskClass === SMOKE_ONLY) {
     const reasons = smokeReasons(outgoing, entries);
-    return { ok: reasons.length === 0, reasons, riskClass: risk.riskClass, rootRunId: null, files: risk.files, lines: risk.lines, k3Waiver: null, rootRunIds: [] };
+    return { ok: reasons.length === 0, reasons, riskClass: risk.riskClass, rootRunId: null, files: risk.files, lines: risk.lines, k3Waiver: null, rootRunIds: [], testsEvidenceId: null };
   }
   const [chain, roots, resolved] = resolveReviews(outgoing, entries);
-  const reasons = [...resolved, ...testReasons(outgoing, entries, risk)];
+  const tests = coveringEvidence('tests', outgoing, entries);
+  const reasons = [...resolved, ...testReasons(outgoing, entries, risk, tests)];
   if (outgoing.promote) reasons.push(...promoteReasons(outgoing, resolved.length > 0));
   const waiver = noTestReason(chain);
   const unchangedLogic = new Set(entries
@@ -98,7 +100,7 @@ export function judge(outgoing: Outgoing): Decision {
   const usedWaiver = logicPaths(risk).length > 0 && !hasTestPath(risk) ? waiver : null;
   return {
     ok: reasons.length === 0, reasons, riskClass: risk.riskClass, rootRunId: chain ? chain.rootRunId : null,
-    files: risk.files, lines: risk.lines, k3Waiver: usedWaiver, rootRunIds: roots,
+    files: risk.files, lines: risk.lines, k3Waiver: usedWaiver, rootRunIds: roots, testsEvidenceId: tests ? tests.evidence_id : null,
   };
 }
 
@@ -437,19 +439,22 @@ function promoteReasons(outgoing: Outgoing, uncovered: boolean): Reason[] {
         + `--repo ${outgoing.repoRoot} --base ${outgoing.mergeBase} --head ${outgoing.head}\` lists them`,
     });
   }
-  const approved = store.load('promote', outgoing.repoKey)
-    .some((evidence) => evidence['repo'] === outgoing.repoKey && evidence['head'] === outgoing.head && approver.isSealed(evidence));
-  if (!approved && !registry.mergesWithoutApproval(outgoing.row)) {
+  if (!hasSealedPromote(outgoing) && !registry.mergesWithoutApproval(outgoing.row)) {
     reasons.push({ ruleId: K1, text: `no promote approval for ${outgoing.head}: run \`keel approve --promote ${outgoing.repoKey} ${outgoing.head}\`` });
   }
   return reasons;
 }
 
-function testReasons(outgoing: Outgoing, entries: PathEntry[], risk: Risk): Reason[] {
+export function hasSealedPromote(outgoing: Outgoing): boolean {
+  return store.load('promote', outgoing.repoKey)
+    .some((evidence) => evidence['repo'] === outgoing.repoKey && evidence['head'] === outgoing.head && approver.isSealed(evidence));
+}
+
+function testReasons(outgoing: Outgoing, entries: PathEntry[], risk: Risk, tests: Evidence | null): Reason[] {
   if (!registry.testsRequired(outgoing.row)) {
     return [{ ruleId: K3, text: `add test infrastructure first: ${outgoing.repoKey} has tests=none and the change is ${risk.riskClass}` }];
   }
-  if (coveredBy('tests', outgoing, entries) || pointersTestedInTheirSubmodules(outgoing, entries)) return [];
+  if (tests !== null || pointersTestedInTheirSubmodules(outgoing, entries)) return [];
   return [{ ruleId: K3, text: 'no tests evidence covers this exact content: run `keel test -- <test command>`' }];
 }
 
@@ -487,9 +492,10 @@ function noTestReason(chain: Chain | null): string | null {
   return typeof reason === 'string' && !isBlankEitherWay(reason) ? reason : null;
 }
 
-function coveredBy(kind: string, outgoing: Outgoing, entries: PathEntry[]): boolean {
-  const trees: string[] = store.load(kind, outgoing.repoKey).reverse().map((evidence) => evidence['tree']);
-  return treesThatMayCover(outgoing.repoRoot, trees, entries).some((tree) => covers(outgoing.repoRoot, tree, entries));
+function coveringEvidence(kind: string, outgoing: Outgoing, entries: PathEntry[]): Evidence | null {
+  const newestFirst = store.load(kind, outgoing.repoKey).reverse();
+  const candidates = new Set(treesThatMayCover(outgoing.repoRoot, newestFirst.map((evidence) => evidence['tree']), entries));
+  return newestFirst.find((evidence) => candidates.has(evidence['tree']) && covers(outgoing.repoRoot, evidence['tree'], entries)) ?? null;
 }
 
 function treesThatMayCover(repoRoot: string, trees: string[], entries: PathEntry[]): string[] {
@@ -512,7 +518,7 @@ function currentObjects(repoRoot: string, entries: PathEntry[]): Array<gitcmd.Si
 }
 
 function smokeReasons(outgoing: Outgoing, entries: PathEntry[]): Reason[] {
-  if (coveredBy('smoke', outgoing, entries)) return [];
+  if (coveringEvidence('smoke', outgoing, entries) !== null) return [];
   return [{ ruleId: RISK, text: 'no smoke evidence covers this exact content: run measure/smoke, then `keel evidence write-smoke`' }];
 }
 

@@ -100,7 +100,7 @@ export function emptyVaultDirToRecreate(): string | null {
 }
 
 function emptyVaultDir(): string {
-  return path.join(fs.realpathSync(os.tmpdir()), EMPTY_VAULT_DIR_NAME)
+  return path.join(fs.realpathSync(os.tmpdir()), `${EMPTY_VAULT_DIR_NAME}-${process.pid}`)
 }
 
 function declaredVaultRoot(overlayDir: string): string | null {

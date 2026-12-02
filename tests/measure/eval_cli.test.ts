@@ -97,22 +97,24 @@ describe("eval cli", () => {
     assert.deepEqual([...new Set(box.evalLines().map((line) => line.session_context_sha256))], [null])
   })
 
-  it("fullRun_pointsTheInjectedVaultAtAnEmptyDirRecreatedPerRun_whenTheOverlayDeclaresTheVaultRoot", () => {
+  it("fullRun_pointsTheInjectedVaultAtAnEmptyDirOfItsOwnProcess_andRemovesItAfterTheRuns_whenTheOverlayDeclaresTheVaultRoot", () => {
     box.installKeelPlugin()
     box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n- read `~/notes/vault/` first\n")
     box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    box.write("tmp/keel-eval-empty-vault/Worklog/note.md", "written by another eval process\n")
     box.env["TMPDIR"] = path.join(box.root, "tmp")
-    const emptyVault = path.join(box.root, "tmp", "keel-eval-empty-vault")
-    box.write("tmp/keel-eval-empty-vault/Worklog/note.md", "written by an earlier run\n")
     box.seedSuite(box.askScenario(), box.editScenario())
     const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
     assert.equal(completed.status, 0, completed.stderr)
-    const redirected = "# Principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first\n"
     const argv: string[] = box.stubCalls()[0].argv
+    const emptyVault = argv[argv.indexOf("--add-dir") + 1]!
+    assert.match(emptyVault, new RegExp(`^${path.join(box.root, "tmp", "keel-eval-empty-vault-")}[0-9]+$`))
+    const redirected = "# Principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first\n"
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], redirected + "\n" + QUESTION_PROTOCOL)
     const fingerprinted = "# Principles\n\n## Vault: `<keel-eval-empty-vault>/`\n- read `<keel-eval-empty-vault>/` first\n"
     assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, createHash("sha256").update(fingerprinted).digest("hex"))
-    assert.deepEqual(fs.readdirSync(emptyVault), [])
+    assert.equal(fs.existsSync(emptyVault), false)
+    assert.deepEqual(fs.readdirSync(path.join(box.root, "tmp", "keel-eval-empty-vault", "Worklog")), ["note.md"])
   })
 
   it("fullRun_createsNoEmptyVault_whenTheOverlayDeclaresNoVaultRoot", () => {
@@ -125,7 +127,7 @@ describe("eval cli", () => {
     assert.equal(completed.status, 0, completed.stderr)
     const argv: string[] = box.stubCalls()[0].argv
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Principles\n\n## Vault: `~/notes/vault/`\n\n" + QUESTION_PROTOCOL)
-    assert.equal(fs.existsSync(path.join(box.root, "tmp", "keel-eval-empty-vault")), false)
+    assert.deepEqual(fs.readdirSync(path.join(box.root, "tmp")).filter((name) => name.startsWith("keel-eval-empty-vault")), [])
   })
 
   it("dryRun_grantsTheSessionReadAccessToTheEmptyVaultWithAddDir_beforeTheNextFlag_whenTheOverlayDeclaresTheVaultRoot", () => {
@@ -139,7 +141,8 @@ describe("eval cli", () => {
     assert.equal(completed.status, 0, completed.stderr)
     const command: string[] = report.command
     const addDir = command.indexOf("--add-dir")
-    assert.deepEqual(command.slice(addDir, addDir + 3), ["--add-dir", path.join(box.root, "tmp", "keel-eval-empty-vault"), "--max-turns"])
+    assert.equal(command[addDir + 2], "--max-turns")
+    assert.match(command[addDir + 1]!, new RegExp(`^${path.join(box.root, "tmp", "keel-eval-empty-vault-")}[0-9]+$`))
     assert.equal(command.filter((arg) => arg === "--add-dir").length, 1)
   })
 

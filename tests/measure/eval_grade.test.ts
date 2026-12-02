@@ -517,7 +517,7 @@ describe("live config", () => {
       process.env["KEEL_DATA_DIR"] = path.join(root, "data")
       fs.mkdirSync(path.join(root, "tmp"))
       process.env["TMPDIR"] = path.join(root, "tmp")
-      emptyVault = path.join(root, "tmp", "keel-eval-empty-vault")
+      emptyVault = path.join(root, "tmp", `keel-eval-empty-vault-${process.pid}`)
       recordMode("plugin")
       enableKeelPlugin(true)
       writeKeelSkill()
@@ -537,12 +537,12 @@ describe("live config", () => {
     }
     const sha = (text: string) => createHash("sha256").update(text).digest("hex")
 
-    it("emptyVaultDirToRecreate_liesUnderTheTempDir_outsideTheConfigAndDataDirs", () => {
+    it("emptyVaultDirToRecreate_liesUnderTheTempDir_namedForThisEvalProcess_outsideTheConfigAndDataDirs", () => {
       declareVaultRoot("~/notes/vault/\n")
       const emptyDir = emptyVaultDirToRecreate() as string
-      assert.equal(emptyDir, path.join(root, "tmp", "keel-eval-empty-vault"))
+      assert.equal(emptyDir, emptyVault)
       for (const deniedRoot of [config, path.join(root, "data")]) assert.equal(emptyDir.startsWith(deniedRoot + path.sep), false, emptyDir)
-      assert.equal(sessionContextToInject(config, keel, "refining-requests")?.includes(path.join(root, "tmp", "keel-eval-empty-vault") + "/"), true)
+      assert.equal(sessionContextToInject(config, keel, "refining-requests")?.includes(emptyVault + "/"), true)
     })
 
     it("sessionContextToInject_keepsTheVaultPath_andNothingIsRecreated_whenTheOverlayDeclaresNoVaultRoot", () => {

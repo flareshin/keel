@@ -104,6 +104,14 @@ describe('StopRefusedEvidenceTest', () => {
     assertSilent(stop(sandbox, [ownerPrompt(2026 as unknown as string)]));
   });
 
+  test('stop_doesNotReadTheFiresLog_whenTheOwnersPromptTimestampIsNotADate', (t) => {
+    const sandbox = sandboxFor(t);
+    mkdirSync(join(sandbox.data, 'logs', 'keel-fires.jsonl'), { recursive: true });
+    const run = stop(sandbox, [ownerPrompt('not-a-date')]);
+    assertSilent(run);
+    assert.equal(run.stderr, '');
+  });
+
   test('stop_isSilent_whenTheRefusalTextIsNotAReportGateWarn', (t) => {
     const sandbox = sandboxFor(t);
     writeFires(sandbox, [

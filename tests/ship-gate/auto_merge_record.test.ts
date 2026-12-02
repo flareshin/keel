@@ -8,7 +8,8 @@ import type { Repo } from './helpers.ts';
 
 const ROOT = 'rv-root-0001';
 const AUTO_MERGE_WITHOUT_PUSH_APPROVAL = ['acme/app\tcode\tmain\tacme\trequired\tfalse\ttrue'];
-const NO_APPROVAL = '- [K1] no approval bound to chain head';
+const UNGATED_REGISTRY = ['acme/other\tcode\tmain\tacme\trequired\ttrue\ttrue'];
+const NO_APPROVAL ='- [K1] no approval bound to chain head';
 
 interface Feature {
   sandbox: Sandbox;
@@ -129,6 +130,11 @@ describe('AutoMergeRecordTest', () => {
     const chain = showChain(feature);
     assert.equal(chain.auto_merge, true);
     assert.equal(chain.approved, false);
+  });
+
+  test('evidenceShow_reportsNoAutoMerge_forARepoTheRegistryDoesNotGate', (t) => {
+    const feature = reviewedAndTestedFeature(t, UNGATED_REGISTRY);
+    assert.equal(showChain(feature).auto_merge, false);
   });
 });
 

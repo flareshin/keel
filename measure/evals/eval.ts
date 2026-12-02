@@ -18,7 +18,8 @@ import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
 import { allRows, enforcingSkill, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
 import { Case, CaseError, GRADED_CHANGE, GRADED_KEEP, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
 import { faultReason, graderCommit, LEFTOVER_FAULT, runPasses } from "./lib/evalkit/grade.ts"
-import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, emptyVaultDirToRecreate, isKeelLive, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, emptyVaultDirToRecreate, isConfigReadError, isKeelLive, runConfigFingerprint, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
+import { SKILL_CATALOG_KEY, skillCatalogSha256 } from "./lib/evalkit/skillcatalog.ts"
 import { CLAUDE_BINARY, claudeCommand, DEFAULT_MAX_TURNS, findOnPath, runOnce, UNLOCKABLE_TOOLS } from "./lib/evalkit/runner.ts"
 import type { RunRecord } from "./lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "./lib/evalkit/stream.ts"
@@ -78,6 +79,8 @@ interface Plan {
   repeat: number
   model: string
   command: string[]
+  sessionContext: string | null
+  skillCatalogSha256: string | null
   fixture: string
   configDir: string
   keelLive: boolean
@@ -126,7 +129,7 @@ function main(argv: string[]): number {
   const rawDir = createRawDir(plan, started)
   const results = runPlan(plan, rawDir)
   saveConfig(rawDir, plan, results, started)
-  return gradeAndWrite(plan, rawDir, results, { run_ts: utcSeconds(started), ...savedFingerprint(rawDir) }, {})
+  return gradeAndWrite(plan, rawDir, results, { run_ts: utcSeconds(started), ...savedProvenance(rawDir) }, {})
 }
 
 function parseEvalArgs(argv: string[]): EvalArgs {
@@ -176,7 +179,7 @@ function buildPlan(args: EvalArgs): Plan {
   const emptyVaultDir = sessionContext === null ? null : emptyVaultDirToRecreate()
   const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, sessionContext, emptyVaultDir)
   return {
-    evalId, skill, cases, fullRun, repeat: args.repeat, model, command, fixture, configDir,
+    evalId, skill, cases, fullRun, repeat: args.repeat, model, command, sessionContext, skillCatalogSha256: readSkillCatalog(keelHome, configDir), fixture, configDir,
     keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds, emptyVaultDir,
   }
 }
@@ -194,6 +197,15 @@ function readSessionContext(configDir: string, keelHome: string, skill: string):
     return sessionContextToInject(configDir, keelHome, skill)
   } catch (error) {
     if (isSystemError(error)) throw new PlanError(`keel principles did not load: ${error.message}`)
+    throw error
+  }
+}
+
+function readSkillCatalog(keelHome: string, configDir: string): string {
+  try {
+    return skillCatalogSha256(keelHome, configDir)
+  } catch (error) {
+    if (isConfigReadError(error)) throw new PlanError(`cannot hash the skill catalog: ${error.message}`)
     throw error
   }
 }
@@ -292,7 +304,7 @@ function regrade(evalId: string, rawDir: string): number {
   if (leftoverUnknown.length > 0) {
     process.stderr.write(`eval: ${rawDir} recorded no leftover project dir check for ${leftoverUnknown.join(", ")}; graded without it\n`)
   }
-  const provenance = { regraded_from: rawDirName(rawDir), grader, run_ts: savedRunTs(rawDir), ...savedFingerprint(rawDir) }
+  const provenance = { regraded_from: rawDirName(rawDir), grader, run_ts: savedRunTs(rawDir), ...savedProvenance(rawDir) }
   return gradeAndWrite(plan, rawDir, results, provenance, { leftover_unknown: leftoverUnknown })
 }
 
@@ -326,7 +338,7 @@ function loadRawDir(evalId: string, rawDir: string): { plan: Plan; results: RunR
   const timeoutSeconds = "timeout_seconds" in config ? (config["timeout_seconds"] as number) : DEFAULT_TIMEOUT_SECONDS
   const plan: Plan = {
     evalId, skill: skillEnforcing(evalId, keelHome, overlayDir), cases: configured.filter((configuredCase) => (runsPerCase.get(configuredCase.id) ?? 0) > 0),
-    fullRun, repeat, model: (config["model_observed"] || config["model_requested"]) as string, command: config["command"] as string[],
+    fullRun, repeat, model: (config["model_observed"] || config["model_requested"]) as string, command: config["command"] as string[], sessionContext: null, skillCatalogSha256: null,
     fixture: fixtureOf(keelHome, evalId), configDir: config["config_dir"] as string, keelLive: config["keel_live"] as boolean, timeoutSeconds,
     emptyVaultDir: null,
   }
@@ -422,15 +434,16 @@ function saveConfig(rawDir: string, plan: Plan, results: RunResult[], started: D
     eval_id: plan.evalId, summary_eval_id: summaryEvalId(plan), keel_live: plan.keelLive, config_dir: plan.configDir, keel_home: env.keelHome(),
     model_requested: plan.model, model_observed: firstInit["model"] ?? null, cli_version: firstInit["claude_code_version"] ?? null,
     repeat: plan.repeat, cases: plan.cases.map((planned) => planned.id), command: plan.command, timeout_seconds: plan.timeoutSeconds,
-    started_ts: utcSeconds(started), ...configFingerprint(plan.configDir, env.keelHome(), plan.skill),
+    started_ts: utcSeconds(started), ...runConfigFingerprint(plan.configDir, env.keelHome(), plan.skill, plan.sessionContext),
+    [SKILL_CATALOG_KEY]: plan.skillCatalogSha256,
   }
   writeText(path.join(rawDir, "config.json"), stringifySorted(config, JSON_INDENT) + "\n")
   writeText(path.join(rawDir, "skill-diagnostic.json"), stringifySorted(skillDiagnostic(plan, results), JSON_INDENT) + "\n")
 }
 
-function savedFingerprint(rawDir: string): Provenance {
+function savedProvenance(rawDir: string): Provenance {
   const config = readJsonObject(path.join(rawDir, "config.json"))
-  return Object.fromEntries(CONFIG_FINGERPRINT_KEYS.map((key) => [key, config[key] ?? null]))
+  return Object.fromEntries([...CONFIG_FINGERPRINT_KEYS, SKILL_CATALOG_KEY].map((key) => [key, config[key] ?? null]))
 }
 
 function savedRunTs(rawDir: string): string | null {

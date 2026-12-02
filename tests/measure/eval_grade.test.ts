@@ -586,6 +586,17 @@ describe("live config", () => {
       assert.equal(first.session_context_sha256, sha(redirected))
       assert.deepEqual(second, first)
     })
+
+    it("configFingerprint_hashesTheTextAsInjected_whenNoVaultRootIsDeclaredAndTheTextSaysNull", () => {
+      fs.writeFileSync(path.join(overlay, "PERSONAL.md"), "## Owner\n- a null result is not a pass\n")
+      assert.equal(configFingerprint(config, keel, "refining-requests").session_context_sha256, sha("# keel principles\n\n## Owner\n- a null result is not a pass\n"))
+    })
+
+    it("configFingerprint_hasNoSessionContext_whenAVaultRootIsDeclaredButKeelIsNotLive", () => {
+      declareVaultRoot("~/notes/vault/\n")
+      enableKeelPlugin(false)
+      assert.equal(configFingerprint(config, keel, "refining-requests").session_context_sha256, null)
+    })
   })
 
   it("suiteEvalId_addsBaselineSuffix_whenKeelIsNotLive", () => {

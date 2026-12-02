@@ -206,3 +206,21 @@ export class MeasureSandbox {
     return [completed, completed.stdout.trim() ? JSON.parse(completed.stdout) : null]
   }
 }
+
+export interface UnreadableEvalConfig {
+  name: string
+  breakConfig: (box: MeasureSandbox) => void
+  cause: RegExp
+}
+
+export const UNREADABLE_EVAL_CONFIGS: UnreadableEvalConfig[] = [
+  { name: "TheLinkStateIsMalformed", breakConfig: (box) => box.write("data/state/keel/link-state.json", "{not json"), cause: /link-state\.json: invalid JSON/ },
+  { name: "PersonalMdCannotBeRead", breakConfig: (box) => fs.mkdirSync(path.join(box.overlay, "PERSONAL.md")), cause: /EISDIR/ },
+  { name: "PrinciplesMdCannotBeRead", breakConfig: (box) => fs.chmodSync(path.join(box.keel, "PRINCIPLES.md"), 0o000), cause: /EACCES/ },
+]
+
+export function givenKeelPluginEnabled(box: MeasureSandbox): void {
+  box.env["CLAUDE_CONFIG_DIR"] = box.data
+  box.write("data/state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
+  box.write("data/settings.json", JSON.stringify({ enabledPlugins: { "keel@keel": true } }))
+}

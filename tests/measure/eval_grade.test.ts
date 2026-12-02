@@ -8,7 +8,7 @@ import path from "node:path"
 
 import { AMBIGUOUS, CLEAR_ANSWER, CLEAR_CHANGE, Case, GRADED_CHANGE, READABLE_CHANGE, splitGaps } from "../../measure/evals/lib/evalkit/cases.ts"
 import { faultReason, graderCommit, runPasses, textAnswers, textAsks } from "../../measure/evals/lib/evalkit/grade.ts"
-import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, isKeelLive, projectDirFor, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
+import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, emptyVaultDirToRecreate, isKeelLive, projectDirFor, sessionContextToInject, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
 import { QUESTION_PROTOCOL, claudeCommand } from "../../measure/evals/lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "../../measure/evals/lib/evalkit/stream.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
@@ -500,6 +500,87 @@ describe("live config", () => {
     assert.deepEqual([fingerprint.link_mode, fingerprint.principles_md_sha256, fingerprint.session_context_sha256], ["full", null, null])
     assert.equal(fingerprint.skill_md_sha256, createHash("sha256").update("# refining-requests\n").digest("hex"))
     assert.equal(fingerprint.claude_md_sha256?.length, 64)
+  })
+
+  describe("vault redirect", () => {
+    const savedDataDir = process.env["KEEL_DATA_DIR"]
+    const savedTempDir = process.env["TMPDIR"]
+    const personal = "## Vault: `~/notes/vault/`\n- read `~/notes/vault/` first; also " + os.homedir() + "/notes/vault/Learnings\n"
+    let emptyVault: string
+
+    beforeEach(() => {
+      process.env["KEEL_DATA_DIR"] = path.join(root, "data")
+      fs.mkdirSync(path.join(root, "tmp"))
+      process.env["TMPDIR"] = path.join(root, "tmp")
+      emptyVault = path.join(root, "tmp", "keel-eval-empty-vault")
+      recordMode("plugin")
+      enableKeelPlugin(true)
+      writeKeelSkill()
+      writePrinciples()
+      fs.writeFileSync(path.join(overlay, "PERSONAL.md"), personal)
+    })
+    afterEach(() => {
+      if (savedDataDir === undefined) delete process.env["KEEL_DATA_DIR"]
+      else process.env["KEEL_DATA_DIR"] = savedDataDir
+      if (savedTempDir === undefined) delete process.env["TMPDIR"]
+      else process.env["TMPDIR"] = savedTempDir
+    })
+
+    const declareVaultRoot = (text: string) => {
+      fs.mkdirSync(path.join(overlay, "measure", "evals"), { recursive: true })
+      fs.writeFileSync(path.join(overlay, "measure", "evals", "vault-root"), text)
+    }
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex")
+
+    it("emptyVaultDirToRecreate_liesUnderTheTempDir_outsideTheConfigAndDataDirs", () => {
+      declareVaultRoot("~/notes/vault/\n")
+      const emptyDir = emptyVaultDirToRecreate() as string
+      assert.equal(emptyDir, path.join(root, "tmp", "keel-eval-empty-vault"))
+      for (const deniedRoot of [config, path.join(root, "data")]) assert.equal(emptyDir.startsWith(deniedRoot + path.sep), false, emptyDir)
+      assert.equal(sessionContextToInject(config, keel, "refining-requests")?.includes(path.join(root, "tmp", "keel-eval-empty-vault") + "/"), true)
+    })
+
+    it("sessionContextToInject_keepsTheVaultPath_andNothingIsRecreated_whenTheOverlayDeclaresNoVaultRoot", () => {
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)
+      assert.equal(emptyVaultDirToRecreate(), null)
+    })
+
+    it("sessionContextToInject_replacesTheDeclaredVaultRootAndItsHomeExpandedSpelling_withTheEmptyVault", () => {
+      declareVaultRoot("~/notes/vault/\n")
+      const expected = "# keel principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first; also " + emptyVault + "/Learnings\n"
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), expected)
+      assert.equal(emptyVaultDirToRecreate(), emptyVault)
+    })
+
+    it("sessionContextToInject_addsNoSecondSlash_whenTheDeclaredVaultRootHasNoTrailingSlash", () => {
+      declareVaultRoot("~/notes/vault")
+      const expected = "# keel principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first; also " + emptyVault + "/Learnings\n"
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), expected)
+    })
+
+    it("sessionContextToInject_andConfigFingerprint_neverResolveTheTempDir_whenTheOverlayDeclaresNoVaultRoot", () => {
+      process.env["TMPDIR"] = path.join(root, "missing-tmp")
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)
+      assert.equal(configFingerprint(config, keel, "refining-requests").session_context_sha256, sha("# keel principles\n\n" + personal))
+    })
+
+    it("sessionContextToInject_keepsTheVaultPath_whenTheDeclarationFileIsBlank", () => {
+      declareVaultRoot("\n")
+      assert.equal(sessionContextToInject(config, keel, "refining-requests"), "# keel principles\n\n" + personal)
+      assert.equal(emptyVaultDirToRecreate(), null)
+    })
+
+    it("configFingerprint_hashesTheRedirectedTextWithAFixedVaultToken_soItIsTheSameUnderEveryTempDir", () => {
+      declareVaultRoot("~/notes/vault/\n")
+      const token = "<keel-eval-empty-vault>"
+      const redirected = "# keel principles\n\n## Vault: `" + token + "/`\n- read `" + token + "/` first; also " + token + "/Learnings\n"
+      const first = configFingerprint(config, keel, "refining-requests")
+      fs.mkdirSync(path.join(root, "other-tmp"))
+      process.env["TMPDIR"] = path.join(root, "other-tmp")
+      const second = configFingerprint(config, keel, "refining-requests")
+      assert.equal(first.session_context_sha256, sha(redirected))
+      assert.deepEqual(second, first)
+    })
   })
 
   it("suiteEvalId_addsBaselineSuffix_whenKeelIsNotLive", () => {

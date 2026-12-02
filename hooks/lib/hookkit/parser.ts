@@ -77,23 +77,27 @@ class Reader {
   nested: boolean;
   out: SimpleCommand[];
   parent: SimpleCommand | null;
-  substitutions: Array<[string, SimpleCommand]> = [];
+  parentArgvIndex: number | null;
+  substitutions: Array<[body: string, owner: SimpleCommand, ownerArgvIndex: number | null]> = [];
   pendingHeredocs: PendingHeredoc[] = [];
   pendingFd: string | null = null;
   current: SimpleCommand;
 
-  constructor(text: string, nested: boolean, out: SimpleCommand[], parent: SimpleCommand | null = null) {
+  constructor(
+    text: string, nested: boolean, out: SimpleCommand[], parent: SimpleCommand | null = null, parentArgvIndex: number | null = null,
+  ) {
     this.text = text;
     this.nested = nested;
     this.out = out;
     this.parent = parent;
-    this.current = new SimpleCommand(nested, parent);
+    this.parentArgvIndex = parentArgvIndex;
+    this.current = new SimpleCommand(nested, parent, parentArgvIndex);
   }
 
   read(): void {
     while (this.position < this.text.length) this.readNext();
     this.finishCommand(null);
-    for (const [body, owner] of this.substitutions) new Reader(body, true, this.out, owner).read();
+    for (const [body, owner, ownerArgvIndex] of this.substitutions) new Reader(body, true, this.out, owner, ownerArgvIndex).read();
   }
 
   private readNext(): void {
@@ -114,8 +118,7 @@ class Reader {
     } else if (text.startsWith("<(", position) || text.startsWith(">(", position)) {
       const [body, end] = readBalanced(text, position + 2);
       this.position = end;
-      this.ownSubstitutions([body]);
-      this.addWord(text.slice(position, this.position), true);
+      this.ownSubstitutions([body], this.addWord(text.slice(position, this.position), true));
     } else if (this.readOperator()) {
       return;
     } else {
@@ -147,8 +150,9 @@ class Reader {
     while (this.position < this.text.length && (this.text[this.position] === " " || this.text[this.position] === "\t")) {
       this.position += 1;
     }
-    const [word, , end] = this.readWordHere();
+    const [word, , end, substitutions] = readWordWithSubstitutions(this.text, this.position);
     this.position = end;
+    this.ownSubstitutions(substitutions, null);
     const fd = this.pendingFd;
     this.pendingFd = null;
     if (op === "<<" || op === "<<-") {
@@ -160,37 +164,32 @@ class Reader {
 
   private readWordOrFd(): void {
     const start = this.position;
-    const [word, quoted, end] = this.readWordHere();
+    const [word, quoted, end, substitutions] = readWordWithSubstitutions(this.text, this.position);
     this.position = end;
     const next = this.text.slice(this.position, this.position + 2);
     const isFdNumber = isDigits(word) && !quoted && ["<", ">"].includes(next.slice(0, 1));
     if (isFdNumber) {
       if (next !== "<(" && next !== ">(") this.pendingFd = word;
+      this.ownSubstitutions(substitutions, null);
     } else {
-      this.addWord(word, quoted, assignmentName(this.text.slice(start, this.position)));
+      this.ownSubstitutions(substitutions, this.addWord(word, quoted, assignmentName(this.text.slice(start, this.position))));
     }
   }
 
-  private readWordHere(): [string, boolean, number] {
-    const found: string[] = [];
-    const result = readWord(this.text, this.position, found);
-    this.ownSubstitutions(found);
-    return result;
+  private ownSubstitutions(bodies: readonly string[], argvIndex: number | null): void {
+    for (const body of bodies) this.substitutions.push([body, this.current, argvIndex]);
   }
 
-  private ownSubstitutions(bodies: readonly string[]): void {
-    for (const body of bodies) this.substitutions.push([body, this.current]);
-  }
-
-  private addWord(word: string, quoted: boolean, name: string | null = null): void {
+  private addWord(word: string, quoted: boolean, name: string | null = null): number | null {
     const command = this.current;
     const atStart = command.argv.length === 0;
-    if (atStart && command.assignments.length === 0 && !quoted && KEYWORDS_AT_COMMAND_START.has(word)) return;
+    if (atStart && command.assignments.length === 0 && !quoted && KEYWORDS_AT_COMMAND_START.has(word)) return null;
     if (atStart && name) {
       command.assignments.push([name, word.slice(name.length + 1)]);
-      return;
+      return null;
     }
     command.argv.push(word);
+    return command.argv.length - 1;
   }
 
   private finishCommand(separator: string | null): void {
@@ -199,7 +198,7 @@ class Reader {
       this.current.andsToNext = separator === AND_OP;
       this.out.push(this.current);
     }
-    this.current = new SimpleCommand(this.nested, this.parent);
+    this.current = new SimpleCommand(this.nested, this.parent, this.parentArgvIndex);
   }
 
   private readHeredocBodies(): void {
@@ -214,6 +213,11 @@ class Reader {
 
 function assignmentName(rawWord: string): string | null {
   return ASSIGNMENT_NAME_RE.exec(rawWord)?.[1] ?? null;
+}
+
+function readWordWithSubstitutions(text: string, start: number): [string, boolean, number, string[]] {
+  const substitutions: string[] = [];
+  return [...readWord(text, start, substitutions), substitutions];
 }
 
 function readWord(text: string, start: number, substitutions: string[]): [string, boolean, number] {

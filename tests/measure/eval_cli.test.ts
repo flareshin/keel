@@ -76,6 +76,61 @@ describe("eval cli", () => {
     assert.deepEqual([...new Set(box.evalLines().map((line) => line.session_context_sha256))], [null])
   })
 
+  it("fullRun_pointsTheInjectedVaultAtAnEmptyDirRecreatedPerRun_whenTheOverlayDeclaresTheVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n- read `~/notes/vault/` first\n")
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    const emptyVault = path.join(box.root, "tmp", "keel-eval-empty-vault")
+    box.write("tmp/keel-eval-empty-vault/Worklog/note.md", "written by an earlier run\n")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const redirected = "# Principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first\n"
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], redirected + "\n" + QUESTION_PROTOCOL)
+    const fingerprinted = "# Principles\n\n## Vault: `<keel-eval-empty-vault>/`\n- read `<keel-eval-empty-vault>/` first\n"
+    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, createHash("sha256").update(fingerprinted).digest("hex"))
+    assert.deepEqual(fs.readdirSync(emptyVault), [])
+  })
+
+  it("fullRun_createsNoEmptyVault_whenTheOverlayDeclaresNoVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Principles\n\n## Vault: `~/notes/vault/`\n\n" + QUESTION_PROTOCOL)
+    assert.equal(fs.existsSync(path.join(box.root, "tmp", "keel-eval-empty-vault")), false)
+  })
+
+  it("dryRun_grantsTheSessionReadAccessToTheEmptyVaultWithAddDir_beforeTheNextFlag_whenTheOverlayDeclaresTheVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.equal(completed.status, 0, completed.stderr)
+    const command: string[] = report.command
+    const addDir = command.indexOf("--add-dir")
+    assert.deepEqual(command.slice(addDir, addDir + 3), ["--add-dir", path.join(box.root, "tmp", "keel-eval-empty-vault"), "--max-turns"])
+    assert.equal(command.filter((arg) => arg === "--add-dir").length, 1)
+  })
+
+  it("dryRun_passesNoAddDir_whenTheOverlayDeclaresNoVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.equal(report.command.includes("--add-dir"), false, report.command.join(" "))
+  })
+
   it("usageError_beforeAnyRun_whenThePrinciplesTheHookWouldInjectCannotBeRead", () => {
     box.installKeelPlugin()
     fs.mkdirSync(path.join(box.overlay, "PERSONAL.md"))
@@ -204,6 +259,18 @@ describe("eval cli", () => {
     assert.deepEqual([completed.status, report.written], [1, false], completed.stderr)
     assert.ok(report.faults[0].reason.includes("timed out after 1s"), report.faults[0].reason)
     assert.equal(readJson(path.join(report.raw_dir, "config.json")).timeout_seconds, 1)
+  })
+
+  it("dryRun_reportsSixteenTurnsAndTenMinutes_andNoUnlockedTool_fromTheCheckedInK4ToolsFile", () => {
+    const k4Tools = path.join(CHECKOUT, "measure", "evals", "K4", "tools.json")
+    assert.ok(fs.existsSync(k4Tools), k4Tools)
+    box.seedSuite(box.askScenario(), box.editScenario())
+    fs.cpSync(k4Tools, path.join(box.keel, "measure", "evals", "K4", "tools.json"))
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.deepEqual([completed.status, report.timeout_seconds], [0, 600], completed.stderr)
+    const command = report.command.join(" ")
+    assert.ok(command.includes("--max-turns 16 --no-session-persistence"), command)
+    assert.ok(command.includes("--tools Skill,Read,Grep,Glob,Edit,Write,AskUserQuestion --disallowedTools Bash,NotebookEdit,Agent,Task,"), command)
   })
 
   it("dryRun_reportsTheSuiteTimeout_whenTheSuiteToolsFileSetsIt", () => {

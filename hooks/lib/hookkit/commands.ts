@@ -48,10 +48,12 @@ export class SimpleCommand {
   pipesToNext = false;
   andsToNext = false;
   parent: SimpleCommand | null;
+  parentArgvIndex: number | null;
 
-  constructor(nested: boolean = false, parent: SimpleCommand | null = null) {
+  constructor(nested: boolean = false, parent: SimpleCommand | null = null, parentArgvIndex: number | null = null) {
     this.nested = nested;
     this.parent = parent;
+    this.parentArgvIndex = parentArgvIndex;
   }
 
   get name(): string {

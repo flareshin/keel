@@ -15,6 +15,8 @@ import { KEEL_HOME, LOGIC_WITH_TEST, Sandbox } from './helpers.ts';
 import type { Repo, Run } from './helpers.ts';
 import { canonicalText, readFixture } from './outcomes.ts';
 import { frozenClockEnv } from '../frozen-clock.ts';
+import { useTestApproverKey } from '../approver-preload.ts';
+import { recordedApproverEnv, sealRecordedApprovals } from '../recorded-approvals.ts';
 
 const FIXED_COMMIT_DATE = '2026-01-01T00:00:00Z';
 const PYTHON_STORE_RECORDED_AT = '2026-10-23T06:57:00Z';
@@ -115,6 +117,7 @@ function judgedAsRecorded(sandbox: Sandbox, repo: Repo, label: string, needsAppr
   const base = repo.git('merge-base', 'origin/main', 'HEAD');
   const comparable = chainOrderDependent ? withoutChainChoice : withoutEvidenceIds;
   const recorded = readFixture<{ judge: Record<string, string> }>('cross-impl.json', sandbox.root).judge[label]!;
+  useTestApproverKey(sandbox.approverKey);
   const typescript = judge(sandbox.data, sandbox, repo, repo.head(), base, needsApproval);
   assert.equal(comparable(typescript), comparable(recorded), label);
   assert.equal(JSON.parse(typescript).ok, expected.ok, `${label}: ${typescript}`);
@@ -272,7 +275,7 @@ function inspectEvidence(sandbox: Sandbox, repo: Repo, mixed: Pipeline): Evidenc
   repo.commit({ 'src/unreviewed.py': 'print(3)\n' }, 'unreviewed');
   const states: Array<[string, string, boolean]> = [[head, base, true], [head, base, false], [repo.head(), base, true], [base, base, true]];
   const judged = states.map(([stateHead, stateBase, needsApproval]) => judge(mixed.dataDir, sandbox, repo, stateHead, stateBase, needsApproval));
-  const probes = [['evidence', 'show', '--repo', repo.path], ['evidence', 'compatibility'], ['evidence', 'gc'], ['snapshot', repo.path]];
+  const probes = [['evidence', 'show', '--repo', repo.path], ['evidence', 'gc'], ['snapshot', repo.path]];
   const cli = probes.map((args): [number, string] => {
     const run = mixed.use().keel(args);
     return [run.rc, run.stdout];
@@ -280,12 +283,21 @@ function inspectEvidence(sandbox: Sandbox, repo: Repo, mixed: Pipeline): Evidenc
   return { judged, cli };
 }
 
+function withoutSeal(text: string): string {
+  const evidence = JSON.parse(text);
+  if (evidence?.kind !== 'approval' && evidence?.kind !== 'promote') return text;
+  const { signature, chains, ...unsealed } = evidence;
+  assert.equal(typeof signature, 'string', text);
+  if (evidence.kind === 'approval') assert.equal(typeof chains, 'object', text);
+  return stringifySorted(unsealed) + '\n';
+}
+
 describe('cross-implementation evidence compatibility', () => {
   test('written evidence has the recorded field names and values modulo ids and times', (t) => {
     const { sandbox, repo } = prepare(t);
     const recorded = readFixture<{ pipeline: WrittenEvidence }>('cross-impl.json', sandbox.root).pipeline;
     const written = writtenByTypescript(sandbox, repo);
-    const canonical = (files: Array<[string, string]>) => files.map(([path, text]): [string, string] => [path, canonicalText(text)]);
+    const canonical = (files: Array<[string, string]>) => files.map(([path, text]): [string, string] => [path, canonicalText(withoutSeal(text))]);
 
     assert.deepEqual(written.outputs.map(canonicalText), recorded.outputs);
     for (const [subdirectory, minimum] of [['state', 6], ['logs', 2]] as const) {
@@ -300,8 +312,10 @@ describe('cross-implementation evidence compatibility', () => {
     const recorded = readFixture<{ pythonWrittenStore: PythonWrittenEvidence }>('cross-impl.json', sandbox.root).pythonWrittenStore;
     rmSync(sandbox.root, { recursive: true, force: true });
     materialize(recorded.store, recorded.snapshot, sandbox.root);
+    sealRecordedApprovals(sandbox.root);
+    Object.assign(sandbox.env, recordedApproverEnv());
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse(PYTHON_STORE_RECORDED_AT) });
-    Object.assign(sandbox.env, frozenClockEnv(PYTHON_STORE_RECORDED_AT));
+    Object.assign(sandbox.env, frozenClockEnv(PYTHON_STORE_RECORDED_AT, sandbox.env['NODE_OPTIONS']));
 
     const files = filesUnder(join(mixed.dataDir, 'state', 'keel', 'evidence')).filter((path) => path.endsWith('.json'));
     assert.ok(files.length >= 6);
@@ -363,13 +377,13 @@ describe('cross-implementation evidence compatibility', () => {
       judgedAsRecorded(sandbox, repo, 'smoke present', true, { ok: true });
     });
 
-    test('a tests=none row denies a standard change and passes a light one', (t) => {
+    test('a tests=none row denies a logic change and a docs-only one alike', (t) => {
       const standard = scenarioSandbox(t, NO_TESTS_REGISTRY);
       const standardRepo = featureWithEvidence(standard, LOGIC_WITH_TEST);
       judgedAsRecorded(standard, standardRepo, 'tests=none standard', true, { ok: false, reason: 'add test infrastructure first' });
-      const light = scenarioSandbox(t, NO_TESTS_REGISTRY);
-      const lightRepo = featureWithEvidence(light, { 'docs/guide.md': 'light\n' });
-      judgedAsRecorded(light, lightRepo, 'tests=none light', true, { ok: true });
+      const docs = scenarioSandbox(t, NO_TESTS_REGISTRY);
+      const docsRepo = featureWithEvidence(docs, { 'docs/guide.md': 'docs\n' });
+      judgedAsRecorded(docs, docsRepo, 'tests=none docs', true, { ok: false, reason: 'add test infrastructure first' });
     });
 
     test('a logic change without a test in the same range is denied unless the reviewer states why', (t) => {
@@ -383,9 +397,9 @@ describe('cross-implementation evidence compatibility', () => {
       judgedAsRecorded(waived, waivedRepo, 'K3 waiver', true, { ok: true, k3Waiver: 'covered by the integration suite' });
     });
 
-    test('a chain with a single-lens link is denied even for a light change', (t) => {
+    test('a chain with a single-lens link is denied even for a docs change', (t) => {
       const sandbox = scenarioSandbox(t, NO_TESTS_REGISTRY);
-      const repo = featureWithEvidence(sandbox, { 'docs/guide.md': 'light\n' }, { kind: 'single-lens' });
+      const repo = featureWithEvidence(sandbox, { 'docs/guide.md': 'docs\n' }, { kind: 'single-lens' });
       judgedAsRecorded(sandbox, repo, 'single-lens', true, { ok: false, reason: 'every change needs a lens-review chain' });
     });
   });
@@ -547,7 +561,7 @@ describe('cross-implementation evidence compatibility', () => {
       { args: [] }, { args: ['bogus'] }, { args: ['test', 'x'] }, { args: ['test', '--'] }, { args: ['approve'] }, { args: ['approve', 'x'] },
       { args: ['approve', 'rv-none-0001'] }, { args: ['approve', 'rv-none-0001', '--bogus'] }, { args: ['snapshot'] }, { args: ['snapshot', sandbox.home] },
       { args: ['evidence'] }, { args: ['evidence', 'bogus'] }, { args: ['evidence', 'show', '--bogus'] }, { args: ['evidence', 'show', '--repo'] },
-      { args: ['evidence', 'show', '--repo', sandbox.home] }, { args: ['evidence', 'compatibility', '--repo', repo.path] },
+      { args: ['evidence', 'show', '--repo', sandbox.home] },
       { args: ['evidence', 'record-codex'] }, { args: ['evidence', 'record-codex', '--repo', repo.path] },
       { args: ['evidence', 'record-codex', '--repo', repo.path, '--audits', 'not-a-uuid'] },
       { args: ['evidence', 'write-review'], stdin: '' }, { args: ['evidence', 'write-review'], stdin: '{"a":' }, { args: ['evidence', 'write-review'], stdin: '[1]' },

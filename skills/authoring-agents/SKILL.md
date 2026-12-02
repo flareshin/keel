@@ -1,6 +1,6 @@
 ---
 name: authoring-agents
-description: Choosing the form for delegated work and writing a subagent definition or an agent brief. Trigger; "make an agent for X", "write a brief for the worker", a task about to be handed to a subagent that needs more than a one-line prompt, a new `agents/*.md` file, "should this agent fold back into the main loop", a new skill or agent added beside overlapping ones. Do NOT use for a quick lookup a few tool calls settle, fixing an agent that keeps failing (improving-agents), or a review dispatch (lens-review and removing-comments own their briefs).
+description: Choosing the form for delegated work and writing a subagent definition or an agent brief. Trigger; you are about to call `Agent` or a workflow `agent()` with a prompt you are writing yourself that runs past a one-line lookup, the same brief is being pasted into a second dispatch, a new or edited `agents/*.md` file, "make an agent for X", "write a brief for the worker", "set up a subagent for this", "should this agent fold back into the main loop", a new skill or agent added beside overlapping ones. Do NOT use for a quick lookup a few tool calls settle, fixing an agent that keeps failing (improving-agents), deepening the owner's loose one-line words into a brief (deepening-prompts), or a review dispatch (lens-review and removing-comments own their briefs).
 ---
 
 # Authoring agents
@@ -13,14 +13,14 @@ Take the first form that can hold the work. Each later one costs more to keep.
 
 | Form | Use it when | Cost |
 |---|---|---|
-| A brief to an existing agent (`general-purpose`, `worker-low`, `worker-high`, `Explore`) | one task, not recurring | nothing kept |
+| A brief to an existing agent (`general-purpose`, `worker`, `Explore`) | one task, not recurring | nothing kept |
 | A skill | a recurring situation with a recognisable trigger | its description is always loaded |
 | A script | a deterministic step agents hand-rolled and got wrong or slow | code and tests to keep |
 | A new agent definition | a bounded sub-task whose input is large and whose answer is small, or one that needs a fixed tool set, model or effort | a file to keep; it sees only its file and the brief |
 | A hook | a mechanical rule an agent must not be able to skip | runs on every matching call |
 | Always-on text (CLAUDE.md, ledger prose) | a short rule that applies to every run | paid on every turn; cut something to add it |
 
-A new agent is a bad trade when its output is as large as its input: the parent reads it all again. Pick `worker-low` for fully specified mechanical work and `worker-high` for hard, well-scoped implementation before writing a new definition.
+A new agent is a bad trade when its output is as large as its input: the parent reads it all again. Pick `worker` before writing a new definition, with `effort: low` for fully specified mechanical work and `effort: high` for hard, well-scoped implementation.
 
 Split delegated work by context, not by problem type or by team. Give an agent a piece that needs little from the rest of the run and returns a compact result; one agent per kind of problem passes the same facts through several handoffs and loses detail at each.
 
@@ -30,7 +30,7 @@ Fold an agent back into the main loop, as a skill for its procedure and a tool o
 
 An agent file is `agents/<name>.md` (keel-wide, linked through `settings/links.tsv`), `~/git/keel-overlay/agents/` (personal or company), or `.claude/agents/` in one repository.
 
-- **Frontmatter.** `name:` equals the file name; `description:` says when to dispatch it and when not, in one or two sentences; `tools:` lists only what the role needs (without it the agent inherits every tool, and keel's agent test requires it for keel agents); `effort:` or `model:` only when the role needs a pin. A reviewer or verifier leaves `model:` out so the model hook can raise it. The hook reads pins only from `~/.claude/agents/<name>.md`, or for a `keel:<name>` plugin agent from `agents/<name>.md` in the keel checkout the hook runs from, and keeps a `model: haiku` pin only when `tools:` lists no Edit, MultiEdit, Write or NotebookEdit; it does not read a repository's `.claude/agents/`, so a dispatch of an agent defined only there gets the hook's default model, which overrides its pin.
+- **Frontmatter.** `name:` equals the file name; `description:` says when to dispatch it and when not, in one or two sentences; `tools:` lists only what the role needs (without it the agent inherits every tool, and keel's agent test requires it for keel agents); `effort:` or `model:` only when the role needs a pin. A reviewer or verifier leaves `model:` out so the model hook can raise it. The hook reads pins from `.claude/agents/<name>.md` in each directory from the dispatch's cwd up to its repository root (the closest wins), then `~/.claude/agents/<name>.md`; for a `keel:<name>` plugin agent from `agents/<name>.md` in the keel checkout the hook runs from, and for another plugin's `<plugin>:<name>` from `agents/<name>.md` under its install path in `installed_plugins.json`. It keeps a `model: haiku` pin only when `tools:` lists no Edit, MultiEdit, Write or NotebookEdit; it keeps any other pin as written, whatever tier it names. An agent it cannot find gets the hook's default model.
 - **Body.** Who it is, what it receives, what it returns and in what shape, and what it does not do. It never sees the main conversation, so state the working directory rule (absolute paths; cwd resets between Bash calls) and where its output goes.
 - **Output.** A fixed first line or schema the caller can check (a `VERDICT`, a count, a JSON shape). A read-only role says it never edits.
 
@@ -54,8 +54,9 @@ Adapted from Addy Osmani's "Which Claude model should you build with?" (claude.d
 
 - Start at the hook's default (`sonnet`, `medium`), and give the agent a check it can run on its own work: a test, a build or a script that calls the endpoint. A self-check usually costs less than more effort.
 - When the result is not good enough, change one thing at a time, in this order: give the agent that self-check, raise effort one level, then move to the next model up at a lower effort than the smaller model used. Past `high`, try the next model up before another effort level; effort does not add knowledge the model lacks.
-- When a grader or a test checks each item, run every item at `low` and rerun only the failures at `high`. On the post's SWE-bench Pro subset this passed about 97% of tasks at about $0.17 each, against 95.3% at $0.29 with every task at `high`.
-- Put `haiku` only on work where a wrong answer is cheap to spot, such as finding files, running tests and reading logs. Code edits stay on `sonnet` or above, and a review or judgment dispatch either names `opus` or leaves `model` out and puts VERDICT, NEEDS_FIXES or review-lenses in its prompt, so the hook raises it to `opus`.
+- When a grader or a test checks each item, run every item at `low` and rerun only the failures at `high`. In a published comparison this passed slightly more tasks than running every item at `high`, at under two thirds of the cost.
+- Put `haiku` only on work where a wrong answer is cheap to spot, such as finding files, running tests and reading logs. Code edits stay on `sonnet` or above, and a review or judgment dispatch either names `opus` or leaves `model` out and puts VERDICT, NEEDS_FIXES or review-lenses in its prompt, so the hook raises it to `opus`. The hook has no ceiling: a dispatch that names `fable`, or a tier released later, keeps that model even with a judgment marker, and the hook does not check that the name exists. A judgment marker raises only an omitted model, `haiku`, or a `haiku`, `sonnet` or `inherit` pin.
+- A dispatch that runs on `fable` (named in the call, or pinned by the agent file's `model:`) at `low` or `medium` for multi-step work tends to stop early, so its brief adds: "Do not stop while you still owe work the brief asked for; a list of what remains is not a finished brief. Diagnose ordinary obstacles (errors, timeouts, empty results) and work through them with the access you have. A hook or permission denial, or a file the brief puts off limits, is a hard blocker: report it with its output, do not retry it or reach the same effect another way, and finish the parts that do not depend on it. Stop early only when the brief cannot move forward without the caller's answer. This does not replace the approval that risky actions need." Dispatches on any other model skip it (the hook never assigns `fable` itself), since it adds output tokens.
 
 ## Check it
 

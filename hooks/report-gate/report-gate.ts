@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, lstatSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, lstatSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { missDetail, missingFields, OUTCOME } from "../lib/hookkit/contract.ts";
 import { dataDir, keelCli } from "../lib/hookkit/env.ts";
@@ -12,15 +12,23 @@ import { compareCodePoints, MAX_JSON_DEPTH } from "../../measure/lib/measurekit/
 import { NonFiniteJsonNumber, parseFiniteJson, parseJson, parsePayload } from "../lib/hookkit/json.ts";
 import { AttributeError, describeError, errorName, pythonTypeName, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
 import { readStdin } from "../lib/hookkit/stdio.ts";
+import { sleep } from "../lib/hookkit/sleep.ts";
 import { SPACE_CHARS, SPACE_CLASS, testCaseFolded, trimCharacters, trimSpace, WORD_BOUNDARY, WORD_CHARS } from "../lib/hookkit/text.ts";
 import { TimeoutExpired } from "../../measure/lib/measurekit/timeout.ts";
+import { KEEL_EVIDENCE_LINE } from "../../lib/evidence/findings.ts";
+import { nonblank } from "../../lib/evidence/text.ts";
 import { OSError, run } from "../lib/hookkit/subprocess.ts";
 import type { CompletedProcess } from "../lib/hookkit/subprocess.ts";
 import { commandWritesFiles } from "../lib/hookkit/writes.ts";
-import { contentOf, iterEntries, roleOf, textOf, toolUses } from "../lib/hookkit/transcript.ts";
+import { contentOf, iterEntries, roleOf, textOf, toolUses, withText } from "../lib/hookkit/transcript.ts";
+import { isDirectory } from "../lib/hookkit/files.ts";
 
 const HOOK = "report-gate";
 const CLI_TIMEOUT_SECONDS = 20;
+export const EVIDENCE_DEADLINE_SECONDS = 25;
+const MIN_CLI_SECONDS = 1;
+const TRANSCRIPT_REREADS = 15;
+const TRANSCRIPT_REREAD_MS = 100;
 const DIGIT = "\\p{Nd}";
 
 const EVIDENCE_RE = new RegExp(
@@ -45,7 +53,6 @@ const VERDICT_RE = new RegExp(
   "u",
 );
 const REVIEW_VERDICTS: ReadonlyMap<string, string> = new Map([["VERDICT: PASS", "PASS"], ["VERDICT: NEEDS_FIXES", "NEEDS_FIXES"]]);
-const KEEL_EVIDENCE_RE = new RegExp(`(?<![^\\n])${SPACE_CLASS}*KEEL-EVIDENCE: (\\{[^\\n]*\\})${SPACE_CLASS}*(?=\\n|$)`, "gu");
 export const REPORT_START = "<<<KEEL-REPORT";
 export const REPORT_END = "KEEL-REPORT>>>";
 const SCOPE_RE = /\[SCOPE\][ \t]*([^\n]+)/g;
@@ -72,6 +79,7 @@ const UNREADABLE_TEXT =
 const UNPARSED_EVENT = /"hook_event_name"\s*:\s*"(PreToolUse|SubagentStop)"/;
 const UNPARSED_HANDBACK_TOOL = /"tool_name"\s*:\s*"subagenthandback"/i;
 const UNPARSED_STOP_RETRY = /"stop_hook_active"\s*:\s*true/;
+const UNREADABLE_STATE_DETAIL = "turn state unreadable; judged as handed back";
 export const HANDBACK_TAIL = "Then hand back the corrected full report (SubagentHandback or your final message).";
 
 class TurnState {
@@ -79,6 +87,7 @@ class TurnState {
   flaggedPaths: string[] = [];
   evidenceDenied = false;
   handedBack = false;
+  unreadable = false;
 
   constructor(payload: Payload) {
     const sessionId = textField(payload, "session_id");
@@ -92,6 +101,7 @@ class TurnState {
     } catch (error) {
       if (!isReadFailure(error)) throw error;
       this.handedBack = true;
+      this.unreadable = true;
       return;
     }
     if (!isRecord(data)) throw new AttributeError(`'${pythonTypeName(data)}' object has no attribute 'get'`);
@@ -123,6 +133,7 @@ class AgentTranscript {
   needsEvidence = false;
   editedFiles = false;
   usedStructuredOutput = false;
+  lastToolName: string | null = null;
   finalText: string | null = null;
 
   constructor(path: string | null) {
@@ -136,17 +147,13 @@ class AgentTranscript {
       if (role === "assistant") {
         const blocks = toolUses(entry);
         for (const block of blocks) {
-          this.readToolUse(textOrEmpty(getField(block, "name"), "tool name").toLowerCase(), getField(block, "input"));
+          this.lastToolName = textOrEmpty(getField(block, "name"), "tool name");
+          this.readToolUse(this.lastToolName.toLowerCase(), getField(block, "input"));
         }
         if (blocks.length > 0) this.finalText = null;
-        else this.appendFinalText(textOf(contentOf(entry)));
+        else this.finalText = withText(this.finalText, textOf(contentOf(entry)));
       }
     }
-  }
-
-  private appendFinalText(text: string | null): void {
-    if (text === null || trimSpace(text) === "") return;
-    this.finalText = this.finalText === null ? text : `${this.finalText}\n${text}`;
   }
 
   private readBrief(brief: string): void {
@@ -165,13 +172,17 @@ class AgentTranscript {
     const command = name === "bash" ? textField(toolArgs, "command") : "";
     const edits = protocol.FILE_EDIT_TOOLS.has(name);
     if (edits || commandWritesFiles(command)) this.needsEvidence = true;
-    if (edits || commandWritesFiles(command, SCRATCH_PREFIXES)) this.editedFiles = true;
     const target = edits ? editedPath(toolArgs) : "";
+    if (edits ? !isScratchPath(target) : commandWritesFiles(command, SCRATCH_PREFIXES)) this.editedFiles = true;
     if (target !== "" && this.scopes.length > 0 && !inScope(target, this.scopes)
         && !this.outOfScope.includes(normalize(target))) {
       this.outOfScope.push(normalize(target));
     }
   }
+}
+
+function isScratchPath(path: string): boolean {
+  return path !== "" && SCRATCH_PREFIXES.some((prefix) => normalize(path).startsWith(prefix));
 }
 
 function readAgentTranscript(path: string | null): AgentTranscript {
@@ -246,6 +257,7 @@ function judgeHandback(payload: Payload, fires: FireLog): number {
 function judgeStop(payload: Payload, fires: FireLog): number {
   const state = whileDeciding(() => new TurnState(payload));
   const handedBack = state.handedBack;
+  if (state.unreadable) fires.append("K2", "warn", { detail: UNREADABLE_STATE_DETAIL });
   if (state.evidenceDenied) {
     state.evidenceDenied = false;
     state.save();
@@ -257,12 +269,14 @@ function judgeStop(payload: Payload, fires: FireLog): number {
   }
   const missing = missingFields(payload, "agent_id", "agent_transcript_path", "last_assistant_message");
   const agentTranscript = textField(payload, "agent_transcript_path");
-  const transcript = agentTranscript && existsSync(agentTranscript) ? whileDeciding(() => readAgentTranscript(agentTranscript)) : null;
   const payloadReport = missing.includes("last_assistant_message") ? null : textOf(getField(payload, "last_assistant_message"));
+  const transcript = agentTranscript && existsSync(agentTranscript) ? whileDeciding(() => readSettledTranscript(agentTranscript, payloadReport === null && !handedBack)) : null;
   const report = withoutReportMarkers(payloadReport ?? transcript?.finalText ?? null);
-  const reportedElsewhere = handedBack || transcript?.usedStructuredOutput === true;
+  const reportedElsewhere = handedBack || transcript?.usedStructuredOutput === true || (payloadReport === null && endsWithHandback(transcript));
   const unrecovered = report !== null || reportedElsewhere ? missing.filter((field) => field !== "last_assistant_message") : missing;
-  if (unrecovered.length > 0) fires.append("K2", OUTCOME, { detail: missDetail(payload, unrecovered) });
+  const unnamedWithoutTrace = transcript === null && unrecovered.length === 1 && unrecovered[0] === "last_assistant_message" && textField(payload, "agent_type") === "";
+  if (unnamedWithoutTrace) fires.append("K2", "warn", { detail: `unnamed agent stopped with no transcript and no message; agent_id=${textField(payload, "agent_id")}` });
+  else if (unrecovered.length > 0) fires.append("K2", OUTCOME, { detail: stopMissDetail(payload, unrecovered, transcript) });
   if (transcript === null) {
     if (report && verdictOf(report) && hasEvidenceLine(report)) fires.append("K1", "warn", { detail: NO_TRANSCRIPT });
     return protocol.EXIT_PASS;
@@ -278,6 +292,28 @@ function judgeStop(payload: Payload, fires: FireLog): number {
   if (lacksEvidence(report, transcript.needsEvidence, fires)) return protocol.blockStop(evidenceMessage());
   writeReviewEvidence(report, payload, agentTranscript, transcript, "SubagentStop", fires);
   return protocol.EXIT_PASS;
+}
+
+function readSettledTranscript(path: string, awaitsReport: boolean): AgentTranscript {
+  let transcript = readAgentTranscript(path);
+  for (let reread = 0; awaitsReport && reread < TRANSCRIPT_REREADS && !carriesReport(transcript); reread++) {
+    sleep(TRANSCRIPT_REREAD_MS);
+    transcript = readAgentTranscript(path);
+  }
+  return transcript;
+}
+
+function carriesReport(transcript: AgentTranscript): boolean {
+  return transcript.finalText !== null || transcript.usedStructuredOutput || endsWithHandback(transcript);
+}
+
+function endsWithHandback(transcript: AgentTranscript | null): boolean {
+  return transcript !== null && transcript.finalText === null && transcript.lastToolName?.toLowerCase() === "subagenthandback";
+}
+
+function stopMissDetail(payload: Payload, missing: readonly string[], transcript: AgentTranscript | null): string {
+  const lastTool = transcript === null ? "no transcript" : transcript.lastToolName ?? "none";
+  return missDetail(payload, missing, [`agent_id=${textField(payload, "agent_id") || "-"}`, `agent_type=${textField(payload, "agent_type") || "-"}`, `last_tool=${lastTool}`]);
 }
 
 class UncheckableReport extends Error {
@@ -357,7 +393,7 @@ function filesNamedUnder(directory: string, fileName: string): string[] {
   }
   for (const name of names) {
     const child = joinPath(directory, name);
-    if (!name.startsWith(".") && isDirectoryEntry(child)) found.push(...filesNamedUnder(child, fileName));
+    if (!name.startsWith(".") && isDirectory(child)) found.push(...filesNamedUnder(child, fileName));
   }
   return found;
 }
@@ -371,19 +407,11 @@ function lexists(path: string): boolean {
   }
 }
 
-function isDirectoryEntry(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 function writeReviewEvidence(
   report: string, payload: Payload, agentTranscript: string | null, transcript: AgentTranscript, via: string, fires: FireLog,
 ): void {
   const verdict = verdictOf(report);
-  const evidenceLines = Array.from(report.matchAll(KEEL_EVIDENCE_RE), (match) => match[1] ?? "");
+  const evidenceLines = Array.from(report.matchAll(KEEL_EVIDENCE_LINE), (match) => match[1] ?? "");
   if (verdict === null || evidenceLines.length === 0) return;
   if (!protocol.isSubagent(payload) || !agentTranscript) {
     fires.append("K1", "warn", { detail: NO_TRANSCRIPT });
@@ -399,21 +427,26 @@ function writeReviewEvidence(
   for (const key of ["session_id", "agent_id", "agent_type", "transcript_path"]) source[key] = getField(payload, key);
   source["agent_transcript_path"] = agentTranscript;
   source["via"] = via;
-  for (const line of evidenceLines) sendToCli(line, verdict, source, fires);
+  for (const line of evidenceLines) sendToCli(line, verdict, source, report, fires);
 }
 
-function sendToCli(evidenceLine: string, verdict: string, source: Record<string, unknown>, fires: FireLog): void {
+function sendToCli(evidenceLine: string, verdict: string, source: Record<string, unknown>, report: string, fires: FireLog): void {
   let request: string;
   try {
-    request = dumpsAscii({ keel_evidence: parseFiniteJson(evidenceLine), verdict, source });
+    request = dumpsAscii({ keel_evidence: parseFiniteJson(evidenceLine), verdict, source, report });
   } catch (error) {
     if (!(error instanceof ValueError)) throw error;
     fires.append("K1", "warn", { detail: "KEEL-EVIDENCE line is not JSON" });
     return;
   }
+  const timeoutSeconds = cliTimeoutSeconds(process.uptime());
+  if (timeoutSeconds === null) {
+    fires.append("K1", "warn", { detail: `keel evidence write-review skipped: the hook's ${EVIDENCE_DEADLINE_SECONDS} s evidence deadline passed` });
+    return;
+  }
   let result: CompletedProcess;
   try {
-    result = run([keelCli(), "evidence", "write-review"], CLI_TIMEOUT_SECONDS, { input: request });
+    result = run([keelCli(), "evidence", "write-review"], timeoutSeconds, { input: request });
   } catch (error) {
     if (!(error instanceof OSError || error instanceof TimeoutExpired)) throw error;
     fires.append("K1", "warn", { detail: `keel evidence write-review did not run: ${errorName(error)}` });
@@ -424,15 +457,26 @@ function sendToCli(evidenceLine: string, verdict: string, source: Record<string,
     return;
   }
   fires.append("K1", "record", { detail: `review evidence ${evidenceIdOf(result.stdout)}` });
+  const findingsError = responseField(result.stdout, "findings_error");
+  if (findingsError !== null) fires.append("K1", "warn", { detail: `findings log not written: ${findingsError}` });
+}
+
+export function cliTimeoutSeconds(elapsedSeconds: number): number | null {
+  const remaining = EVIDENCE_DEADLINE_SECONDS - elapsedSeconds;
+  return remaining < MIN_CLI_SECONDS ? null : Math.min(CLI_TIMEOUT_SECONDS, Math.floor(remaining));
 }
 
 function evidenceIdOf(stdout: string): string {
+  return responseField(stdout, "evidence_id") ?? "(unparsed stdout)";
+}
+
+function responseField(stdout: string, key: string): string | null {
   try {
     const response = parseJson(stdout);
-    const evidenceId = isRecord(response) ? getField(response, "evidence_id") : null;
-    return typeof evidenceId === "string" ? evidenceId : "(unparsed stdout)";
+    const value = isRecord(response) ? getField(response, key) : null;
+    return typeof value === "string" ? value : null;
   } catch (error) {
-    if (error instanceof ValueError) return "(unparsed stdout)";
+    if (error instanceof ValueError) return null;
     throw error;
   }
 }
@@ -456,17 +500,37 @@ function verdictOf(report: string): string | null {
 }
 
 function hasEvidenceLine(report: string): boolean {
-  return Array.from(report.matchAll(KEEL_EVIDENCE_RE)).length > 0;
+  return Array.from(report.matchAll(KEEL_EVIDENCE_LINE)).length > 0;
 }
 
 function lacksEvidence(report: string, needsEvidence: boolean, fires: FireLog): boolean {
   const stripped = trimSpace(report);
-  const exempt = !(needsEvidence || VERDICT_RE.test(stripped)) || stripped.startsWith("{") || stripped.startsWith("[");
-  if (exempt) return false;
-  const hasToken = hasEvidenceToken(stripped);
+  if (!needsEvidence && !VERDICT_RE.test(stripped)) return false;
+  const hasToken = hasEvidenceToken(stripped) || jsonCitesFileAndLine(stripped);
   if (hasToken) fires.append("K2", "pass");
   else fires.append("K2", "deny", { detail: evidenceDenyDetail(stripped) });
   return !hasToken;
+}
+
+const FINDING_FILE_KEYS = ["file", "path"] as const;
+
+function jsonCitesFileAndLine(report: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = parseJson(report);
+  } catch (error) {
+    if (error instanceof ValueError || error instanceof RecursionError) return false;
+    throw error;
+  }
+  return holdsFileAndLine(parsed);
+}
+
+function holdsFileAndLine(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsFileAndLine);
+  if (!isRecord(value)) return false;
+  const line = getField(value, "line");
+  if (FINDING_FILE_KEYS.some((key) => nonblank(getField(value, key))) && Number.isInteger(line) && (line as number) > 0) return true;
+  return Object.values(value).some(holdsFileAndLine);
 }
 
 function evidenceDenyDetail(report: string): string {

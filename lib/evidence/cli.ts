@@ -1,30 +1,33 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { InvalidUtf8Error } from '../../measure/lib/measurekit/files.ts';
-import { compareCodePoints, isJsonObject, parseJsonKeepingIntegers, stringifySorted } from '../../measure/lib/measurekit/json.ts';
+import { isJsonObject, parseJsonKeepingIntegers, stringifySorted } from '../../measure/lib/measurekit/json.ts';
 import type { JsonValue } from '../../measure/lib/measurekit/json.ts';
 import * as affected from '../precheck/affected.ts';
 import { ruleCheckLines, typecheck } from '../precheck/author.ts';
-import { bindPrecheck, precheckRequirement } from '../precheck/binding.ts';
+import { bindPrecheck, missingRunnableTestReason, precheckRequirement } from '../precheck/binding.ts';
 import { renderCensus, renderRerun, summarizeCensus, summarizeRerun } from '../precheck/render.ts';
 import { buildChains } from './chain.ts';
 import * as codexLenses from './codex_lenses.ts';
-import * as codexReview from './codex_review.ts';
+import * as compileCache from './compile-cache.ts';
 import * as env from './env.ts';
 import * as gc from './gc.ts';
 import * as gitcmd from './gitcmd.ts';
 import * as prepare from './prepare.ts';
+import { pushReadiness } from './readiness.ts';
 import * as registry from './registry.ts';
 import { printErrorLine, printLine, readStdinText } from './stdio.ts';
 import * as store from './store.ts';
 import * as testrun from './testrun.ts';
+import { describeUpdate, updateCheckout } from './update.ts';
 import * as verify from './verify.ts';
 import * as writers from './writers.ts';
 import type { JsonObject } from './writers.ts';
 
 const USAGE = `usage:
   keel test -- <command…>
+  keel test --affected [--with-replays] [--base <ref>]
   keel home                           (prints the keel checkout this CLI runs from)
+  keel update                         (fast-forwards that checkout from its remote; in your own terminal)
   keel approve <root_run_id> [--read]
   keel approve --promote <owner/repo> <sha>
   keel snapshot <repo>
@@ -32,7 +35,7 @@ const USAGE = `usage:
   keel evidence write-review          (stdin: {"keel_evidence":{…},"verdict":…,"source":{…}})
   keel evidence write-smoke [--repo <path>] [--run <smoke run_id>]
   keel evidence show [--repo <path>] [--root <root_run_id>]
-  keel evidence compatibility         (read-only retirement inventory across repos)
+  keel evidence check --repo <path>   (would ship-gate let a push of HEAD through? exit 1 = not ready)
   keel evidence record-codex --repo <path> --audits <UUID,UUID,...> [--verifiers <UUID,UUID,...>]
   keel evidence promote-plan --repo <path> --base <ref> --head <sha>
   keel evidence gc
@@ -42,17 +45,32 @@ const USAGE = `usage:
   keel precheck required --repo <path> --base <sha> --end <sha>`;
 const PROMOTE_USAGE = 'keel approve --promote <owner/repo> <sha>';
 const EXIT_OK = 0;
+const EXIT_NOT_READY = 1;
 const EXIT_USAGE = 2;
 const EXIT_REFUSED = 3;
 const EXIT_INTERNAL = 70;
-const EVIDENCE_OPTIONS = new Set(['--repo', '--run', '--root', '--audits', '--verifiers', '--base', '--head']);
-const PROMOTE_PLAN_OPTIONS = ['--repo', '--base', '--head'];
+type EvidenceSubcommand = { options: Set<string>; run: (options: Record<string, string>) => number };
+const EVIDENCE_SUBCOMMANDS: Record<string, EvidenceSubcommand> = {
+  'write-review': { options: new Set(), run: evidenceWriteReview },
+  'write-smoke': { options: new Set(['--repo', '--run']), run: evidenceWriteSmoke },
+  show: { options: new Set(['--repo', '--root']), run: evidenceShow },
+  check: { options: new Set(['--repo']), run: evidenceCheck },
+  'record-codex': { options: new Set(['--repo', '--audits', '--verifiers']), run: evidenceRecordCodex },
+  'promote-plan': { options: new Set(['--repo', '--base', '--head']), run: evidencePromotePlan },
+  gc: { options: new Set(), run: evidenceGc },
+};
+const EVIDENCE_USAGE = `keel evidence <${Object.keys(EVIDENCE_SUBCOMMANDS).join('|')}>`;
+const PRECHECK_SUBCOMMANDS: Record<string, (rest: string[]) => number | Promise<number>> = {
+  run: precheckRun, rerun: precheckRerun, bind: precheckBind, required: precheckRequired,
+};
+const PRECHECK_USAGE = `keel precheck <${Object.keys(PRECHECK_SUBCOMMANDS).join('|')}>`;
 const PRECHECK_BIND_OPTIONS = new Set(['--repo', '--base', '--end', '--tree']);
 const PRECHECK_REQUIRED_OPTIONS = new Set(['--repo', '--base', '--end']);
 const PRECHECK_RUN_OPTIONS = new Set(['--repo', '--base']);
 const PRECHECK_RERUN_OPTIONS = new Set(['--repo', '--base', '--census']);
 const TEST_AFFECTED_OPTIONS = new Set(['--base']);
 const DEFAULT_AFFECTED_BASE = 'origin/HEAD';
+const SET_ORIGIN_HEAD_HINT = '; run `git remote set-head origin --auto` or pass --base <ref>';
 const WITH_REPLAYS = '--with-replays';
 const PRECHECK_LOG = 'keel-precheck.jsonl';
 const MODULE_NOT_FOUND = 'ERR_MODULE_NOT_FOUND';
@@ -79,7 +97,7 @@ export async function main(argv: string[]): Promise<number> {
 async function dispatch(argv: string[]): Promise<number> {
   if (argv.length === 0) throw new writers.Usage('missing command');
   const commands: Record<string, (rest: string[]) => number | Promise<number>> = {
-    test: runTest, home, approve, snapshot, evidence, review, precheck,
+    test: runTest, home, update, approve, snapshot, evidence, review, precheck,
   };
   const command = Object.hasOwn(commands, argv[0]!) ? commands[argv[0]!] : undefined;
   if (command === undefined) throw new writers.Usage('unknown command ' + argv[0]);
@@ -92,6 +110,14 @@ function home(rest: string[]): number {
   return EXIT_OK;
 }
 
+function update(rest: string[]): number {
+  if (rest.length > 0) throw new writers.Usage('keel update takes no arguments');
+  const result = updateCheckout(env.keelHome());
+  seams.print({ ...result });
+  printErrorLine(describeUpdate(result));
+  return EXIT_OK;
+}
+
 function runTest(rest: string[]): Promise<number> {
   if (rest[0] === '--affected') return runAffectedTests(rest.slice(1));
   if (rest[0] !== '--') throw new writers.Usage('keel test -- <command…>');
@@ -100,12 +126,12 @@ function runTest(rest: string[]): Promise<number> {
 
 async function runAffectedTests(rest: string[]): Promise<number> {
   const withReplays = rest.includes(WITH_REPLAYS);
-  const base = parseOptions(rest.filter((arg) => arg !== WITH_REPLAYS), TEST_AFFECTED_OPTIONS)['--base'] ?? DEFAULT_AFFECTED_BASE;
+  const givenBase = parseOptions(rest.filter((arg) => arg !== WITH_REPLAYS), TEST_AFFECTED_OPTIONS)['--base'];
+  const base = givenBase ?? DEFAULT_AFFECTED_BASE;
   if (base.startsWith('-')) throw new writers.Usage(`keel test --affected [${WITH_REPLAYS}] [--base <ref>]`);
   const repoRoot = gitcmd.toplevel(process.cwd());
   if (repoRoot === null) throw new writers.Usage('keel test must run inside a git repository');
-  const mergeBase = gitcmd.mergeBase(repoRoot, base, 'HEAD');
-  if (mergeBase === null) throw new writers.Refused(`${base} has no merge base with HEAD`);
+  const mergeBase = requireMergeBase(repoRoot, base, givenBase === undefined ? SET_ORIGIN_HEAD_HINT : '');
   const missingReplays = withReplays ? affected.missingReplayTests(repoRoot) : [];
   if (missingReplays.length > 0) {
     throw new writers.Refused(`${counted(missingReplays.length, 'replay test file')} ${missingReplays.length === 1 ? 'is' : 'are'} missing from this repo: ${missingReplays.join(', ')}`);
@@ -125,8 +151,8 @@ async function runAffectedTests(rest: string[]): Promise<number> {
   if (hookCode.length > 0 && !withReplays) {
     printErrorLine(`keel test --affected: code a hook runs changed (${hookCode.join(', ')}); also run \`keel test --affected ${WITH_REPLAYS}\` once, in the background alongside the root review`);
   }
-  process.env['NODE_COMPILE_CACHE'] ??= join(env.stateDir(), 'node-compile-cache');
-  return testrun.run([process.execPath, '--test', '--test-reporter=tap', ...tests], repoRoot);
+  process.env['NODE_COMPILE_CACHE'] ||= compileCache.compileCacheDir();
+  return testrun.run([process.execPath, '--test', '--test-reporter=tap', ...tests], repoRoot, withReplays ? 'affected_with_replays' : 'affected');
 }
 
 function counted(count: number, noun: string): string {
@@ -140,10 +166,13 @@ function review(rest: string[]): number {
 }
 
 function precheck(rest: string[]): number | Promise<number> {
-  if (rest[0] === 'run') return precheckRun(rest.slice(1));
-  if (rest[0] === 'rerun') return precheckRerun(rest.slice(1));
-  if (rest[0] === 'required') return precheckRequired(rest.slice(1));
-  const options = rest[0] === 'bind' ? parseOptions(rest.slice(1), PRECHECK_BIND_OPTIONS) : {};
+  if (rest.length === 0) throw new writers.Usage(PRECHECK_USAGE);
+  if (!Object.hasOwn(PRECHECK_SUBCOMMANDS, rest[0]!)) throw new writers.Usage('unknown precheck subcommand ' + rest[0]);
+  return PRECHECK_SUBCOMMANDS[rest[0]!]!(rest.slice(1));
+}
+
+function precheckBind(rest: string[]): number {
+  const options = parseOptions(rest, PRECHECK_BIND_OPTIONS);
   if (Object.keys(options).length !== PRECHECK_BIND_OPTIONS.size) throw new writers.Usage('keel precheck bind --repo <path> --base <sha> --end <sha> --tree <precheck tree>');
   const repoRoot = gitcmd.toplevel(options['--repo']!);
   if (repoRoot === null) throw new writers.Usage(`${options['--repo']} is not inside a git repository`);
@@ -165,6 +194,7 @@ async function precheckRun(rest: string[]): Promise<number> {
   const { runCensus } = await loadNeedingTypescript(seams.loadCensus, 'run');
   requireTypecheck(repoRoot);
   const tree = gitcmd.snapshotTree(repoRoot);
+  refuseWithoutRunnableTest(repoRoot, reviewBase, tree);
   const census = await runCensus(repoRoot, { base, reviewBase, tree });
   printLine([renderCensus(census), ...ruleCheckLines(repoRoot, reviewBase, tree)].join('\n'));
   env.appendRecord(PRECHECK_LOG, { at: env.iso(env.utcNow()), repo: repoRoot, review_base: reviewBase, ...summarizeCensus(census) });
@@ -187,6 +217,13 @@ async function precheckRerun(rest: string[]): Promise<number> {
   }
 }
 
+function refuseWithoutRunnableTest(repoRoot: string, reviewBase: string, tree: string): void {
+  const reason = missingRunnableTestReason(repoRoot, tree);
+  if (reason === null) return;
+  env.appendRecord(PRECHECK_LOG, { at: env.iso(env.utcNow()), repo: repoRoot, review_base: reviewBase, outcome: 'refused', reason });
+  throw new writers.Refused(reason);
+}
+
 function readCensusFile(path: string): string {
   try {
     return readFileSync(path, 'utf8');
@@ -201,9 +238,14 @@ function resolvePrecheckTarget(rest: string[], allowed: Set<string>, usage: stri
   if (Object.keys(options).length !== allowed.size || base!.startsWith('-')) throw new writers.Usage(usage);
   const repoRoot = gitcmd.toplevel(options['--repo']!);
   if (repoRoot === null) throw new writers.Usage(`${options['--repo']} is not inside a git repository`);
-  const reviewBase = gitcmd.mergeBase(repoRoot, base!, 'HEAD');
-  if (reviewBase === null) throw new writers.Refused(`${base} has no merge base with HEAD`);
-  return { options, base: base!, repoRoot, reviewBase };
+  return { options, base: base!, repoRoot, reviewBase: requireMergeBase(repoRoot, base!, '') };
+}
+
+function requireMergeBase(repoRoot: string, base: string, unresolvedHint: string): string {
+  if (gitcmd.commitSha(repoRoot, base) === null) throw new writers.Refused(`${base} does not resolve to a commit${unresolvedHint}`);
+  const mergeBase = gitcmd.mergeBase(repoRoot, base, 'HEAD');
+  if (mergeBase === null) throw new writers.Refused(`${base} has no merge base with HEAD`);
+  return mergeBase;
 }
 
 function requireTypecheck(repoRoot: string): void {
@@ -253,36 +295,54 @@ function snapshot(rest: string[]): number {
 }
 
 function evidence(rest: string[]): number {
-  if (rest.length === 0) throw new writers.Usage('keel evidence <write-review|write-smoke|show|gc>');
+  if (rest.length === 0) throw new writers.Usage(EVIDENCE_USAGE);
   const subcommand = rest[0]!;
-  const options = parseOptions(rest.slice(1), EVIDENCE_OPTIONS);
-  const optionNames = Object.keys(options);
-  if (subcommand === 'record-codex') {
-    const allowed = ['--repo', '--audits', '--verifiers'];
-    if (!('--repo' in options) || !('--audits' in options) || optionNames.some((name) => !allowed.includes(name))) {
-      throw new writers.Usage('registration requires --repo, --audits and optional --verifiers');
-    }
-    const verifiers = '--verifiers' in options ? options['--verifiers']!.split(',') : [];
-    seams.print(codexLenses.register(options['--repo']!, options['--audits']!.split(','), verifiers));
-  } else if (subcommand === 'write-review') {
-    seams.print(writers.writeReview(stdinJson()));
-  } else if (subcommand === 'write-smoke') {
-    seams.print(writers.writeSmoke(options['--repo'] || process.cwd(), options['--run'] ?? null));
-  } else if (subcommand === 'show') {
-    seams.print(show(options['--repo'] || process.cwd(), options['--root'] ?? null));
-  } else if (subcommand === 'compatibility') {
-    if (optionNames.length > 0) throw new writers.Usage('compatibility inventories all repositories; it takes no options');
-    seams.print(compatibility());
-  } else if (subcommand === 'promote-plan') {
-    if (optionNames.length !== PROMOTE_PLAN_OPTIONS.length || !PROMOTE_PLAN_OPTIONS.every((name) => name in options)) {
-      throw new writers.Usage('promote-plan requires --repo, --base and --head');
-    }
-    seams.print(promotePlan(options['--repo']!, options['--base']!, options['--head']!));
-  } else if (subcommand === 'gc') {
-    seams.print({ deleted: gc.collect() });
-  } else {
-    throw new writers.Usage('unknown evidence subcommand ' + subcommand);
+  if (!Object.hasOwn(EVIDENCE_SUBCOMMANDS, subcommand)) throw new writers.Usage('unknown evidence subcommand ' + subcommand);
+  const { options, run } = EVIDENCE_SUBCOMMANDS[subcommand]!;
+  return run(parseOptions(rest.slice(1), options));
+}
+
+function evidenceRecordCodex(options: Record<string, string>): number {
+  if (!('--repo' in options) || !('--audits' in options)) {
+    throw new writers.Usage('registration requires --repo, --audits and optional --verifiers');
   }
+  const verifiers = '--verifiers' in options ? options['--verifiers']!.split(',') : [];
+  seams.print(codexLenses.register(options['--repo']!, options['--audits']!.split(','), verifiers));
+  return EXIT_OK;
+}
+
+function evidenceWriteReview(): number {
+  seams.print(writers.writeReview(stdinJson()));
+  return EXIT_OK;
+}
+
+function evidenceWriteSmoke(options: Record<string, string>): number {
+  seams.print(writers.writeSmoke(options['--repo'] || process.cwd(), options['--run'] ?? null));
+  return EXIT_OK;
+}
+
+function evidenceCheck(options: Record<string, string>): number {
+  if (!('--repo' in options)) throw new writers.Usage('check requires --repo and takes no other option');
+  const readiness = pushReadiness(options['--repo']!);
+  seams.print(readiness);
+  return readiness.ok ? EXIT_OK : EXIT_NOT_READY;
+}
+
+function evidenceShow(options: Record<string, string>): number {
+  seams.print(show(options['--repo'] || process.cwd(), options['--root'] ?? null));
+  return EXIT_OK;
+}
+
+function evidencePromotePlan(options: Record<string, string>): number {
+  if (!('--repo' in options) || !('--base' in options) || !('--head' in options)) {
+    throw new writers.Usage('promote-plan requires --repo, --base and --head');
+  }
+  seams.print(promotePlan(options['--repo']!, options['--base']!, options['--head']!));
+  return EXIT_OK;
+}
+
+function evidenceGc(): number {
+  seams.print({ deleted: gc.collect() });
   return EXIT_OK;
 }
 
@@ -297,7 +357,7 @@ export function show(repoPath: string, rootRunId: string | null): JsonObject {
     chains.push({
       root_run_id: chain.rootRunId, head_evidence_id: head.evidence_id, verdict: head.verdict,
       review_kind: head.review_kind, paths: chain.reviewed.size,
-      approved: verify.boundEvidence('approval', chain.rootRunId, repoKey, head.evidence_id) !== null,
+      approved: verify.boundApproval(chain, repoKey) !== null,
       acked: verify.boundEvidence('ack', chain.rootRunId, repoKey, head.evidence_id) !== null,
     });
   }
@@ -318,20 +378,6 @@ export function promotePlan(repoPath: string, base: string, head: string): JsonO
   if (headSha === null || mergeBase === null) throw new writers.Usage(`no merge base between ${base} and ${head}`);
   const plan = verify.promotePlan({ repoRoot, repoKey, row: row!, head: headSha, mergeBase, needsApproval: true, promote: true });
   return { repo: repoKey, merge_base: mergeBase, head: headSha, steps: plan.steps, uncovered: plan.uncovered };
-}
-
-export function compatibility(): JsonObject {
-  let count = 0;
-  const roots: string[] = [];
-  for (const key of store.repoKeys('review')) {
-    const reviews = store.loadReviews(key);
-    const old = new Set(reviews
-      .filter((item) => item.review_kind === codexReview.KIND && (item.source || {})['version'] !== 2)
-      .map((item) => item.evidence_id));
-    count += old.size;
-    roots.push(...buildChains(reviews).filter((chain) => chain.links.some((link) => old.has(link.evidence_id))).map((chain) => chain.rootRunId));
-  }
-  return { read_only_records: count, chain_roots: [...new Set(roots)].sort(compareCodePoints), reader_removable: count === 0 && roots.length === 0 };
 }
 
 function parseOptions(args: string[], allowed: Set<string>): Record<string, string> {

@@ -16,12 +16,12 @@ import { isFile, readUtf8 } from "../lib/measurekit/files.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject } from "../lib/measurekit/json.ts"
 import { CaseError, SPLITS } from "./lib/evalkit/cases.ts"
-import { cliConfigDir } from "./lib/evalkit/liveconfig.ts"
+import { cliConfigDir, servedFilesRoot } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "./lib/evalkit/reviewcases.ts"
 import { gradeResult, suiteNumbers } from "./lib/evalkit/reviewgrade.ts"
-import type { RunGrade, SplitNumbers, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
-import { BuildError, buildCaseRepo, reviewCommand, runFault, runReview } from "./lib/evalkit/reviewrun.ts"
+import type { MeasuredRecall, RunGrade, SplitNumbers, StageNumbers, StageRecall, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
+import { BuildError, buildCaseRepo, lensPromptHash, reviewCommand, runFault, runReview } from "./lib/evalkit/reviewrun.ts"
 import type { ReviewRun } from "./lib/evalkit/reviewrun.ts"
 import { CLAUDE_BINARY, findOnPath } from "./lib/evalkit/runner.ts"
 
@@ -30,7 +30,7 @@ const DEFAULT_MODEL = "sonnet"
 const DEFAULT_TIMEOUT_SECONDS = 1800
 const RAW_DIR_PREFIX = "keel-review-eval-"
 const SUMMARY_LOG = "keel-review-eval.jsonl"
-const REVIEWER_FILES = ["lens-review.js", "adversarial-audit.js"]
+const REVIEWER_FILES = ["agents/auditor.md", "agents/reporter.md", "workflows/adversarial-audit.js", "workflows/lens-review.js", "workflows/review-lenses.json"]
 const COMMAND: CommandSpec = {
   prog: "measure/evals/review-eval",
   usage: "measure/evals/review-eval [-h] [--split {train,holdout}] [--case CASE] [--repeat N] [--model MODEL] [--timeout-seconds S] [--dry-run] [--regrade RAW_DIR]",
@@ -71,6 +71,8 @@ interface RunConfig {
   cases: { id: string; split: string; clean: boolean }[]
 }
 
+type LensPrompts = { [caseRun: string]: string | null }
+
 interface Fault {
   case: string
   run: number
@@ -103,9 +105,9 @@ function main(argv: string[]): number {
     return EXIT_OK
   }
   const rawDir = createRawDir(config)
-  const { grades, faults } = runAll(cases, config, rawDir)
-  const report = buildReport(config, grades, faults, rawDir)
-  if (faults.length === 0 && config.full_run) appendJsonl(path.join(env.logsDir(), SUMMARY_LOG), summaryLine(report))
+  const { grades, faults, lensPrompts } = runAll(cases, config, rawDir)
+  const report = buildReport(config, grades, faults, lensPrompts, rawDir)
+  if (config.full_run) appendJsonl(path.join(env.logsDir(), SUMMARY_LOG), summaryLine(report))
   printJson(report)
   printSummary(report)
   return faults.length > 0 ? EXIT_NEGATIVE : EXIT_OK
@@ -150,16 +152,16 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
   return {
     full_run: args.split === undefined && args.caseId === undefined,
     repeat: args.repeat, model, timeout_seconds: args.timeoutSeconds, config_dir: configDir,
-    command: reviewCommand(model), reviewer: reviewerFingerprint(configDir),
+    command: reviewCommand(model), reviewer: reviewerFingerprint(servedFilesRoot(configDir, env.keelHome())),
     cases: cases.map((planned) => ({ id: planned.id, split: planned.split, clean: planned.isClean })),
   }
 }
 
-function reviewerFingerprint(configDir: string): { [file: string]: string | null } {
+function reviewerFingerprint(servedRoot: string): { [file: string]: string | null } {
   const fingerprint: { [file: string]: string | null } = {}
   for (const name of REVIEWER_FILES) {
-    const workflowPath = path.join(configDir, "workflows", name)
-    fingerprint[name] = isFile(workflowPath) ? createHash("sha256").update(fs.readFileSync(workflowPath)).digest("hex") : null
+    const servedPath = path.join(servedRoot, name)
+    fingerprint[name] = isFile(servedPath) ? createHash("sha256").update(fs.readFileSync(servedPath)).digest("hex") : null
   }
   return fingerprint
 }
@@ -171,15 +173,17 @@ function createRawDir(config: RunConfig): string {
   return rawDir
 }
 
-function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): { grades: RunGrade[]; faults: Fault[] } {
+function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): { grades: RunGrade[]; faults: Fault[]; lensPrompts: LensPrompts } {
   const grades: RunGrade[] = []
   const faults: Fault[] = []
+  const lensPrompts: LensPrompts = {}
   for (const planned of cases) {
     for (let index = 1; index <= config.repeat; index++) {
       const run = runReview(planned, config.command, config.config_dir, config.timeout_seconds)
       const fault = runFault(run, config.timeout_seconds)
       const record = run.workflowRecord
       const grade = fault === null && record !== null ? gradeResult(planned, index, record["result"]) : null
+      lensPrompts[`${planned.id}-${index}`] = record === null ? null : lensPromptHash(record, run.repo)
       saveRun(rawDir, planned, index, run, fault, grade)
       if (fault !== null) faults.push({ case: planned.id, run: index, reason: fault })
       else if (grade !== null) grades.push(grade)
@@ -187,7 +191,7 @@ function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): { grade
       process.stderr.write(`  ${planned.id} ${index}/${config.repeat}: ${outcome}\n`)
     }
   }
-  return { grades, faults }
+  return { grades, faults, lensPrompts }
 }
 
 function describe(grade: RunGrade): string {
@@ -198,6 +202,7 @@ function describe(grade: RunGrade): string {
 function saveRun(rawDir: string, reviewed: ReviewCase, index: number, run: ReviewRun, fault: string | null, grade: RunGrade | null): void {
   const stem = path.join(rawDir, `${reviewed.id}-${index}`)
   fs.writeFileSync(stem + ".stream.jsonl", run.streamText, "utf8")
+  fs.writeFileSync(stem + ".stderr.txt", run.stderrText, "utf8")
   if (run.workflowRecord !== null) writeJson(stem + ".workflow.json", run.workflowRecord)
   appendJsonl(path.join(rawDir, "runs.jsonl"), {
     case: reviewed.id, run: index, exit: run.exitCode, timed_out: run.timedOut, fault,
@@ -212,13 +217,14 @@ interface Report {
   raw_dir: string
   numbers: SuiteNumbers
   faults: Fault[]
+  lens_prompts: LensPrompts
   cases: { id: string; split: string; clean: boolean; runs: { run: number; pass: boolean; blocking: number }[] }[]
 }
 
-function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], rawDir: string): Report {
+function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], lensPrompts: LensPrompts, rawDir: string): Report {
   return {
     full_run: config.full_run, repeat: config.repeat, reviewer: config.reviewer, raw_dir: rawDir,
-    numbers: suiteNumbers(grades), faults,
+    numbers: suiteNumbers(grades), faults, lens_prompts: lensPrompts,
     cases: config.cases.map((planned) => ({
       id: planned.id, split: planned.split, clean: planned.clean,
       runs: grades.filter((grade) => grade.case.id === planned.id).map((grade) => ({ run: grade.run, pass: grade.passed, blocking: grade.blocking })),
@@ -227,7 +233,7 @@ function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], raw
 }
 
 function summaryLine(report: Report): object {
-  return { ts: utcSeconds(new Date()), reviewer: report.reviewer, repeat: report.repeat, numbers: report.numbers, raw_dir: path.basename(report.raw_dir) }
+  return { ts: utcSeconds(new Date()), reviewer: report.reviewer, repeat: report.repeat, numbers: report.numbers, faults: report.faults.length, lens_prompts: report.lens_prompts, raw_dir: path.basename(report.raw_dir) }
 }
 
 function floatText(value: number | null): string {
@@ -242,11 +248,27 @@ function printSummary(report: Report): void {
       `review-eval ${split}: recall ${floatText(part.recall)} (${part.hits}/${part.defect_runs}), noise ${floatText(part.noise_rate)} ` +
       `(${part.noisy_runs}/${part.clean_runs} clean runs), recall stdev ${floatText(part.recall_stdev)}\n`,
     )
+    process.stderr.write(`review-eval ${split} stages: ${describeStages(part.stages)}\n`)
+    process.stderr.write(`review-eval ${split} described: ${describeMeasured(part.described)}\n`)
   }
     process.stderr.write(
     `review-eval: case agreement ${floatText(numbers.case_agreement)}, headroom ${numbers.headroom ? "yes" : "none (train recall 1.0, noise 0)"}, ` +
     `faults ${report.faults.length}; raw: ${report.raw_dir}\n`,
   )
+}
+
+function describeStages(stages: StageNumbers): string {
+  const stage = (name: string, part: StageRecall) => `${name} ${describeRecall(part)}`
+  return `raw ${describeMeasured(stages.raw)}, ${stage("verified", stages.verified)}, ${stage("blocking", stages.blocking)}; ` +
+    `lost at verification ${stages.lost_at_verification}, at report ${stages.lost_at_report}`
+}
+
+function describeRecall(part: StageRecall, extra: string = ""): string {
+  return `${floatText(part.recall)} (${part.hits}/${part.defect_runs}${extra})`
+}
+
+function describeMeasured(part: MeasuredRecall): string {
+  return describeRecall(part, `, ${part.unmeasured_runs} unmeasured`)
 }
 
 function regrade(rawDir: string, cases: ReviewCase[]): number {

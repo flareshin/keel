@@ -1,24 +1,34 @@
 import { isJsonObject } from "../../../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../../../lib/measurekit/json.ts"
 import { SPLITS } from "./cases.ts"
-import type { Location, ReviewCase } from "./reviewcases.ts"
+import type { KeywordGroups, Location, ReviewCase } from "./reviewcases.ts"
 
 const LINE_TOLERANCE = 3
 const PATH_LINE_REF = /([^\s:`'"(),[\]]+):(\d+)(?:-(\d+))?/g
 const BARE_LINE_REF = /:(\d+)(?:-(\d+))?/g
 const ROUNDING_TIE_SCALE = 32
+const VERIFIER_FAILED_VERDICT = "UNVERIFIED"
+const DESCRIPTION_FIELDS = ["summary", "evidence", "proposal", "repro"]
 
 export class RunGrade {
   readonly case: ReviewCase
   readonly run: number
   readonly blocking: number
   readonly hit: boolean
+  readonly verifiedHit: boolean
+  readonly rawHit: boolean | null
+  readonly describedHit: boolean | null
 
-  constructor(gradedCase: ReviewCase, run: number, blocking: number, hit: boolean) {
+  constructor(
+    gradedCase: ReviewCase, run: number, blocking: number, hit: boolean, verifiedHit: boolean, rawHit: boolean | null, describedHit: boolean | null,
+  ) {
     this.case = gradedCase
     this.run = run
     this.blocking = blocking
     this.hit = hit
+    this.verifiedHit = verifiedHit
+    this.rawHit = rawHit
+    this.describedHit = describedHit
   }
 
   get passed(): boolean {
@@ -35,6 +45,24 @@ export interface SplitNumbers {
   noise_rate: number | null
   blocking_per_clean_run: number | null
   recall_stdev: number | null
+  described: MeasuredRecall
+  stages: StageNumbers
+}
+
+export interface StageRecall {
+  defect_runs: number
+  hits: number
+  recall: number | null
+}
+
+export type MeasuredRecall = StageRecall & { unmeasured_runs: number }
+
+export interface StageNumbers {
+  raw: MeasuredRecall
+  verified: StageRecall
+  blocking: StageRecall
+  lost_at_verification: number
+  lost_at_report: number
 }
 
 export interface SuiteNumbers {
@@ -47,10 +75,34 @@ export interface SuiteNumbers {
 type LineRange = [number, number]
 
 export function gradeResult(gradedCase: ReviewCase, run: number, result: JsonValue | undefined): RunGrade {
-  const rawBlocking = isJsonObject(result) ? result["blocking"] : undefined
-  const blocking = Array.isArray(rawBlocking) ? rawBlocking : []
-  const hit = !gradedCase.isClean && blocking.some((finding) => gradedCase.locations.some((location) => atLocation(finding, location)))
-  return new RunGrade(gradedCase, run, blocking.length, hit)
+  const record = isJsonObject(result) ? result : {}
+  const blocking = listOf(record, "blocking")
+  const nonBlocking = listOf(record, "nonBlocking")
+  const verified = [...blocking, ...listOf(record, "preExisting"), ...nonBlocking.filter((finding) => !isLeftUnverified(finding))]
+  const raw = [...verified, ...nonBlocking.filter(isLeftUnverified), ...listOf(record, "unverified"), ...listOf(record, "refuted")]
+  const atAnyLocation = (finding: JsonValue) => gradedCase.locations.some((location) => atLocation(finding, location))
+  const names = (findings: JsonValue[]) => findings.some(atAnyLocation)
+  const isRawComplete = Array.isArray(record["refuted"]) || record["refutedCount"] === 0
+  const rawHit = names(raw) ? true : isRawComplete ? false : null
+  const keywords = gradedCase.mustMention
+  const describedHit = keywords === null ? null : blocking.some((finding) => atAnyLocation(finding) && mentionsEveryGroup(finding, keywords))
+  return new RunGrade(gradedCase, run, blocking.length, names(blocking), names(verified), rawHit, describedHit)
+}
+
+function listOf(record: JsonObject, key: string): JsonValue[] {
+  const value = record[key]
+  return Array.isArray(value) ? value : []
+}
+
+function isLeftUnverified(finding: JsonValue): boolean {
+  const verdict = isJsonObject(finding) ? finding["verdict"] : undefined
+  return isJsonObject(verdict) && verdict["verdict"] === VERIFIER_FAILED_VERDICT
+}
+
+function mentionsEveryGroup(finding: JsonValue, keywords: KeywordGroups): boolean {
+  if (!isJsonObject(finding)) return false
+  const description = DESCRIPTION_FIELDS.map((field) => textOf(finding[field])).join("\n").toLowerCase()
+  return keywords.every((group) => group.some((keyword) => description.includes(keyword.toLowerCase())))
 }
 
 function atLocation(finding: JsonValue, location: Location): boolean {
@@ -96,15 +148,37 @@ export function suiteNumbers(grades: RunGrade[]): SuiteNumbers {
 function splitNumbers(grades: RunGrade[]): SplitNumbers {
   const defect = grades.filter((grade) => !grade.case.isClean)
   const clean = grades.filter((grade) => grade.case.isClean)
-  const hits = defect.filter((grade) => grade.hit).length
   const noisy = clean.filter((grade) => grade.blocking > 0).length
   const blockingTotal = clean.reduce((total, grade) => total + grade.blocking, 0)
+  const stages = stageNumbers(defect)
   return {
-    defect_runs: defect.length, hits, recall: ratio(hits, defect.length),
+    ...stages.blocking,
     clean_runs: clean.length, noisy_runs: noisy, noise_rate: ratio(noisy, clean.length),
     blocking_per_clean_run: ratio(blockingTotal, clean.length),
     recall_stdev: recallStdev(defect),
+    described: measuredRecall(defect, (grade) => grade.describedHit),
+    stages,
   }
+}
+
+function stageNumbers(defect: RunGrade[]): StageNumbers {
+  return {
+    raw: measuredRecall(defect, (grade) => grade.rawHit),
+    verified: stageRecall(defect, (grade) => grade.verifiedHit),
+    blocking: stageRecall(defect, (grade) => grade.hit),
+    lost_at_verification: defect.filter((grade) => grade.rawHit === true && !grade.verifiedHit).length,
+    lost_at_report: defect.filter((grade) => grade.verifiedHit && !grade.hit).length,
+  }
+}
+
+function measuredRecall(defect: RunGrade[], hitOf: (grade: RunGrade) => boolean | null): MeasuredRecall {
+  const measured = defect.filter((grade) => hitOf(grade) !== null)
+  return { ...stageRecall(measured, (grade) => hitOf(grade) === true), unmeasured_runs: defect.length - measured.length }
+}
+
+function stageRecall(grades: RunGrade[], isHit: (grade: RunGrade) => boolean): StageRecall {
+  const hits = grades.filter(isHit).length
+  return { defect_runs: grades.length, hits, recall: ratio(hits, grades.length) }
 }
 
 function recallStdev(defect: RunGrade[]): number | null {

@@ -61,7 +61,7 @@ describe("affectedTests", () => {
   it("corpusTests_nameReplayFilesThatExistInThisRepo", () => {
     assert.equal(CORPUS_TESTS.filter((test) => test.startsWith("tests/ship-gate/ship-gate-parity-shard-")).length, SHARD_COUNT)
     assert.equal(CORPUS_TESTS.filter((test) => test.startsWith("tests/hooks/hook-parity-shard-")).length, HOOK_SHARD_COUNT)
-    assert.equal(CORPUS_TESTS.length, SHARD_COUNT + HOOK_SHARD_COUNT + 2)
+    assert.equal(CORPUS_TESTS.length, SHARD_COUNT + HOOK_SHARD_COUNT)
     for (const test of CORPUS_TESTS) assert.ok(existsSync(join(KEEL_ROOT, test)), `${test} is missing`)
   })
 })
@@ -106,9 +106,11 @@ describe("fullSuitePaths", () => {
 })
 
 describe("keel test --affected", () => {
+  const lastTestsLogRecord = (dataDir: string) =>
+    JSON.parse(readFileSync(join(dataDir, "logs", "keel-tests.jsonl"), "utf8").trim().split("\n").at(-1)!)
   const { NODE_TEST_CONTEXT: _parentRunner, NODE_COMPILE_CACHE: _parentCache, ...standaloneEnv } = process.env
-  const keel = (root: string, args: string[], dataDir: string) =>
-    spawnSync(KEEL, ["test", "--affected", ...args], { cwd: root, encoding: "utf8", env: { ...standaloneEnv, KEEL_DATA_DIR: dataDir } })
+  const keel = (root: string, args: string[], dataDir: string, extraEnv: Record<string, string> = {}) =>
+    spawnSync(KEEL, ["test", "--affected", ...args], { cwd: root, encoding: "utf8", env: { ...standaloneEnv, ...extraEnv, KEEL_DATA_DIR: dataDir } })
   const remoteRepo = (extra: Record<string, string> = {}): string => {
     const root = topicRepo({
       ...extra,
@@ -135,6 +137,28 @@ describe("keel test --affected", () => {
     assert.equal(evidenceFiles.length, 1)
   })
 
+  it("keelTestAffected_logsItsRunAsAnAffectedSelection", () => {
+    const root = remoteRepo()
+    writeFiles(root, { "lib/a.ts": "export const a = 2\n" })
+    const dataDir = scratchDir("keel-data-")
+
+    const completed = keel(root, ["--base", "trunk"], dataDir)
+
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.equal(lastTestsLogRecord(dataDir).selection, "affected")
+  })
+
+  it("keelTestAffected_withReplays_logsItsRunAsAnAffectedWithReplaysSelection", () => {
+    const root = remoteRepo(Object.fromEntries(REPLAY_TESTS.map((test) => [test, PASSING_TEST("node:path")])))
+    writeFiles(root, { "lib/a.ts": "export const a = 2\n" })
+    const dataDir = scratchDir("keel-data-")
+
+    const completed = keel(root, ["--with-replays", "--base", "trunk"], dataDir)
+
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.equal(lastTestsLogRecord(dataDir).selection, "affected_with_replays")
+  })
+
   it("keelTestAffected_namesTheReplayRunWhenAChangedPathIsCodeAHookRuns", () => {
     const root = remoteRepo()
     writeFiles(root, { "lib/a.ts": "export const a = 2\n" })
@@ -158,7 +182,7 @@ describe("keel test --affected", () => {
   })
 
   it("keelTestAffected_withReplays_listsAndRunsAReplayTheChangeReachesOnce", () => {
-    const reachedReplay = "tests/hooks/shell-parity.test.ts"
+    const reachedReplay = "tests/hooks/hook-parity.test.ts"
     const root = remoteRepo(Object.fromEntries(REPLAY_TESTS.map((test) => [test, PASSING_TEST("node:path")])))
     writeFiles(root, { [reachedReplay]: PASSING_TEST("node:os") })
 
@@ -188,6 +212,18 @@ describe("keel test --affected", () => {
     writeFiles(root, { "tests/a.test.ts": `import fs from 'node:fs'\nimport { it } from 'node:test'\nimport '../lib/a.ts'\nit('records', () => fs.writeFileSync(${JSON.stringify(recorded)}, process.env.NODE_COMPILE_CACHE ?? 'unset'))\n` })
 
     const completed = keel(root, ["--base", "trunk"], dataDir)
+
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.equal(readFileSync(recorded, "utf8"), join(dataDir, "state", "keel", "node-compile-cache"))
+  })
+
+  it("keelTestAffected_replacesAnEmptyCompileCacheWithTheDataDirOne", () => {
+    const dataDir = scratchDir("keel-data-")
+    const recorded = join(dataDir, "recorded")
+    const root = remoteRepo()
+    writeFiles(root, { "tests/a.test.ts": `import fs from 'node:fs'\nimport { it } from 'node:test'\nimport '../lib/a.ts'\nit('records', () => fs.writeFileSync(${JSON.stringify(recorded)}, process.env.NODE_COMPILE_CACHE ?? 'unset'))\n` })
+
+    const completed = keel(root, ["--base", "trunk"], dataDir, { NODE_COMPILE_CACHE: "" })
 
     assert.equal(completed.status, 0, completed.stderr)
     assert.equal(readFileSync(recorded, "utf8"), join(dataDir, "state", "keel", "node-compile-cache"))
@@ -224,6 +260,26 @@ describe("keel test --affected", () => {
     assert.equal(keel(root, ["--base", "-x"], dataDir).status, 2)
     const unknownBase = keel(root, ["--base", "no-such-ref"], dataDir)
     assert.equal(unknownBase.status, 3)
-    assert.match(unknownBase.stderr, /no-such-ref has no merge base with HEAD/)
+    assert.match(unknownBase.stderr, /no-such-ref does not resolve to a commit/)
+    assert.doesNotMatch(unknownBase.stderr, /set-head/)
+  })
+
+  it("keelTestAffected_withoutOriginHead_namesTheMissingRefAndHowToSetIt", () => {
+    const root = remoteRepo()
+
+    const completed = keel(root, [], scratchDir("keel-data-"))
+
+    assert.equal(completed.status, 3)
+    assert.match(completed.stderr, /origin\/HEAD does not resolve to a commit; run `git remote set-head origin --auto` or pass --base <ref>/)
+  })
+
+  it("keelTestAffected_withABaseOfUnrelatedHistory_saysItHasNoMergeBase", () => {
+    const root = remoteRepo()
+    const unrelated = git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", "-m", "unrelated")
+
+    const completed = keel(root, ["--base", unrelated], scratchDir("keel-data-"))
+
+    assert.equal(completed.status, 3)
+    assert.match(completed.stderr, new RegExp(`${unrelated} has no merge base with HEAD`))
   })
 })

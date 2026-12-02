@@ -1,6 +1,6 @@
 ---
 name: improving-agents
-description: Improving an agent definition or a reusable brief from evidence — diagnose the runs that went wrong, change one component, compare base and candidate on the same task, adopt only what helped. Trigger; "the worker keeps doing X", "improve this agent", the owner correcting the same agent mistake twice, a subagent failing the same way in two runs. Do NOT use for a one-off bad result (fix the brief and rerun), a recurring review finding a machine can decide (descending-findings), or writing a new agent (authoring-agents).
+description: Improving an agent definition or a reusable brief from evidence — diagnose the runs that went wrong, change one component, compare base and candidate on the same task, adopt only what helped. Trigger; you are about to rerun a subagent or rewrite its brief because its result was rejected, wrong or incomplete, and an earlier run of that agent or brief failed the same way; a subagent returned none, skipped a check or missed an item in two runs; "the worker keeps doing X", "improve this agent". Do NOT use for the first bad result of a brief (fix the brief and rerun), a recurring review finding a machine can decide (descending-findings), or writing a new agent (authoring-agents).
 ---
 
 # Improving agents
@@ -25,7 +25,7 @@ An agent edit that sounds right can still change nothing, or make another run wo
 
 7. **Adopt or drop.** Only a `helped` change goes forward, through the normal path for its repository (tests, review, owner approval). Anything else is reverted, and the row is kept in the reading guide or the report.
 
-8. **Record the lesson.** Write at most one entry to the module's vault `Learnings/`: `cue` (the shape of situation it applies to, not this task's facts), `lesson` (the operation, naming the component) and `evidence` (the verdict rows and run ids). With no concrete contrast, write none.
+8. **Record the lesson.** Write at most one entry where this installation keeps lessons (the overlay's personal rules name the place; with none, put it in the report): `cue` (the shape of situation it applies to, not this task's facts), `lesson` (the operation, naming the component) and `evidence` (the verdict rows and run ids). With no concrete contrast, write none.
 
 ## Rules
 - [K1] The author of an agent edit does not label it `helped`; the label comes from the deterministic check or a separate blind judge.

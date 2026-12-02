@@ -5,13 +5,15 @@ import * as gitcmd from './gitcmd.ts';
 import { isWhitespaceBothWays, stripEitherWay } from './text.ts';
 
 const GATED_HEADER = ['origin', 'gate', 'integration_base', 'risk_rules', 'tests'];
-const GATED_OPTIONAL = ['push_approval', 'auto_merge'];
+const FLAG_COLUMNS = ['push_approval', 'auto_merge'];
+const GATED_OPTIONAL = [...FLAG_COLUMNS, 'production'];
 const RISK_HEADER = ['set', 'path_glob', 'class'];
 const GATE_OFF = 'off';
 const GATE_VALUES = ['code', 'smoke', GATE_OFF];
-const RISK_CLASSES = ['light', 'heavy', 'smoke-only'];
+const RISK_CLASSES = ['heavy', 'smoke-only'];
 const FLAG_VALUES = ['true', 'false'];
-const EMPTY = '-';
+const PLAIN_BRANCH_NAME = /^(?!refs\/|heads\/)[^\s~^:?*[\\]+$/;
+export const NO_VALUE = '-';
 
 export class RegistryError extends Error {
   override name = 'RegistryError';
@@ -25,6 +27,7 @@ export interface GatedRepo {
   tests: string;
   pushApproval: string;
   autoMerge: string;
+  production: string;
 }
 
 export interface RiskRule {
@@ -43,6 +46,10 @@ export function pushNeedsApproval(row: GatedRepo): boolean {
 
 export function mergesWithoutApproval(row: GatedRepo): boolean {
   return row.autoMerge === 'true';
+}
+
+export function productionBranch(row: GatedRepo): string | null {
+  return row.production === NO_VALUE ? null : row.production;
 }
 
 export function normalizeRepoKey(origin: string | null | undefined): string | null {
@@ -67,14 +74,21 @@ export function gatedRepos(): Map<string, GatedRepo> {
     if (!GATE_VALUES.includes(row['gate']!)) {
       throw new RegistryError(`gated-repos.tsv: unknown gate ${JSON.stringify(row['gate'])} for ${row['origin']}`);
     }
-    for (const flag of GATED_OPTIONAL) {
+    for (const flag of FLAG_COLUMNS) {
       if (!FLAG_VALUES.includes(row[flag] ?? 'false')) {
         throw new RegistryError(`gated-repos.tsv: ${flag} must be true or false for ${row['origin']}`);
       }
     }
+    const production = row['production'] ?? NO_VALUE;
+    if (!PLAIN_BRANCH_NAME.test(production)) {
+      throw new RegistryError(`gated-repos.tsv: production must be - or a plain branch name, not ${JSON.stringify(production)}, for ${row['origin']}`);
+    }
+    if (production !== NO_VALUE && production === row['integration_base']) {
+      throw new RegistryError(`gated-repos.tsv: production must differ from integration_base for ${row['origin']}`);
+    }
     repos.set(row['origin']!.toLowerCase(), {
       origin: row['origin']!, gate: row['gate']!, integrationBase: row['integration_base']!, riskRules: row['risk_rules']!,
-      tests: row['tests']!, pushApproval: row['push_approval'] ?? 'false', autoMerge: row['auto_merge'] ?? 'false',
+      tests: row['tests']!, pushApproval: row['push_approval'] ?? 'false', autoMerge: row['auto_merge'] ?? 'false', production,
     });
   }
   return repos;
@@ -94,7 +108,7 @@ export function lookup(repoKey: string | null): GatedRepo | null {
 }
 
 export function riskRules(ruleSet: string): RiskRule[] {
-  if (ruleSet === EMPTY) return [];
+  if (ruleSet === NO_VALUE) return [];
   const rules: RiskRule[] = [];
   for (const row of readTsv(join(env.overlayDir(), 'risk-rules.tsv'), RISK_HEADER)) {
     if (row['set'] !== ruleSet) continue;

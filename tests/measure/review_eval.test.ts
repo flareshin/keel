@@ -10,7 +10,7 @@ import { CaseError } from "../../measure/evals/lib/evalkit/cases.ts"
 import { loadReviewCases } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import { gradeResult, roundToFourDecimals, suiteNumbers } from "../../measure/evals/lib/evalkit/reviewgrade.ts"
-import { BuildError, buildCaseRepo, reviewPrompt } from "../../measure/evals/lib/evalkit/reviewrun.ts"
+import { BuildError, buildCaseRepo, lensPromptHash, reviewPrompt } from "../../measure/evals/lib/evalkit/reviewrun.ts"
 import { runGitOrThrow } from "../../measure/lib/measurekit/gitutil.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
 import { CHECKOUT, MeasureSandbox, readText } from "./helpers.ts"
@@ -33,6 +33,7 @@ interface WriteCaseOptions {
   locations?: { file: string; line: number }[]
   base?: boolean
   change?: string
+  mustMention?: unknown
 }
 
 function writeCase(checkout: string, caseId: string, options: WriteCaseOptions = {}): string {
@@ -45,7 +46,8 @@ function writeCase(checkout: string, caseId: string, options: WriteCaseOptions =
   }
   fs.writeFileSync(path.join(directory, "change.diff"), change)
   const locations = options.locations ?? (lens === "control" ? [] : [{ file: "calc.ts", line: DEFECT_LINE }])
-  fs.writeFileSync(path.join(directory, "expect.json"), JSON.stringify({ lens, must_find: "mean divides by zero on an empty list", source: "test", split, locations }))
+  const mustMention = options.mustMention === undefined ? {} : { must_mention: options.mustMention }
+  fs.writeFileSync(path.join(directory, "expect.json"), JSON.stringify({ lens, must_find: "mean divides by zero on an empty list", source: "test", split, locations, ...mustMention }))
   return directory
 }
 
@@ -55,6 +57,18 @@ function finding(quote: string, file: string = "{{REPO}}/calc.ts", impact: strin
 
 function result(blocking: JsonObject[] = [], nonBlocking: JsonObject[] = []): JsonObject {
   return { verdict: blocking.length > 0 ? "NEEDS_FIXES" : "PASS", blocking, nonBlocking }
+}
+
+function described(quote: string, text: { [field: string]: string }): JsonObject {
+  return { ...finding(quote), ...text }
+}
+
+function stagedResult(lists: { [list: string]: JsonObject[] | number }): JsonObject {
+  return { ...result(), ...lists }
+}
+
+function stageHits(grade: { rawHit: boolean | null; verifiedHit: boolean; hit: boolean }): [boolean | null, boolean, boolean] {
+  return [grade.rawHit, grade.verifiedHit, grade.hit]
 }
 
 describe("cases", () => {
@@ -95,6 +109,27 @@ describe("cases", () => {
   it("load_refusesALocationOutsideTheRepo", () => {
     writeCase(keel, "mean-1", { locations: [{ file: "../calc.ts", line: 1 }] })
     assert.throws(() => loadReviewCases([keel]), (error) => error instanceof CaseError && /relative/.test(error.message))
+  })
+
+  it("load_readsMustMentionAsKeywordGroups", () => {
+    writeCase(keel, "mean-1", { mustMention: [["divide", "zero"], ["empty"]] })
+    writeCase(keel, "mean-2")
+    assert.deepEqual(loadReviewCases([keel]).map((c) => c.mustMention), [[["divide", "zero"], ["empty"]], null])
+  })
+
+  for (const [label, value] of [
+    ["notAList", "zero"], ["noGroups", []], ["anEmptyGroup", [[]]], ["anEmptyKeyword", [["zero", ""]]],
+    ["aBlankKeyword", [["  "]]], ["aKeywordThatIsNotAString", [["zero", 1]]], ["aGroupThatIsNotAList", ["zero"]],
+  ] as [string, unknown][]) {
+    it(`load_refusesAMustMentionWith_${label}`, () => {
+      writeCase(keel, "mean-1", { mustMention: value })
+      assert.throws(() => loadReviewCases([keel]), (error) => error instanceof CaseError && /must_mention is a non-empty list of non-empty keyword lists/.test(error.message))
+    })
+  }
+
+  it("load_refusesMustMentionOnAControlCase", () => {
+    writeCase(keel, "control-1", { lens: "control", mustMention: [["zero"]] })
+    assert.throws(() => loadReviewCases([keel]), (error) => error instanceof CaseError && /control case has no must_mention/.test(error.message))
   })
 
   it("load_namesTheMissingAndUnknownKeys", () => {
@@ -230,6 +265,112 @@ describe("grade", () => {
     assert.equal(gradeResult(defect, 1, result([finding("calc.ts:\u0666")])).hit, false)
   })
 
+  it("refutedFindingAtTheLine_isFoundRaw_andLostAtVerification", () => {
+    const grade = gradeResult(defect, 1, stagedResult({ refuted: [finding("calc.ts:6")], refutedCount: 1 }))
+    assert.deepEqual(stageHits(grade), [true, false, false])
+  })
+
+  it("unverifiedFindingAtTheLine_isFoundRaw_butNotVerified", () => {
+    const merged = gradeResult(defect, 1, stagedResult({ unverified: [finding("calc.ts:6")], refuted: [] }))
+    const unverifiedLow = { ...finding("calc.ts:6", "{{REPO}}/calc.ts", "low"), verdict: { verdict: "UNVERIFIED", evidence: "verifier failed" } }
+    const demoted = gradeResult(defect, 1, stagedResult({ nonBlocking: [unverifiedLow], refuted: [] }))
+    assert.deepEqual([stageHits(merged), stageHits(demoted)], [[true, false, false], [true, false, false]])
+  })
+
+  it("verifiedNonBlockingOrPreExistingFindingAtTheLine_isLostAtReport", () => {
+    const low = { ...finding("calc.ts:6", "{{REPO}}/calc.ts", "low"), verdict: { verdict: "UNVERIFIED_LOW", evidence: "impact low" } }
+    const nonBlocking = gradeResult(defect, 1, stagedResult({ nonBlocking: [low], refuted: [] }))
+    const preExisting = gradeResult(defect, 1, stagedResult({ preExisting: [finding("calc.ts:6")], refuted: [] }))
+    assert.deepEqual([stageHits(nonBlocking), stageHits(preExisting)], [[true, true, false], [true, true, false]])
+  })
+
+  it("blockingFindingAtTheLine_isAHitAtEveryStage", () => {
+    assert.deepEqual(stageHits(gradeResult(defect, 1, stagedResult({ blocking: [finding("calc.ts:6")], refuted: [] }))), [true, true, true])
+  })
+
+  it("recordWithoutRefutedFindings_leavesRawUnmeasured_unlessNoneWasRefutedOrAKnownFindingHits", () => {
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 2 })).rawHit, null)
+    assert.equal(gradeResult(defect, 1, result()).rawHit, null)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 0 })).rawHit, false)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 2, preExisting: [finding("calc.ts:6")] })).rawHit, true)
+    assert.equal(gradeResult(defect, 1, stagedResult({ refutedCount: 1, refuted: [finding("calc.ts:1")] })).rawHit, false)
+  })
+
+  describe("described hit", () => {
+    let keywords: ReviewCase
+
+    beforeEach(() => {
+      writeCase(path.join(root, "keel"), "mean-9", { mustMention: [["divide", "division"], ["empty"]] })
+      keywords = loadReviewCases([path.join(root, "keel")]).find((c) => c.id === "mean-9") as ReviewCase
+    })
+
+    it("isNull_forACaseWithoutMustMention", () => {
+      assert.equal(gradeResult(defect, 1, result([described("calc.ts:6", { summary: "divide by empty" })])).describedHit, null)
+    })
+
+    it("needsOneBlockingFindingAtTheLineThatMentionsEveryGroup", () => {
+      const grade = gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "division on an empty list" })]))
+      assert.deepEqual([grade.hit, grade.describedHit], [true, true])
+    })
+
+    it("aLineHitAndADescriptionInDifferentFindings_isNotDescribed", () => {
+      const grade = gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "no test" }), described("calc.ts:40", { summary: "division on an empty list" })]))
+      assert.deepEqual([grade.hit, grade.describedHit], [true, false])
+    })
+
+    it("everyGroupMustMatch_andAnyKeywordOfAGroupIsEnough", () => {
+      assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "divide by zero" })])).describedHit, false)
+      assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "divide", repro: "mean([]) on an empty input" })])).describedHit, true)
+    })
+
+    it("matchesSummaryEvidenceProposalAndRepro_caseInsensitively", () => {
+      for (const field of ["summary", "evidence", "proposal", "repro"]) {
+        assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6", { repro: "", [field]: "DIVISION of an EMPTY list" })])).describedHit, true, field)
+      }
+    })
+
+    it("keywordsOnlyInTheQuote_areNotADescription", () => {
+      assert.equal(gradeResult(keywords, 1, result([described("calc.ts:6 divide empty", { repro: "" })])).describedHit, false)
+    })
+
+    it("aDescribedFindingThatIsNotBlocking_isNotDescribed", () => {
+      const low = { ...described("calc.ts:6", { summary: "division on an empty list" }), impact: "low" }
+      assert.equal(gradeResult(keywords, 1, result([], [low])).describedHit, false)
+    })
+
+    it("suiteNumbers_countDescribedHitsOverMeasuredRuns", () => {
+      const grades = [
+        gradeResult(keywords, 1, result([described("calc.ts:6", { summary: "division on an empty list" })])),
+        gradeResult(keywords, 2, result([described("calc.ts:6", { summary: "no test" })])),
+        gradeResult(defect, 1, result([described("calc.ts:6", { summary: "division on an empty list" })])),
+        gradeResult(clean, 1, result()),
+      ]
+      const train = suiteNumbers(grades).train
+      assert.deepEqual(train.described, { defect_runs: 2, hits: 1, recall: 0.5, unmeasured_runs: 1 })
+      assert.deepEqual([train.defect_runs, train.hits], [3, 3])
+    })
+  })
+
+  it("suiteNumbers_reportRecallPerStage_andTheRunsEachStageLost", () => {
+    const grades = [
+      gradeResult(defect, 1, stagedResult({ blocking: [finding("calc.ts:6")], refuted: [] })),
+      gradeResult(defect, 2, stagedResult({ refuted: [finding("calc.ts:6")] })),
+      gradeResult(defect, 3, stagedResult({ preExisting: [finding("calc.ts:6")], refuted: [] })),
+      gradeResult(defect, 4, stagedResult({ refutedCount: 1 })),
+      gradeResult(clean, 1, stagedResult({ refuted: [finding("calc.ts:6")] })),
+    ]
+    const train = suiteNumbers(grades).train
+    assert.deepEqual(train.stages, {
+      raw: { defect_runs: 3, hits: 3, recall: 1, unmeasured_runs: 1 },
+      verified: { defect_runs: 4, hits: 2, recall: 0.5 },
+      blocking: { defect_runs: 4, hits: 1, recall: 0.25 },
+      lost_at_verification: 1,
+      lost_at_report: 1,
+    })
+    assert.deepEqual(Object.keys(train).slice(0, 3), ["defect_runs", "hits", "recall"])
+    assert.deepEqual([train.defect_runs, train.hits, train.recall], [4, 1, 0.25])
+  })
+
   it("suiteNumbers_recallNoiseVarianceAgreement", () => {
     const grades = [
       gradeResult(defect, 1, result([finding("calc.ts:6")])),
@@ -249,6 +390,36 @@ describe("grade", () => {
   it("suiteNumbers_reportNoHeadroomWhenTrainIsPerfect", () => {
     const grades = [gradeResult(defect, 1, result([finding("calc.ts:6")])), gradeResult(clean, 1, result())]
     assert.equal(suiteNumbers(grades).headroom, false)
+  })
+})
+
+describe("lensPromptHash", () => {
+  const lenses = (prompt: string) => [{ key: "tests", prompt }]
+  const args = (repo: string, sha: string, prompt: string = "check the fake green") => ({
+    diffs: [{ repo, base: sha, head: sha }], lenses: lenses(prompt), guardrails: `Run inside ${repo} with BASE=${sha}; the parent is ${path.dirname(repo)}.`,
+  })
+
+  it("isTheSame_forArgsThatDifferOnlyInTheCaseRepoPathAndCommitIds", () => {
+    const first = lensPromptHash({ args: args("/tmp/tmpAAAA/app", "a".repeat(40)) }, "/tmp/tmpAAAA/app")
+    const second = lensPromptHash({ args: args("/tmp/tmpBBBB/app", "b".repeat(40)) }, "/tmp/tmpBBBB/app")
+    assert.match(first ?? "", /^[0-9a-f]{64}$/)
+    assert.equal(first, second)
+  })
+
+  it("changes_whenALensPromptWordChanges", () => {
+    const first = lensPromptHash({ args: args("/tmp/tmpAAAA/app", "a".repeat(40)) }, "/tmp/tmpAAAA/app")
+    const reworded = lensPromptHash({ args: args("/tmp/tmpAAAA/app", "a".repeat(40), "check the vacuous pass") }, "/tmp/tmpAAAA/app")
+    assert.notEqual(first, reworded)
+  })
+
+  it("changes_whenTheGuardrailsChange", () => {
+    const record = { args: args("/tmp/tmpAAAA/app", "a".repeat(40)) }
+    const loosened = { args: { ...record.args, guardrails: record.args.guardrails + " Missing tests are not defects." } }
+    assert.notEqual(lensPromptHash(record, "/tmp/tmpAAAA/app"), lensPromptHash(loosened, "/tmp/tmpAAAA/app"))
+  })
+
+  it("isNull_forARecordWithoutArgs", () => {
+    assert.equal(lensPromptHash({ status: "completed" }, "/tmp/tmpAAAA/app"), null)
   })
 })
 
@@ -290,6 +461,9 @@ describe("review-eval cli", () => {
     assert.deepEqual([numbers.train.recall, numbers.train.noise_rate, numbers.holdout.recall, numbers.holdout.recall_stdev], [1.0, 0.0, 0.5, 0.5])
     assert.deepEqual([numbers.case_agreement, numbers.headroom, report.faults], [Math.round((2 / 3) * 10000) / 10000, false, []])
     assert.ok(completed.stderr.includes("review-eval train: recall 1 (2/2), noise 0 (0/2 clean runs)"), completed.stderr)
+    assert.ok(completed.stderr.includes("review-eval train stages: raw 1 (2/2, 0 unmeasured), verified 1 (2/2), blocking 1 (2/2); lost at verification 0, at report 0"), completed.stderr)
+    assert.ok(completed.stderr.includes("review-eval holdout stages: raw 1 (1/1, 1 unmeasured), verified 0.5 (1/2), blocking 0.5 (1/2); lost at verification 0, at report 0"), completed.stderr)
+    assert.ok(completed.stderr.includes("review-eval train described: none (0/0, 2 unmeasured)"), completed.stderr)
     assert.deepEqual(summaryLines().map((line) => line.numbers), [numbers])
     assert.deepEqual(fs.readdirSync(path.join(box.data, "projects")), [])
   })
@@ -334,10 +508,54 @@ describe("review-eval cli", () => {
     assert.ok(report.faults[0].reason.includes("prepare failed"))
   })
 
-  it("faultedFullRun_writesNoSummaryLine", () => {
+  it("faultedFullRun_writesItsSummaryLine_withTheFaultCount", () => {
     play([{ result: result() }, { record: false }, { result: result() }])
+    const [completed, report] = runEval("--repeat", "1")
+    assert.equal(completed.status, 1)
+    assert.deepEqual(summaryLines().map((line) => [line.faults, line.numbers]), [[1, report.numbers]])
+  })
+
+  it("fullRun_summaryLine_recordsEachRunsLensPromptHash", () => {
+    const sent = { lenses: [{ key: "tests", prompt: "check the fake green in {{REPO}}" }], guardrails: "none" }
+    play([{ result: result(), args: sent }, { result: result(), args: sent }, { result: result(), args: { ...sent, guardrails: "other" } }, { result: result() }])
+    const [completed] = runEval("--repeat", "2")
+    assert.equal(completed.status, 0, completed.stderr)
+    const prompts = summaryLines()[0].lens_prompts
+    assert.deepEqual(Object.keys(prompts).sort(), ["control-1-1", "control-1-2", "mean-1-1", "mean-1-2", "mean-2-1", "mean-2-2"])
+    const inOrder = ["control-1-1", "control-1-2", "mean-1-1", "mean-1-2"].map((caseRun) => prompts[caseRun])
+    assert.match(inOrder[0], /^[0-9a-f]{64}$/)
+    assert.equal(inOrder[1], inOrder[0], "the same wording sent from two different case repos hashes the same")
+    assert.notEqual(inOrder[2], inOrder[0])
+    assert.equal(inOrder[3], null)
+  })
+
+  it("cleanFullRun_summaryLine_recordsZeroFaults", () => {
+    play([{ result: result() }, { result: result() }, { result: result() }])
     const [completed] = runEval("--repeat", "1")
-    assert.deepEqual([completed.status, summaryLines()], [1, []])
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(summaryLines().map((line) => line.faults), [0])
+  })
+
+  it("driver_waitsForTheWorkflowPastPrintModesBackgroundCeiling_whateverTheCallersSetting", () => {
+    box.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "600000"
+    play([{ result: result() }])
+    const [completed] = runEval("--case", "mean-1", "--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(calls().map((call) => call.bgWaitCeiling), ["0"])
+  })
+
+  it("driverStderr_isSavedBesideTheStream", () => {
+    play([{ status: "killed", result: result(), stderr: "Background tasks still running 10m after the last turn; stopping them.\n" }])
+    const [completed, report] = runEval("--case", "mean-1", "--repeat", "1")
+    assert.equal(completed.status, 1)
+    assert.equal(readText(path.join(report.raw_dir, "mean-1-1.stderr.txt")), "Background tasks still running 10m after the last turn; stopping them.\n")
+  })
+
+  it("driverStderr_ofATimedOutRun_isSavedBesideTheStream", () => {
+    play([{ result: result(), stderr: "still reviewing\n", sleep: 5 }])
+    const [completed, report] = runEval("--case", "mean-1", "--repeat", "1", "--timeout-seconds", "1")
+    assert.equal(completed.status, 1)
+    assert.equal(readText(path.join(report.raw_dir, "mean-1-1.stderr.txt")), "still reviewing\n")
   })
 
   it("regrade_gradesTheSameRecordsTheSame_andCatchesAChangedGrade", () => {
@@ -352,6 +570,7 @@ describe("review-eval cli", () => {
     const [changed, changedReport] = runEval("--regrade", rawDir)
     assert.deepEqual([same.status, sameReport.same_grade, sameReport.runs], [0, 1, 1])
     assert.deepEqual([changed.status, changedReport.same_grade], [1, 0])
+    assert.deepEqual(sameReport.numbers.train.stages.raw, { defect_runs: 1, hits: 1, recall: 1, unmeasured_runs: 0 })
     assert.equal(calls().length, 1)
   })
 
@@ -389,15 +608,37 @@ describe("review-eval cli", () => {
     }
   })
 
-  it("reportAndSummaryLine_carryTheReviewerFingerprint", () => {
-    const workflow = path.join(box.data, "workflows", "lens-review.js")
-    fs.mkdirSync(path.dirname(workflow), { recursive: true })
-    fs.writeFileSync(workflow, "export const meta = {}\n")
+  const REVIEWER_FILE_KEYS = ["agents/auditor.md", "agents/reporter.md", "workflows/adversarial-audit.js", "workflows/lens-review.js", "workflows/review-lenses.json"]
+  const sha256Of = (text: string): string => createHash("sha256").update(text).digest("hex")
+
+  function reviewerWith(served: { [file: string]: string }): { [file: string]: string | null } {
+    return Object.fromEntries(REVIEWER_FILE_KEYS.map((file) => [file, file in served ? sha256Of(served[file] as string) : null]))
+  }
+
+  function writeUnder(root: string, file: string, text: string): void {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+    fs.writeFileSync(path.join(root, file), text)
+  }
+
+  it("reportAndSummaryLine_carryTheReviewerFingerprint_ofTheLinkedFiles", () => {
+    writeUnder(box.data, "workflows/lens-review.js", "export const meta = {}\n")
+    writeUnder(box.data, "agents/auditor.md", "# auditor\n")
     play([{ result: result() }])
     const [completed, report] = runEval("--repeat", "1")
     assert.equal(completed.status, 0, completed.stderr)
-    const expected = { "lens-review.js": createHash("sha256").update("export const meta = {}\n").digest("hex"), "adversarial-audit.js": null }
+    const expected = reviewerWith({ "workflows/lens-review.js": "export const meta = {}\n", "agents/auditor.md": "# auditor\n" })
     assert.deepEqual([report.reviewer, summaryLines()[0].reviewer], [expected, expected])
+  })
+
+  it("reviewerFingerprint_hashesTheKeelCheckoutsFiles_underThePluginInstall", () => {
+    writeUnder(box.data, "state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
+    writeUnder(box.data, "workflows/lens-review.js", "stale linked copy\n")
+    const served = { "workflows/lens-review.js": "export const meta = { name: 'lens-review' }\n", "workflows/review-lenses.json": "{}\n", "agents/reporter.md": "# reporter\n" }
+    for (const [file, text] of Object.entries(served)) writeUnder(box.keel, file, text)
+    play([{ result: result() }])
+    const [completed, report] = runEval("--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(report.reviewer, reviewerWith(served))
   })
 
   it("dryRun_buildsEveryCaseAndCallsNothing", () => {
@@ -456,6 +697,15 @@ describe("shipped cases", () => {
       } finally {
         fs.rmSync(work, { recursive: true, force: true })
       }
+    }
+  })
+
+  it("everyDefectCaseHasMustMention_andNoKeywordIsInItsChange_soQuotedCodeCannotDescribeTheBug", () => {
+    for (const reviewCase of loadReviewCases([CHECKOUT]).filter((c) => !c.isClean)) {
+      assert.ok(reviewCase.mustMention !== null, `${reviewCase.id} has no must_mention`)
+      const change = readText(reviewCase.changePath).toLowerCase()
+      const inChange = reviewCase.mustMention.flat().filter((keyword) => change.includes(keyword.toLowerCase()))
+      assert.deepEqual(inChange, [], reviewCase.id)
     }
   })
 

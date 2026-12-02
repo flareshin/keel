@@ -9,11 +9,12 @@ import * as knownvalues from "../lib/hookkit/knownvalues.ts";
 import { readTsv } from "../lib/hookkit/overlay.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
-import { basename, expandUser, joinPath, normalizePath } from "../lib/hookkit/paths.ts";
+import { basename, environmentValue, expandUser, joinPath, normalizePath } from "../lib/hookkit/paths.ts";
 import { editTarget, FieldTypeError, getField, isNonEmptyString, isRecord, jsonTypeName, textField } from "../lib/hookkit/fields.ts";
 import { partition, SPACE_CHARS, SPACE_CLASS, splitlines, testCaseFolded, trimSpace, truncate, WORD_BOUNDARY } from "../lib/hookkit/text.ts";
 import { compareCodePoints } from "../../measure/lib/measurekit/json.ts";
-import { PROCEDURAL_KIND } from "../../measure/lib/measurekit/fireslog.ts";
+import { PROCEDURAL_KIND, WOULD_DENY } from "../../measure/lib/measurekit/fireslog.ts";
+import { observedRuleIds } from "../../measure/lib/measurekit/ledger.ts";
 import { globMatches } from "../../lib/evidence/glob.ts";
 import { parseJson, parseJsonReadingNonFiniteNumbersAsZero, parsePayload } from "../lib/hookkit/json.ts";
 import { isDirectory, isFile, isSymlink, isSystemError, resolveSymlinksKeepingMissingTail, tryReadText } from "../lib/hookkit/files.ts";
@@ -22,12 +23,18 @@ import { readStdin } from "../lib/hookkit/stdio.ts";
 import { addedComments, withStraightQuotes } from "./comments.ts";
 import { notebookCellChange } from "./notebook.ts";
 import type { CodeChange } from "./notebook.ts";
-import { currentBranch, findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
+import { findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
-import { ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush, isConfigRead } from "../lib/hookkit/gitargs.ts";
+import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
+import { pushRemoteMirror } from "../../lib/evidence/gitcmd.ts";
+import { mayLandOn, pushTargets } from "../../lib/evidence/push_destination.ts";
+import * as registry from "../../lib/evidence/registry.ts";
+import type { PushTarget } from "../../lib/evidence/push_destination.ts";
+import type { ConfigView } from "../../lib/evidence/gitcmd.ts";
 import { steps } from "../lib/hookkit/steps.ts";
 import type { Step } from "../lib/hookkit/steps.ts";
+import type { ConfigSetting } from "../lib/hookkit/gitargs.ts";
 import { resolveDirectory } from "../lib/hookkit/variables.ts";
 import { fileWriteOf, operands, writeTargets } from "../lib/hookkit/writes.ts";
 import { TimeoutExpired } from "../../measure/lib/measurekit/timeout.ts";
@@ -52,8 +59,6 @@ const TEE_SHORT_APPEND = /^-[^-]*a/u;
 export const DROP_COMMENTS = "Remove the listed comment lines and resubmit the edit; put the reasoning in the reading guide.";
 export const WRITE_MESSAGE_FILE = "Write the message to a file in a separate call, then pass it with a plain -F <path> (gh: --body-file <path>).";
 const REPO_RULES_HEADER = ["origin_glob", "action", "pattern", "rule_id", "message"] as const;
-const GATED_REPOS_HEADER = ["origin", "gate", "integration_base", "risk_rules", "tests"] as const;
-const GATED_REPOS_OPTIONAL = ["push_approval", "auto_merge"] as const;
 const ACTION_DENY_COMMIT = "deny-commit";
 const ACTION_DENY_PATH = "deny-path";
 const ALWAYS_PROTECTED_BRANCHES = ["main", "master"];
@@ -76,6 +81,8 @@ const COMMIT_PATHSPEC_NUL_OPTION = "--pathspec-file-nul";
 const ADD_INTERACTIVE_LONG_OPTIONS: ReadonlySet<string> = new Set(["--patch", "--interactive", "--edit"]);
 const ADD_INTERACTIVE_SHORT_FLAGS: ReadonlySet<string> = new Set(["p", "i", "e"]);
 const INDEX_FILE_VARIABLE = "GIT_INDEX_FILE";
+const CONFIG_VARIABLE_PREFIX = "GIT_CONFIG_";
+const CONFIG_LOCATION_VARIABLES: ReadonlySet<string> = new Set(["HOME", "XDG_CONFIG_HOME"]);
 const INDEX_COPY_PREFIX = "keel-index-";
 const NOT_STAGING = "not-staging";
 const UNREPLAYABLE = "unreplayable";
@@ -84,6 +91,16 @@ const COMMIT_SHORT_ATTACHED_VALUE_FLAGS: ReadonlySet<string> = new Set(["S", "u"
 const COMMIT_NO_VERIFY_SHORT_FLAG = "n";
 const STAGING_SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "stage"]);
 const PLAIN_CALL_TEXT_RE = /^(?:[A-Za-z0-9 \t\n'"_.,:;=@%+\-\/]|&&)*$/;
+const LEADING_HOME_CD_RE = /^cd ~(?=[\/ \t])/;
+const HOME_OPERAND = "~";
+const CD_OPTION_PREFIXES: readonly string[] = ["-", "+"];
+const CDPATH_SKIPPING_PREFIXES: readonly string[] = ["/", HOME_OPERAND, "./", "../"];
+const CDPATH_SKIPPING_OPERANDS: ReadonlySet<string> = new Set([".", ".."]);
+const UNREPLAYABLE_STAGING_TEXT =
+  "This call stages files in a way the hook cannot replay (a step other than a git add before the commit, interactive or patch staging, " +
+  "a run-time expansion or unresolved directory in the staging command, or a staging command that fails), so the secret and path checks " +
+  "cannot see them; use git -C <dir> instead of cd, or stage in a separate call, then commit.";
+const STAGE_IN_A_SEPARATE_CALL = "Stage with `git -C <dir> add <files>`, then commit in a separate call.";
 const PR_BODY_FILE_LONG_OPTION = "--body-file";
 const PR_BODY_FILE_OPTIONS: ReadonlySet<string> = new Set(["-F", PR_BODY_FILE_LONG_OPTION]);
 const PR_BODY_FILE_SHORT_FLAG = "F";
@@ -93,6 +110,16 @@ const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "mer
 const UNPUSHED = ["--not", "--remotes"];
 const STDIN_PATH = "-";
 const KEEL_CLI_NAMES: ReadonlySet<string> = new Set(["keel", "keel.ts"]);
+const LINK_TOOL_RE = /\/bin\/link(?:\.ts)?$/iu;
+const LINK_CHANGING_FLAGS: ReadonlySet<string> = new Set(["--write", "--unlink"]);
+const CLAUDE_PLUGIN_COMMANDS: ReadonlySet<string> = new Set(["plugin", "plugins"]);
+const READ_ONLY_PLUGIN_SUBCOMMANDS: ReadonlySet<string> = new Set(["", "list", "validate", "help", "details", "eval", "test"]);
+const READ_ONLY_MARKETPLACE_SUBCOMMANDS: ReadonlySet<string> = new Set(["", "list", "help"]);
+const MARKETPLACE_SUBCOMMAND = "marketplace";
+const HELP_OPTIONS: ReadonlySet<string> = new Set(["--help", "-h"]);
+const PLUGIN_BOOLEAN_FLAGS: ReadonlySet<string> = new Set([...HELP_OPTIONS, "--json", "--claudeai", "--keep-data", "--prune", "-a", "--all", "-y", "--yes", "--dry-run", "--push", "-f", "--force", "--values-stdin", "--discard"]);
+const INSTALL_CHANGE_TEXT = "changes keel's links or the installed plugins, and with them the hooks every session runs; " +
+  "the user runs it from their own terminal outside Claude Code.";
 const COMMIT_MESSAGE_SHOWN = "commit message";
 const UNREAD_MESSAGE_TEXT = "Known values are loaded, and this commit message or PR text reaches git or gh in a form the hook does not read: " +
   "stdin, a here-string or pipe, a $ or backtick expansion, a line continuation inside quotes, an abbreviated option, a short-flag cluster, " +
@@ -100,6 +127,8 @@ const UNREAD_MESSAGE_TEXT = "Known values are loaded, and this commit message or
 const PR_TEXT_SHOWN = "PR text";
 const COMMAND_SHOWN = "command";
 const HOOKED_SUBCOMMANDS: ReadonlySet<string> = new Set(["commit", "merge", "push"]);
+const NO_VERIFY_OPTION = "--no-verify";
+const NO_VERIFY_UNIQUE_FROM = "--no-".length;
 const LIVE_MOVING_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "checkout", "switch", "restore", "reset", "add", "rm", "mv", "commit", "cherry-pick", "revert", "am", "apply",
   "merge", "rebase", "pull", "stash", "clean",
@@ -181,16 +210,22 @@ function main(): number {
   let fires: FireLog;
   let violations: Violation[];
   try {
-    payload = parsePayload(raw);
+    payload = protocol.asBashCall(parsePayload(raw));
     fires = new FireLog(HOOK, getField(payload, "session_id") as string | null);
     violations = findViolations(payload);
   } catch (error) {
     return failClosedIfGuarded(raw, error);
   }
   if (violations.length === 0) return protocol.EXIT_PASS;
-  for (const violation of violations) fires.append(violation.ruleId, "deny", { repo: violation.repo, detail: violation.text, kind: violation.kind });
-  const bullets = violations.map((violation): protocol.Bullet => [violation.ruleId, violation.text]);
-  return protocol.deny(protocol.formatMessage(HOOK, "blocked", bullets, nextStepFor(payload, violations)));
+  const observed = observedRuleIds(keelHome(), overlayDir());
+  const enforced = violations.filter((violation) => !observed.has(violation.ruleId));
+  for (const violation of violations) {
+    const outcome = observed.has(violation.ruleId) ? WOULD_DENY : "deny";
+    fires.append(violation.ruleId, outcome, { repo: violation.repo, detail: violation.text, kind: violation.kind });
+  }
+  if (enforced.length === 0) return protocol.EXIT_PASS;
+  const bullets = enforced.map((violation): protocol.Bullet => [violation.ruleId, violation.text]);
+  return protocol.deny(protocol.formatMessage(HOOK, "blocked", bullets, nextStepFor(payload, enforced)));
 }
 
 function nextStepFor(payload: Payload, violations: readonly Violation[]): string {
@@ -198,8 +233,11 @@ function nextStepFor(payload: Payload, violations: readonly Violation[]): string
   if (protocol.toolName(payload) !== "bash") return protocol.ASK_USER;
   const command = commandOf(protocol.toolInput(payload));
   if (violations.every((violation) => violation.text === UNREAD_MESSAGE_TEXT)) return WRITE_MESSAGE_FILE;
-  if (mayHoldKnownValue(command)) return protocol.ASK_USER;
-  return protocol.runYourself(`cd ${shlexQuote(protocol.cwdOrProcessDirectory(payload))} && ${command}`);
+  const runOrAsk = mayHoldKnownValue(command)
+    ? protocol.ASK_USER
+    : protocol.runYourself(`cd ${shlexQuote(protocol.cwdOrProcessDirectory(payload))} && ${command}`);
+  const onlyUnreplayableStaging = violations.every((violation) => violation.text === UNREPLAYABLE_STAGING_TEXT);
+  return onlyUnreplayableStaging ? `${STAGE_IN_A_SEPARATE_CALL}\n${runOrAsk}` : runOrAsk;
 }
 
 function commandOf(toolArgs: Payload): string {
@@ -366,10 +404,10 @@ function checkBash(command: string, cwd: string): Violation[] {
   const call = steps(command, cwd);
   const callHeredocs = call.flatMap((step) => step.heredocs);
   const violations = [
-    ...checkKeelCommands(call), ...checkProtectedWrites(call), ...checkLiveCheckouts(call), ...checkHookSkips(call),
+    ...checkKeelCommands(call), ...checkInstallChanges(call), ...checkProtectedWrites(call), ...checkLiveCheckouts(call), ...checkHookSkips(call),
     ...checkHookDisablingWrites(call), ...checkCommentWrites(call),
   ];
-  const plainCallText = PLAIN_CALL_TEXT_RE.test(command);
+  const plainCallText = PLAIN_CALL_TEXT_RE.test(command.replace(LEADING_HOME_CD_RE, "cd "));
   call.forEach((step, index) => violations.push(...checkGitOrPr(step, call, index, callHeredocs, plainCallText)));
   return unique(violations);
 }
@@ -430,6 +468,9 @@ function checkKeelCommands(call: readonly Step[]): Violation[] {
     if (keelArgs[0] === "approve") {
       violations.push({ ruleId: K1, text: "`keel approve` is the user's act; it runs only in the user's own terminal." });
     }
+    if (keelArgs[0] === "update") {
+      violations.push({ ruleId: F_HOOKSKIP, text: `\`keel update\` ${INSTALL_CHANGE_TEXT}` });
+    }
     if (keelArgs[0] === "evidence" && keelArgs[1] === "write-review") {
       violations.push({ ruleId: K1, text: "Review evidence is written by report-gate from a reviewer's report, never by a command." });
     }
@@ -440,6 +481,42 @@ function checkKeelCommands(call: readonly Step[]): Violation[] {
 function keelArguments(argv: readonly string[]): string[] {
   const index = argv.findIndex((word) => KEEL_CLI_NAMES.has(basename(word).toLowerCase()));
   return index < 0 ? [] : argv.slice(index + 1);
+}
+
+function checkInstallChanges(call: readonly Step[]): Violation[] {
+  return call.flatMap((step) => {
+    const command = linkChange(step) ?? pluginChange(step.argv);
+    return command === null ? [] : [{ ruleId: F_HOOKSKIP, text: `\`${command}\` ${INSTALL_CHANGE_TEXT}` }];
+  });
+}
+
+function linkChange(step: Step): string | null {
+  const index = step.argv.findIndex((word) => LINK_TOOL_RE.test(resolveDirectory(step.directory, word, step.expansion)));
+  if (index < 0 || !step.argv.slice(index + 1).some((arg) => LINK_CHANGING_FLAGS.has(arg))) return null;
+  return step.argv.slice(index).join(" ");
+}
+
+function pluginChange(argv: readonly string[]): string | null {
+  const claude = argv.findIndex((word) => basename(word).toLowerCase() === "claude");
+  if (claude < 0) return null;
+  const args = argv.slice(claude + 1);
+  const words = args.filter((word) => !word.startsWith("-"));
+  const plugin = words.findIndex((word) => CLAUDE_PLUGIN_COMMANDS.has(word));
+  if (plugin < 0 || asksForHelp(args)) return null;
+  const [subcommand = "", action = ""] = words.slice(plugin + 1);
+  const readOnly = subcommand === MARKETPLACE_SUBCOMMAND ? READ_ONLY_MARKETPLACE_SUBCOMMANDS.has(action) :
+    READ_ONLY_PLUGIN_SUBCOMMANDS.has(subcommand);
+  return readOnly ? null : argv.slice(claude).join(" ");
+}
+
+function asksForHelp(args: readonly string[]): boolean {
+  const optionsEnd = args.includes("--") ? args.indexOf("--") : args.length;
+  const options = args.slice(0, optionsEnd);
+  return options.some((arg, index) => HELP_OPTIONS.has(arg) && leavesTheNextWordFree(options[index - 1] ?? ""));
+}
+
+function leavesTheNextWordFree(previous: string): boolean {
+  return !previous.startsWith("-") || previous.includes("=") || PLUGIN_BOOLEAN_FLAGS.has(previous);
 }
 
 function checkProtectedWrites(call: readonly Step[]): Violation[] {
@@ -581,7 +658,7 @@ function gitHookSkip(step: Step, index: number): string | null {
   if (configValues.some((value) => value.toLowerCase().startsWith(HOOKS_PATH_KEY + "="))) {
     return "`-c core.hooksPath=…` points git at other hooks for this command.";
   }
-  if (HOOKED_SUBCOMMANDS.has(subcommand) && args.includes("--no-verify")) return `\`git ${subcommand} --no-verify\` skips the repo's hooks.`;
+  if (HOOKED_SUBCOMMANDS.has(subcommand) && skipsHooks(subcommand, args)) return `\`git ${subcommand} --no-verify\` skips the repo's hooks.`;
   if (subcommand === "commit" && args.some((arg) => arg.startsWith("-") && readCommitOption(arg).skipsHooks)) {
     return "`git commit -n` skips the repo's hooks.";
   }
@@ -589,6 +666,14 @@ function gitHookSkip(step: Step, index: number): string | null {
     return "`git config core.hooksPath` points git at other hooks.";
   }
   return null;
+}
+
+function skipsHooks(subcommand: string, args: readonly string[]): boolean {
+  if (subcommand === "push") return interpretPush(args).skipsHooks;
+  return args.some((arg) => {
+    const spelled = partition(arg, "=")[0];
+    return spelled.length > NO_VERIFY_UNIQUE_FROM && NO_VERIFY_OPTION.startsWith(spelled);
+  });
 }
 
 function checkGitOrPr(
@@ -602,7 +687,7 @@ function checkGitOrPr(
   if (argv[position] === "commit") {
     return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, plainCallText);
   }
-  if (argv[position] === "push") return checkPush(argv.slice(position + 1), repoDirectory);
+  if (argv[position] === "push") return checkPush(argv.slice(position + 1), repoDirectory, pushConfigView(argv.slice(1, position), step));
   return [];
 }
 
@@ -647,12 +732,7 @@ function stagedContentViolations(staging: readonly StagingCommand[] | null, topl
 }
 
 function unreplayableStagingViolation(repoKey: string | null): Violation {
-  return {
-    ruleId: F_SECRETS, repo: repoKey, kind: PROCEDURAL_KIND,
-    text: "This call stages files in a way the hook cannot replay (a step other than a git add before the commit, interactive or patch staging, " +
-      "a run-time expansion or unresolved directory in the staging command, or a staging command that fails), so the secret and path checks " +
-      "cannot see them; use git -C <dir> instead of cd, or stage in a separate call, then commit.",
-  };
+  return { ruleId: F_SECRETS, repo: repoKey, kind: PROCEDURAL_KIND, text: UNREPLAYABLE_STAGING_TEXT };
 }
 
 function indexViolations(toplevel: string, repoKey: string | null, env: NodeJS.ProcessEnv): Violation[] {
@@ -677,7 +757,8 @@ function sameCallStaging(
 ): StagingCommand[] | null {
   const commands: StagingCommand[] = [];
   let replayable = plainCallText;
-  for (const step of earlierSteps) {
+  for (const [position, step] of earlierSteps.entries()) {
+    if (position === 0 && entersOneDirectoryExactly(step)) continue;
     const staging = earlierStaging(step, toplevel);
     if (staging === UNREPLAYABLE) return null;
     if (staging === NOT_STAGING) replayable = false;
@@ -687,6 +768,38 @@ function sameCallStaging(
   if (own === null) return null;
   const staging = [...commands, ...own];
   return staging.length > 0 && !replayable ? null : staging;
+}
+
+function entersOneDirectoryExactly(step: Step): boolean {
+  const command = step.command;
+  const [name, operand, ...extra] = command.argv;
+  if (name !== "cd" || operand === undefined || operand === "" || extra.length > 0) return false;
+  if (command.nested || !command.andsToNext) return false;
+  if (command.assignments.length > 0 || command.redirects.length > 0 || command.heredocs.length > 0) return false;
+  if (CD_OPTION_PREFIXES.some((prefix) => operand.startsWith(prefix)) || namesAnotherUsersHome(operand)) return false;
+  if (cdpathMaySearch(operand)) return false;
+  return reachesOneDirectoryLogicallyAndPhysically(step, operand);
+}
+
+function namesAnotherUsersHome(operand: string): boolean {
+  return operand.startsWith(HOME_OPERAND) && operand !== HOME_OPERAND && !operand.startsWith(HOME_OPERAND + "/");
+}
+
+function cdpathMaySearch(operand: string): boolean {
+  if (!environmentValue("CDPATH")) return false;
+  return !CDPATH_SKIPPING_OPERANDS.has(operand) && !CDPATH_SKIPPING_PREFIXES.some((prefix) => operand.startsWith(prefix));
+}
+
+function reachesOneDirectoryLogicallyAndPhysically(step: Step, operand: string): boolean {
+  const logical = resolveDirectory(step.directory, operand, step.expansion);
+  const physical = joinPath(step.directory, expandUser(operand));
+  if (!isDirectory(logical)) return false;
+  try {
+    return realpathSync.native(logical) === realpathSync.native(physical);
+  } catch (error) {
+    if (isSystemError(error)) return false;
+    throw error;
+  }
 }
 
 function earlierStaging(step: Step, toplevel: string): EarlierStaging {
@@ -801,16 +914,16 @@ function copyIndex(toplevel: string, destination: string): boolean {
   return true;
 }
 
-function checkPush(args: readonly string[], repoDirectory: string): Violation[] {
+function checkPush(args: readonly string[], repoDirectory: string, view: PushConfigView): Violation[] {
   const toplevel = findToplevel(repoDirectory);
   if (toplevel === null) return [];
-  const push = readPush(args, currentBranch(toplevel));
+  const push = readPush(args);
   const repoKey = findRepoKey(toplevel);
   const violations: Violation[] = [];
-  if (push.force) {
+  if (push.force || mayPushToAMirror(push, toplevel, view)) {
     violations.push({ ruleId: F_FORCE_PUSH, repo: repoKey, text: "Force push rewrites shared history; push without --force, -f or a +refspec." });
   }
-  const leased = push.forceWithLease ? leasedProtectedBranches(push, repoKey) : [];
+  const leased = push.forceWithLease ? leasedProtectedBranches(push, toplevel, repoKey, view) : [];
   if (leased.length > 0) {
     violations.push({ ruleId: F_FORCE_PUSH, repo: repoKey, text: `--force-with-lease onto ${leased.join(", ")} is still a force push to a shared branch.` });
   }
@@ -818,9 +931,42 @@ function checkPush(args: readonly string[], repoDirectory: string): Violation[] 
   return violations;
 }
 
-function leasedProtectedBranches(push: PushRequest, repoKey: string | null): string[] {
-  const protectedNames = new Set(protectedBranches(repoKey));
-  return Array.from(push.destinations).filter((name) => protectedNames.has(name)).sort(compareCodePoints);
+function mayPushToAMirror(push: PushRequest, toplevel: string, view: PushConfigView): boolean {
+  if (view.routingDecidedAtRunTime || isRunTimeWord(push.remote ?? "")) return true;
+  return pushRemoteMirror(toplevel, push.remote, view) !== "notMirror";
+}
+
+interface PushConfigView extends ConfigView {
+  routingDecidedAtRunTime: boolean;
+}
+
+function pushConfigView(gitGlobals: readonly string[], step: Step): PushConfigView {
+  const overrides = configOverrides(gitGlobals);
+  const commandVariables = step.environment;
+  const named = new Set(overrides.settings.flatMap((setting) => "variable" in setting ? [setting.variable] : []));
+  const read = [...commandVariables].filter(([name]) => named.has(name) || locatesConfig(name));
+  const settingValue = (setting: ConfigSetting): string =>
+    "variable" in setting ? (commandVariables.get(setting.variable) ?? "") : setting.literal;
+  const routingDecidedAtRunTime = overrides.settings.some((setting) =>
+    isRunTimeWord(setting.key) || (routesPushes(setting.key) && isRunTimeWord(settingValue(setting))))
+    || read.some(([name, value]) => locatesConfig(name) && isRunTimeWord(value));
+  return { configArgs: overrides.configArgs, env: { ...process.env, ...Object.fromEntries(read) }, routingDecidedAtRunTime };
+}
+
+function locatesConfig(variable: string): boolean {
+  return variable.startsWith(CONFIG_VARIABLE_PREFIX) || CONFIG_LOCATION_VARIABLES.has(variable);
+}
+
+function isRunTimeWord(word: string): boolean {
+  return RUN_TIME_WORD_RE.test(word);
+}
+
+function leasedProtectedBranches(push: PushRequest, toplevel: string, repoKey: string | null, view: PushConfigView): string[] {
+  const protectedNames = [...new Set(protectedBranches(repoKey))];
+  if (view.routingDecidedAtRunTime) return protectedNames.sort(compareCodePoints);
+  return protectedNames
+    .filter((name) => push.targets.some((target) => mayLandOn(toplevel, name, target, view)))
+    .sort(compareCodePoints);
 }
 
 function pushedRanges(toplevel: string, push: PushRequest): Array<[revisions: string[], label: string]> {
@@ -924,46 +1070,30 @@ function repoRuleViolations(repoKey: string | null, paths: readonly string[], ac
 }
 
 function protectedBranches(repoKey: string | null): string[] {
-  const base = findIntegrationBase(repoKey);
-  return [...(base ? [base] : []), ...ALWAYS_PROTECTED_BRANCHES];
-}
-
-function findIntegrationBase(repoKey: string | null): string | null {
-  for (const row of readTsv(overlayPath("gated-repos.tsv"), GATED_REPOS_HEADER, GATED_REPOS_OPTIONAL)) {
-    if (repoKey && (row["origin"] ?? "").toLowerCase() === repoKey && row["integration_base"] !== "-") return row["integration_base"] ?? null;
-  }
-  return null;
+  const base = registry.lookup(repoKey)?.integrationBase;
+  return [...(base && base !== registry.NO_VALUE ? [base] : []), ...ALWAYS_PROTECTED_BRANCHES];
 }
 
 interface PushRequest {
+  remote: string | null;
   sources: string[];
-  destinations: Set<string>;
+  targets: PushTarget[];
   force: boolean;
   forceWithLease: boolean;
   wholeRepo: boolean;
 }
 
-export function readPush(args: readonly string[], branch: string | null): PushRequest {
-  const { options, refspecs, deletes } = interpretPush(args);
-  const push: PushRequest = {
-    sources: [],
-    destinations: new Set(),
-    force: options.longOptions.includes("--force") || options.shortFlags.includes("f") || refspecs.some((spec) => spec.forced),
-    forceWithLease: options.longOptions.some((option) => option.startsWith("--force-with-lease")),
-    wholeRepo: options.wholeRepo,
+export function readPush(args: readonly string[]): PushRequest {
+  const { remote, refspecs, deletes, wholeRepo, force, forceWithLease } = interpretPush(args);
+  const targets = deletes ? [] : pushTargets(remote, refspecs).filter((target) => target.spec.source !== "");
+  return {
+    remote,
+    sources: targets.map((target) => target.spec.source),
+    targets,
+    force: force || refspecs.some((spec) => spec.forced),
+    forceWithLease,
+    wholeRepo,
   };
-  if (refspecs.length === 0 && !deletes) {
-    push.sources = ["HEAD"];
-    if (branch) push.destinations.add(branch);
-  }
-  for (const spec of refspecs) {
-    if (deletes || !spec.source) continue;
-    push.sources.push(spec.source);
-    let destination = spec.destination ?? spec.source;
-    if (destination === "HEAD") destination = branch || destination;
-    push.destinations.add(destination.replace(/^refs\/heads\//, ""));
-  }
-  return push;
 }
 
 class ProtectedStore {

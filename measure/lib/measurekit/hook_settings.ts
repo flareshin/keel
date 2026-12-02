@@ -6,6 +6,8 @@ import { shlexSplit, ShlexError } from "./shlex.ts"
 
 const SCRIPT_INTERPRETERS = new Set(["python3", "python", "bash", "sh", "node"])
 const MATCH_ALL = new Set(["", "*"])
+const EXACT_LIST_MATCHER = /^[A-Za-z0-9_\-|, ]*$/
+const EXACT_LIST_SEPARATOR = /\s*[|,]\s*/
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 export class Registration {
@@ -33,7 +35,7 @@ export class Registration {
     }
     const firstCommandWord = words.findIndex((word) => !ENV_ASSIGNMENT_RE.test(word))
     if (firstCommandWord === -1) return this.command
-    return words.slice(firstCommandWord).find((word) => !SCRIPT_INTERPRETERS.has(path.basename(word))) ?? this.command
+    return words.slice(firstCommandWord).find((word) => !word.startsWith("-") && !SCRIPT_INTERPRETERS.has(path.basename(word))) ?? this.command
   }
 
   get hookName(): string {
@@ -41,8 +43,30 @@ export class Registration {
   }
 
   coversTool(toolName: string): boolean {
-    return MATCH_ALL.has(this.matcher) || this.matcher.split("|").includes(toolName)
+    if (MATCH_ALL.has(this.matcher)) return true
+    if (this.readsAsRegex()) return matchesAsRegex(this.matcher, toolName)
+    return this.listedTools().includes(toolName)
   }
+
+  listedTools(): string[] {
+    if (MATCH_ALL.has(this.matcher) || this.readsAsRegex()) return []
+    return this.matcher.trim().split(EXACT_LIST_SEPARATOR)
+  }
+
+  readsAsRegex(): boolean {
+    return !MATCH_ALL.has(this.matcher) && !EXACT_LIST_MATCHER.test(this.matcher)
+  }
+}
+
+function matchesAsRegex(matcher: string, toolName: string): boolean {
+  let pattern: RegExp
+  try {
+    pattern = new RegExp(matcher)
+  } catch (error) {
+    if (error instanceof SyntaxError) return false
+    throw error
+  }
+  return pattern.test(toolName)
 }
 
 export function iterRegistrations(hooks: JsonValue | undefined): Registration[] {

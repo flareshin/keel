@@ -11,7 +11,9 @@ import type { Completed } from './subprocess.ts';
 export const LOCAL_GIT_TIMEOUT_SECONDS = 20;
 export const FETCH_TIMEOUT_SECONDS = 20;
 export const SNAPSHOT_TIMEOUT_SECONDS = 300;
-const DEFAULT_REMOTE = 'origin';
+export const DEFAULT_REMOTE = 'origin';
+const CONFIG_KEY_MISSING = 1;
+const GIT_TRUE = 'true';
 export const GH_RESOLVED_BASE = 'base';
 const GH_DEFAULT_REMOTE_KEYS = '^remote\\..*\\.gh-resolved$';
 const GH_RESOLVED_SUFFIX = '.gh-resolved';
@@ -25,6 +27,10 @@ const HOME_PREFIX = '~';
 const TEMP_INDEX_RANDOM_BYTES = 6;
 const OTHER_LINE_BREAK = /[\r\v\f\x1c-\x1e\x85\u2028\u2029]/;
 const OBJECT_ID = /^[0-9a-f]{40}$/;
+const SIZED_OBJECT = /^([0-9a-f]{40}) (\d+)$/;
+const PLAIN_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_.][A-Za-z0-9_.-]*)*$/;
+const MIN_PAIRS_WORTH_ONE_QUERY = 2;
+const COMMIT_OBJECT_TYPE = 'commit';
 const SNAPSHOT_COMMIT_MESSAGE = 'keel precheck snapshot';
 const SNAPSHOT_IDENTITY = {
   GIT_AUTHOR_NAME: 'keel precheck',
@@ -35,11 +41,26 @@ const SNAPSHOT_IDENTITY = {
 
 type TreeEntry = [mode: string, object: string];
 
+export interface SizedObject {
+  id: string;
+  size: number;
+}
+
 const treeListings = new Map<string, Map<string, TreeEntry>>();
 const ancestryAnswers = new Map<string, boolean>();
+const commitObjects = new Map<string, boolean>();
 
 export class GitError extends Error {
   override name = 'GitError';
+}
+
+export class MissingCommit extends GitError {
+  readonly commit: string;
+
+  constructor(message: string, commit: string) {
+    super(message);
+    this.commit = commit;
+  }
 }
 
 export interface PathEntry {
@@ -63,6 +84,7 @@ export interface GhDefault {
 export interface GitOptions {
   env?: NodeJS.ProcessEnv;
   timeoutSeconds?: number;
+  input?: string;
 }
 
 export function isDeleted(entry: PathEntry): boolean {
@@ -75,7 +97,7 @@ export function isGitlink(entry: PathEntry): boolean {
 
 export function runUnchecked(repo: string, args: string[], options: GitOptions = {}): Completed {
   return runCaptured(['git', '-C', repo, ...args],
-    { env: options.env, timeoutSeconds: options.timeoutSeconds ?? LOCAL_GIT_TIMEOUT_SECONDS });
+    { env: options.env, input: options.input, timeoutSeconds: options.timeoutSeconds ?? LOCAL_GIT_TIMEOUT_SECONDS });
 }
 
 export function runOrThrow(repo: string, args: string[], options: GitOptions = {}): Completed {
@@ -100,14 +122,14 @@ function exactOutputOrNull(repo: string, args: string[]): string | null {
   return withoutFinalNewline(completed.stdout.toString()) || null;
 }
 
-function outputOrNull(repo: string, args: string[]): string | null {
-  const lines = linesOrEmpty(repo, args);
+function outputOrNull(repo: string, args: string[], options: GitOptions = {}): string | null {
+  const lines = linesOrEmpty(repo, args, options);
   if (lines.length > 1) throw new GitError(`git ${args.join(' ')}: the output holds more than one line`);
   return lines[0] ?? null;
 }
 
-function linesOrEmpty(repo: string, args: string[]): string[] {
-  const completed = runUnchecked(repo, args);
+function linesOrEmpty(repo: string, args: string[], options: GitOptions = {}): string[] {
+  const completed = runUnchecked(repo, args, options);
   return completed.returncode === 0 ? gateLines(args, completed.stdout.toString()) : [];
 }
 
@@ -147,15 +169,44 @@ export function remotes(repo: string): string[] {
   return linesOrEmpty(repo, ['remote']);
 }
 
-export function pushRemote(repo: string): string {
+export interface ConfigView {
+  configArgs: readonly string[];
+  env?: NodeJS.ProcessEnv;
+}
+
+export type MirrorSetting = 'mirror' | 'notMirror' | 'unreadable';
+
+const STORED_CONFIG: ConfigView = { configArgs: [] };
+
+export function pushRemote(repo: string, view: ConfigView = STORED_CONFIG): string {
   const branch = currentBranch(repo);
   const keys = branch === null ? ['remote.pushDefault']
     : [`branch.${branch}.pushRemote`, 'remote.pushDefault', `branch.${branch}.remote`];
   for (const key of keys) {
-    const configured = outputOrNull(repo, ['config', '--get', key]);
+    const configured = outputOrNull(repo, configCommand(view, ['--get', key]), { env: view.env });
     if (configured) return configured;
   }
   return DEFAULT_REMOTE;
+}
+
+export function storedConfig(repo: string, keyArgs: readonly string[], view: ConfigView = STORED_CONFIG): string | null {
+  const args = configCommand(view, ['--get', ...keyArgs]);
+  const read = runUnchecked(repo, args, { env: view.env });
+  if (read.returncode === CONFIG_KEY_MISSING) return null;
+  if (read.returncode !== 0) throw new GitError(`git ${args.join(' ')}: ${stripEitherWay(read.stderr.toString())}`);
+  return read.stdout.toString().trim();
+}
+
+export function pushRemoteMirror(repo: string, remote: string | null, view: ConfigView = STORED_CONFIG): MirrorSetting {
+  const name = remote || pushRemote(repo, view);
+  const read = runUnchecked(repo, configCommand(view, ['--type=bool', '--get', `remote.${name}.mirror`]), { env: view.env });
+  if (read.returncode === CONFIG_KEY_MISSING) return 'notMirror';
+  if (read.returncode !== 0) return 'unreadable';
+  return read.stdout.toString().trim() === GIT_TRUE ? 'mirror' : 'notMirror';
+}
+
+function configCommand(view: ConfigView, args: string[]): string[] {
+  return [...view.configArgs, 'config', ...args];
 }
 
 export function ghDefaultRemote(repo: string): GhDefault | null {
@@ -193,16 +244,69 @@ export function mergeBase(repo: string, left: string, right: string): string | n
 }
 
 export function isAncestor(repo: string, ancestor: string, descendant: string): boolean {
-  const key = [repo, ancestor, descendant].join('\0');
+  const key = ancestryKey(repo, ancestor, descendant);
   const known = ancestryAnswers.get(key);
   if (known !== undefined) return known;
   const completed = runUnchecked(repo, ['merge-base', '--is-ancestor', ancestor, descendant]);
   if (completed.returncode !== 0 && completed.returncode !== 1) {
-    throw new GitError(`merge-base --is-ancestor ${ancestor} ${descendant}: ${completed.stderr.toString()}`);
+    const message = `merge-base --is-ancestor ${ancestor} ${descendant}: ${completed.stderr.toString()}`;
+    const missing = [ancestor, descendant].find((rev) => commitSha(repo, rev) === null);
+    throw missing === undefined ? new GitError(message) : new MissingCommit(message, missing);
   }
   const answer = completed.returncode === 0;
   if (OBJECT_ID.test(ancestor) && OBJECT_ID.test(descendant)) ancestryAnswers.set(key, answer);
   return answer;
+}
+
+export function preloadAncestorsOf(repo: string, descendant: string, candidates: string[]): void {
+  const unanswered = commitsAmong(repo, descendant, candidates).filter((candidate) => !ancestryAnswers.has(ancestryKey(repo, candidate, descendant)));
+  const outsideDescendant = commitsReachable(repo, [], unanswered, descendant);
+  if (outsideDescendant === null) return;
+  for (const candidate of unanswered) {
+    ancestryAnswers.set(ancestryKey(repo, candidate, descendant), !outsideDescendant.has(candidate));
+  }
+}
+
+export function preloadDescendantsOf(repo: string, ancestor: string, candidates: string[]): void {
+  const unanswered = commitsAmong(repo, ancestor, candidates).filter((candidate) => !ancestryAnswers.has(ancestryKey(repo, ancestor, candidate)));
+  const afterAncestor = commitsReachable(repo, ['--ancestry-path'], unanswered, ancestor);
+  if (afterAncestor === null) return;
+  for (const candidate of unanswered) {
+    ancestryAnswers.set(ancestryKey(repo, ancestor, candidate), candidate === ancestor || afterAncestor.has(candidate));
+  }
+}
+
+function commitsAmong(repo: string, anchor: string, candidates: string[]): string[] {
+  const ids = [...new Set([anchor, ...candidates])].filter((id) => OBJECT_ID.test(id));
+  const untyped = ids.filter((id) => !commitObjects.has(objectKey(repo, id)));
+  if (untyped.length > 0) recordObjectTypes(repo, untyped);
+  const isCommit = (id: string): boolean => commitObjects.get(objectKey(repo, id)) === true;
+  return isCommit(anchor) ? [...new Set(candidates)].filter(isCommit) : [];
+}
+
+function recordObjectTypes(repo: string, ids: string[]): void {
+  const args = ['cat-file', '--batch-check=%(objecttype)'];
+  const completed = runUnchecked(repo, args, { input: ids.join('\n') + '\n' });
+  if (completed.returncode !== 0) return;
+  const types = gateLines(args, completed.stdout.toString());
+  if (types.length !== ids.length) return;
+  ids.forEach((id, index) => commitObjects.set(objectKey(repo, id), types[index] === COMMIT_OBJECT_TYPE));
+}
+
+function commitsReachable(repo: string, walk: string[], from: string[], butNotFrom: string): Set<string> | null {
+  if (from.length < MIN_PAIRS_WORTH_ONE_QUERY) return null;
+  const args = ['rev-list', ...walk, '--stdin'];
+  const completed = runUnchecked(repo, args, { input: [...from, '^' + butNotFrom, ''].join('\n') });
+  if (completed.returncode !== 0) return null;
+  return new Set(gateLines(args, completed.stdout.toString()));
+}
+
+function objectKey(repo: string, id: string): string {
+  return [repo, id].join('\0');
+}
+
+function ancestryKey(repo: string, ancestor: string, descendant: string): string {
+  return [repo, ancestor, descendant].join('\0');
 }
 
 export function firstParentAncestors(repo: string, head: string, stop: string): string[] {
@@ -261,6 +365,36 @@ export function diffStats(repo: string, oldTree: string, newTree: string): Map<s
 
 export function treeEntry(repo: string, tree: string, path: string): TreeEntry | null {
   return treeListing(repo, tree).get(path) ?? null;
+}
+
+export function isObjectId(name: string): boolean {
+  return OBJECT_ID.test(name);
+}
+
+export function isPlainPath(path: string): boolean {
+  return PLAIN_PATH.test(path);
+}
+
+export function sizedObjectsAt(repo: string, places: Array<[tree: string, path: string]>): Array<SizedObject | null> | null {
+  if (!places.every(([tree, path]) => isObjectId(tree) && isPlainPath(path))) return null;
+  return sizedObjects(repo, places.map(([tree, path]) => `${tree}:${path}`));
+}
+
+export function sizedObjectsNamed(repo: string, ids: string[]): Array<SizedObject | null> | null {
+  return ids.every((id) => OBJECT_ID.test(id)) ? sizedObjects(repo, ids) : null;
+}
+
+function sizedObjects(repo: string, names: string[]): Array<SizedObject | null> | null {
+  if (names.length === 0) return [];
+  const args = ['cat-file', '--batch-check=%(objectname) %(objectsize)'];
+  const completed = runUnchecked(repo, args, { input: names.join('\n') + '\n' });
+  if (completed.returncode !== 0) return null;
+  const answers = gateLines(args, completed.stdout.toString());
+  if (answers.length !== names.length) return null;
+  return answers.map((answer) => {
+    const sized = SIZED_OBJECT.exec(answer);
+    return sized ? { id: sized[1]!, size: Number.parseInt(sized[2]!, 10) } : null;
+  });
 }
 
 function treeListing(repo: string, tree: string): Map<string, TreeEntry> {

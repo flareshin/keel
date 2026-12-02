@@ -15,10 +15,10 @@ import { InvalidUtf8Error, isDir, isSystemError, readUtf8, resolveLinks, splitLi
 import { GitError } from "../lib/measurekit/gitutil.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
-import { allRows, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
+import { allRows, enforcingSkill, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
 import { Case, CaseError, GRADED_CHANGE, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
 import { faultReason, graderCommit, LEFTOVER_FAULT, runPasses } from "./lib/evalkit/grade.ts"
-import { cliConfigDir, configFingerprint, isKeelLive, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isKeelLive, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
 import { CLAUDE_BINARY, claudeCommand, DEFAULT_MAX_TURNS, findOnPath, runOnce, UNLOCKABLE_TOOLS } from "./lib/evalkit/runner.ts"
 import type { RunRecord } from "./lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "./lib/evalkit/stream.ts"
@@ -31,8 +31,8 @@ const DEFAULT_REPEAT = 3
 const DEFAULT_TIMEOUT_SECONDS = 300
 const PARTIAL_SUFFIX = "-partial"
 const CASE_SUFFIX = ".case"
-const SKILL_ENFORCEMENT = "skill:"
 const RAW_DIR_PREFIX = "keel-eval-"
+const RAW_DIR_STAMP = /-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-[0-9a-f]{4}$/
 const SUITE_TOOLS_FILE = "tools.json"
 const SUITE_MAX_TURNS_CEILING = 50
 const SUITE_TIMEOUT_SECONDS_CEILING = 3600
@@ -121,10 +121,11 @@ function main(argv: string[]): number {
     printJson(planReport(plan))
     return EXIT_OK
   }
-  const rawDir = createRawDir(plan)
+  const started = new Date()
+  const rawDir = createRawDir(plan, started)
   const results = runPlan(plan, rawDir)
-  saveConfig(rawDir, plan, results)
-  return gradeAndWrite(plan, rawDir, results, {}, {})
+  saveConfig(rawDir, plan, results, started)
+  return gradeAndWrite(plan, rawDir, results, { run_ts: utcSeconds(started), ...savedFingerprint(rawDir) }, {})
 }
 
 function parseEvalArgs(argv: string[]): EvalArgs {
@@ -170,7 +171,7 @@ function buildPlan(args: EvalArgs): Plan {
   const configDir = cliConfigDir()
   const model = args.model as string
   const settings = suiteRunSettings(keelHome, evalId)
-  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns)
+  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, readSessionContext(configDir, keelHome, skill))
   return {
     evalId, skill, cases, fullRun, repeat: args.repeat, model, command, fixture, configDir,
     keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds,
@@ -180,8 +181,18 @@ function buildPlan(args: EvalArgs): Plan {
 function skillEnforcing(evalId: string, keelHome: string, overlayDir: string): string {
   const row = allRows(loadLedgersFrom(keelHome, overlayDir)).find((candidate) => candidate.id === evalId)
   if (row === undefined) throw new PlanError(`no ledger row with id ${JSON.stringify(evalId)}`)
-  if (!row.enforcedAt.startsWith(SKILL_ENFORCEMENT)) throw new PlanError(`ledger row ${evalId} is enforced at ${row.enforcedAt}, not by a skill`)
-  return row.enforcedAt.slice(SKILL_ENFORCEMENT.length)
+  const skill = enforcingSkill(row.enforcedAt)
+  if (skill === null) throw new PlanError(`ledger row ${evalId} is enforced at ${row.enforcedAt}, not by a skill`)
+  return skill
+}
+
+function readSessionContext(configDir: string, keelHome: string, skill: string): string | null {
+  try {
+    return sessionContextToInject(configDir, keelHome, skill)
+  } catch (error) {
+    if (isSystemError(error)) throw new PlanError(`keel principles did not load: ${error.message}`)
+    throw error
+  }
 }
 
 interface SuiteRunSettings {
@@ -238,11 +249,11 @@ function planReport(plan: Plan): JsonObject {
   }
 }
 
-function createRawDir(plan: Plan): string {
-  const stamp = compactUtcSeconds(new Date())
+function createRawDir(plan: Plan, started: Date): string {
+  const stamp = compactUtcSeconds(started)
   const rawDir = path.join(env.logsDir(), `${RAW_DIR_PREFIX}${plan.evalId}-${stamp}-${randomBytes(2).toString("hex")}`)
   fs.mkdirSync(rawDir, { recursive: true })
-  saveConfig(rawDir, plan, [])
+  saveConfig(rawDir, plan, [], started)
   return rawDir
 }
 
@@ -278,7 +289,7 @@ function regrade(evalId: string, rawDir: string): number {
   if (leftoverUnknown.length > 0) {
     process.stderr.write(`eval: ${rawDir} recorded no leftover project dir check for ${leftoverUnknown.join(", ")}; graded without it\n`)
   }
-  const provenance = { regraded_from: path.basename(path.normalize(rawDir)), grader }
+  const provenance = { regraded_from: rawDirName(rawDir), grader, run_ts: savedRunTs(rawDir), ...savedFingerprint(rawDir) }
   return gradeAndWrite(plan, rawDir, results, provenance, { leftover_unknown: leftoverUnknown })
 }
 
@@ -400,16 +411,34 @@ function saveRun(rawDir: string, result: RunResult): void {
   })
 }
 
-function saveConfig(rawDir: string, plan: Plan, results: RunResult[]): void {
+function saveConfig(rawDir: string, plan: Plan, results: RunResult[], started: Date): void {
   const firstInit = results.map((result) => result.record.facts.stream.init).find((init) => init !== null) ?? {}
   const config: JsonObject = {
     eval_id: plan.evalId, summary_eval_id: summaryEvalId(plan), keel_live: plan.keelLive, config_dir: plan.configDir, keel_home: env.keelHome(),
     model_requested: plan.model, model_observed: firstInit["model"] ?? null, cli_version: firstInit["claude_code_version"] ?? null,
     repeat: plan.repeat, cases: plan.cases.map((planned) => planned.id), command: plan.command, timeout_seconds: plan.timeoutSeconds,
-    ...configFingerprint(plan.configDir, plan.skill),
+    started_ts: utcSeconds(started), ...configFingerprint(plan.configDir, env.keelHome(), plan.skill),
   }
   writeText(path.join(rawDir, "config.json"), stringifySorted(config, JSON_INDENT) + "\n")
   writeText(path.join(rawDir, "skill-diagnostic.json"), stringifySorted(skillDiagnostic(plan, results), JSON_INDENT) + "\n")
+}
+
+function savedFingerprint(rawDir: string): Provenance {
+  const config = readJsonObject(path.join(rawDir, "config.json"))
+  return Object.fromEntries(CONFIG_FINGERPRINT_KEYS.map((key) => [key, config[key] ?? null]))
+}
+
+function savedRunTs(rawDir: string): string | null {
+  const startedTs = readJsonObject(path.join(rawDir, "config.json"))["started_ts"]
+  if (typeof startedTs === "string") return startedTs
+  const stamp = RAW_DIR_STAMP.exec(rawDirName(rawDir))
+  if (stamp === null) return null
+  const [year, month, day, hour, minute, second] = stamp.slice(1)
+  return `${year}-${month}-${day}T${hour}:${minute}:${second}Z`
+}
+
+function rawDirName(rawDir: string): string {
+  return path.basename(path.normalize(rawDir))
 }
 
 function skillDiagnostic(plan: Plan, results: RunResult[]): JsonObject {

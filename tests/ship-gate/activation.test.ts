@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { checkLiveCheckouts } from '../../hooks/git-guard/git-guard.ts';
 import { steps } from '../../hooks/lib/hookkit/steps.ts';
 import { approvedFastForward } from '../../lib/evidence/activation.ts';
+import { isSealed, seal } from '../../lib/evidence/approver.ts';
 import { RegistryError, gatedRepos } from '../../lib/evidence/registry.ts';
 import { AUTO_MERGE_REGISTRY, KEEL_HOME, Sandbox } from './helpers.ts';
 import type { Repo } from './helpers.ts';
@@ -48,6 +49,44 @@ describe('ActivationTest', () => {
     assert.equal(approvedFastForward(f.repo.path, f.target), true);
     assert.equal(approvedFastForward(f.repo.path, 'main'), false);
     f.repo.write('dirty.txt', 'unreviewed\n');
+    assert.equal(approvedFastForward(f.repo.path, f.target), false);
+  });
+
+  test('activation_refusesAnApprovalWhoseSignatureWasStripped', (t) => {
+    const f = new ActivationFixture(t);
+    f.approveTarget();
+    assert.equal(approvedFastForward(f.repo.path, f.target), true);
+    f.repo.git('checkout', '--detach', f.target);
+    assert.equal(approvedFastForward(f.repo.path, f.target), true);
+    f.repo.git('checkout', '--detach', f.before);
+    const path = f.box.evidenceFiles('approval').at(-1)!;
+    const { signature, ...unsigned } = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(typeof signature, 'string');
+    writeFileSync(path, JSON.stringify(unsigned) + '\n');
+
+    assert.equal(approvedFastForward(f.repo.path, f.target), false);
+    const guard = spawnSync(process.execPath, [join(KEEL_HOME, 'hooks', 'git-guard', 'git-guard.ts')], {
+      input: JSON.stringify(f.box.bashPayload(f.repo, 'git merge --ff-only ' + f.target)), encoding: 'utf8',
+      env: { ...f.box.env, KEEL_HOME: f.repo.path },
+    });
+    assert.equal(guard.status, 2, guard.stderr);
+    assert.match(guard.stderr, /\[C-isolation\]/);
+    f.repo.git('checkout', '--detach', f.target);
+    assert.equal(approvedFastForward(f.repo.path, f.target), false);
+  });
+
+  test('activation_refusesASignedApprovalThatNamesAnotherRootOverTheSameChain', (t) => {
+    const f = new ActivationFixture(t);
+    f.approveTarget();
+    const path = f.box.evidenceFiles('approval').at(-1)!;
+    const { signature, ...approval } = JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(typeof signature, 'string');
+    const otherRoot = seal({ ...approval, root_run_id: 'rv-other-0001' });
+    assert.equal(isSealed(otherRoot), true);
+    writeFileSync(path, JSON.stringify(otherRoot) + '\n');
+
+    assert.equal(approvedFastForward(f.repo.path, f.target), false);
+    f.repo.git('checkout', '--detach', f.target);
     assert.equal(approvedFastForward(f.repo.path, f.target), false);
   });
 

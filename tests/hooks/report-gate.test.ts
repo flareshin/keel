@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
@@ -7,12 +8,18 @@ import {
 } from "./helpers.ts";
 import type { Fire, HookResult } from "./helpers.ts";
 import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts";
-import { evidenceMessage, hasEvidenceToken, REPORT_END, REPORT_START, withoutReportMarkers } from "../../hooks/report-gate/report-gate.ts";
+import { loadScaledMs } from "../load.ts";
+import { loggedSleeps, sleepLogEnv } from "../sleep-log.ts";
+import {
+  cliTimeoutSeconds, EVIDENCE_DEADLINE_SECONDS, evidenceMessage, hasEvidenceToken, REPORT_END, REPORT_START, withoutReportMarkers,
+} from "../../hooks/report-gate/report-gate.ts";
 
 const PASS_REPORT = "VERDICT: PASS\nNo findings. 3 files changed, 40 insertions(+).\n" + KEEL_EVIDENCE_LINE;
 const FRAMED_PASS_REPORT = `<<<KEEL-REPORT\n${PASS_REPORT}\nKEEL-REPORT>>>`;
 const UNPROVEN_REPORT = "Done. All good, VERDICT: PASS";
 const PROVEN_REPORT = "Done.\nRan 12 tests in 0.4s\nOK";
+const LATE_REPORT_MS = 400;
+const REREAD_WINDOW_MS = 1500;
 const CLI_RESPONSE = '{"evidence_id":"review-20261011T090000Z-1a2b3c4d","repo":"acme/app","paths":3}';
 
 type ToolUse = readonly [string, unknown];
@@ -37,11 +44,18 @@ function handback(report: string, options: { toolUses?: ToolUse[]; brief?: strin
   return sandbox.runHook(REPORT_GATE, { payload });
 }
 
-function stop(message: string | null, options: { toolUses?: ToolUse[]; stopHookActive?: boolean; agentTranscript?: string; agentType?: string } = {}): HookResult {
+function stop(message: string | null, options: { toolUses?: ToolUse[]; stopHookActive?: boolean; agentTranscript?: string; agentType?: string | null } = {}): HookResult {
   const path = options.agentTranscript ?? sandbox.agentTranscript(`[SCOPE] ${scope}\nDo the task.`, options.toolUses ?? []);
   const payload = subagentStop(sandbox.root, sandbox.mainTranscript(), path, message, options.stopHookActive ?? false);
-  if (options.agentType) payload["agent_type"] = options.agentType;
+  if (options.agentType === null) delete payload["agent_type"];
+  else if (options.agentType !== undefined) payload["agent_type"] = options.agentType;
   return sandbox.runHook(REPORT_GATE, { payload });
+}
+
+function logSleeps(): () => number[] {
+  const path = join(sandbox.root, "sleeps.log");
+  Object.assign(sandbox.env, sleepLogEnv(path));
+  return () => loggedSleeps(path);
 }
 
 function contractMisses(): Fire[] {
@@ -145,6 +159,23 @@ describe("HandbackEvidenceTest", () => {
 });
 
 describe("TurnStateFileTest", () => {
+  it("stop_passesAndWarns_whenStateFileIsCutShort", () => {
+    const state = join(sandbox.data, "state", "keel", "report-gate", `${SESSION_ID}-${AGENT_ID}.json`);
+    sandbox.write(state, '{"paths": [], "ev": fal');
+    const result = stop("Changed it.", { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.code, 0);
+    assert.equal(result.stdout, "");
+    const [fire] = assertFired(sandbox, "K2", "warn", "report-gate");
+    assert.equal(fire?.detail, "turn state unreadable; judged as handed back");
+  });
+
+  it("stop_logsNoWarning_whenStateFileSaysTheReportWasHandedBack", () => {
+    const state = join(sandbox.data, "state", "keel", "report-gate", `${SESSION_ID}-${AGENT_ID}.json`);
+    sandbox.write(state, '{"paths": [], "ev": false, "hb": true}');
+    assert.equal(stop("Changed it.", { toolUses: [editIn(scope, "a.py")] }).code, 0);
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.outcome === "warn"), []);
+  });
+
   it("handback_logsNoError_whenStateFileHoldsADictForPaths", () => {
     const state = join(sandbox.data, "state", "keel", "report-gate", `${SESSION_ID}-${AGENT_ID}.json`);
     sandbox.write(state, '{"paths": {"/old/a.py": 1, "/old/b.py": 2}, "ev": false, "hb": false}');
@@ -268,6 +299,22 @@ describe("HandbackReviewEvidenceTest", () => {
     });
   }
 
+  it("handback_warnsK1_whenTheWriteReviewAnswerNamesAFindingsError", () => {
+    const answer = '{"evidence_id":"review-20261011T090000Z-1a2b3c4d","repo":"acme/app","paths":3,"findings_error":"Error: EACCES"}';
+    sandbox.env["KEEL_CLI"] = sandbox.stub("keel-answer", { stdout: answer });
+    assert.equal(handback(PASS_REPORT.replace("VERDICT: PASS", "VERDICT: NEEDS_FIXES")).code, 0);
+    const fires = sandbox.fires().map((fire) => [fire.outcome, fire.detail]);
+    assert.deepEqual(fires.filter(([outcome]) => outcome === "warn"), [["warn", "findings log not written: Error: EACCES"]]);
+    assert.ok(fires.some(([outcome, detail]) => outcome === "record" && detail === "review evidence review-20261011T090000Z-1a2b3c4d"));
+  });
+
+  it("handback_firesNoWarn_whenTheWriteReviewAnswerLogsFindings", () => {
+    const answer = '{"evidence_id":"review-20261011T090000Z-1a2b3c4d","repo":"acme/app","paths":3,"findings":2}';
+    sandbox.env["KEEL_CLI"] = sandbox.stub("keel-answer", { stdout: answer });
+    assert.equal(handback(PASS_REPORT.replace("VERDICT: PASS", "VERDICT: NEEDS_FIXES")).code, 0);
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.outcome === "warn"), []);
+  });
+
   it("handback_sendsNeedsFixes_whenFirstLineIsVerdictNeedsFixes", () => {
     handback(PASS_REPORT.replace("VERDICT: PASS", "VERDICT: NEEDS_FIXES"));
     assert.equal(keelRequests()[0].verdict, "NEEDS_FIXES");
@@ -276,6 +323,12 @@ describe("HandbackReviewEvidenceTest", () => {
   it("handback_sendsOneRequestPerRepo_whenSeveralEvidenceLines", () => {
     handback(PASS_REPORT + "\n" + KEEL_EVIDENCE_LINE.replace("/work/app", "/work/lib"));
     assert.equal(sandbox.stubCalls("keel").length, 2);
+  });
+
+  it("handback_sendsTheReportWithEachRequest_withoutTheMarkerLines", () => {
+    const report = PASS_REPORT.replace("VERDICT: PASS", "VERDICT: NEEDS_FIXES") + "\n" + KEEL_EVIDENCE_LINE.replace("/work/app", "/work/lib");
+    handback(`<<<KEEL-REPORT\n${report}\nKEEL-REPORT>>>`);
+    assert.deepEqual(keelRequests().map((request) => request.report), [report, report]);
   });
 
   it("handback_writesNothing_whenVerdictIsNotFirstLine", () => {
@@ -416,6 +469,11 @@ describe("SubagentStopTest", () => {
     assert.equal(keelRequests()[0].source.via, "SubagentStop");
   });
 
+  it("stop_sendsTheReportWithTheRequest_withoutTheMarkerLines", () => {
+    stop(FRAMED_PASS_REPORT);
+    assert.equal(keelRequests()[0].report, PASS_REPORT);
+  });
+
   it("stop_writesEvidence_whenReporterEchoesTheMarkerLines", () => {
     stop(FRAMED_PASS_REPORT);
     const request = keelRequests()[0];
@@ -543,6 +601,101 @@ describe("SubagentStopTest", () => {
     assert.deepEqual(contractMisses(), []);
   });
 
+  it("stop_logsNoContractMiss_whenTheStructuredOutputReachesTheTranscriptAfterTheHookStarts", async () => {
+    const path = sandbox.agentTranscript(`[SCOPE] ${scope}\nDo the task.`, [editIn(scope, "a.py")]);
+    const payload = subagentStop(sandbox.root, sandbox.mainTranscript(), path, null, false);
+    payload["agent_type"] = "keel:auditor";
+    const started = Date.now();
+    const hook = spawn(process.execPath, [join(KEEL_HOME, REPORT_GATE)], { env: sandbox.env, cwd: sandbox.root });
+    const exited = new Promise<number | null>((resolve) => hook.on("close", resolve));
+    hook.stdin.end(JSON.stringify(payload));
+    await new Promise((resolve) => setTimeout(resolve, LATE_REPORT_MS));
+    appendToolUse(path, ["StructuredOutput", { x: 1 }]);
+    assert.equal(await exited, 0);
+    assert.ok(Date.now() - started < loadScaledMs(REREAD_WINDOW_MS), `took ${Date.now() - started} ms`);
+    assert.deepEqual(contractMisses(), []);
+  });
+
+  it("stop_waitsForALateReport_whenNeitherThePayloadNorTheTurnStateCarriesOne", () => {
+    const sleeps = logSleeps();
+    stop(null, { toolUses: [editIn(scope, "a.py")] });
+    assert.ok(sleeps().length > 0, "the hook never slept, so the sleep log cannot show a wait");
+  });
+
+  it("stop_returnsWithoutWaitingForALateReport_whenThePayloadCarriesTheMessage", () => {
+    const sleeps = logSleeps();
+    const result = stop("Changed it.", { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.json().decision, "block");
+    assert.deepEqual(sleeps(), []);
+  });
+
+  it("stop_returnsWithoutWaitingForALateReport_whenTheTurnStateRecordsAHandback", () => {
+    handback(PASS_REPORT);
+    const sleeps = logSleeps();
+    const result = stop(null, { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.code, 0);
+    assert.deepEqual(sleeps(), []);
+    assert.deepEqual(contractMisses(), []);
+  });
+
+  it("stop_logsNoWarnOrContractMiss_whenTheTranscriptEndsWithAHandbackTheTurnStateDoesNotRecord", () => {
+    const result = stop(null, { toolUses: [editIn(scope, "a.py"), ["SubagentHandback", { message: PROVEN_REPORT }]] });
+    assert.equal(result.stdout, "");
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.outcome === "warn"), []);
+    assert.deepEqual(contractMisses(), []);
+  });
+
+  it("stop_judgesThePayloadMessage_whenTheTranscriptEndsWithAHandbackTheTurnStateDoesNotRecord", () => {
+    const result = stop("Changed it.", { toolUses: [editIn(scope, "a.py"), ["SubagentHandback", { message: PROVEN_REPORT }]] });
+    assert.equal(result.json().decision, "block");
+  });
+
+  it("stop_judgesTheFinalText_whenTheAgentWroteItAfterAHandback", () => {
+    const path = sandbox.agentTranscript(`[SCOPE] ${scope}\nDo the task.`, [editIn(scope, "a.py"), ["SubagentHandback", { message: PROVEN_REPORT }]]);
+    const result = stop(null, { agentTranscript: withFinalText(path, "Changed it.") });
+    assert.equal(result.json().decision, "block");
+  });
+
+  it("stop_namesTheAgentAndItsLastToolInTheContractMiss_whenNoReportIsFound", () => {
+    stop(null, { toolUses: [editIn(scope, "a.py")] });
+    const detail = contractMisses()[0]?.detail ?? "";
+    assert.ok(detail.includes(`agent_id=${AGENT_ID}`), detail);
+    assert.ok(detail.includes("last_tool=Edit"), detail);
+  });
+
+  it("stop_namesTheAgentTypeAheadOfTheKeysInTheContractMiss_whenTheTranscriptWasNeverWritten", () => {
+    stop(null, { agentTranscript: join(sandbox.root, "missing.jsonl"), agentType: "session-recap" });
+    const detail = contractMisses()[0]?.detail ?? "";
+    assert.match(detail, /; agent_type=session-recap; last_tool=no transcript; keys=/);
+  });
+
+  it("stop_marksTheAgentTypeAbsentInTheContractMiss_whenThePayloadCarriesNone", () => {
+    stop(null, { toolUses: [editIn(scope, "a.py")], agentType: null });
+    const detail = contractMisses()[0]?.detail ?? "";
+    assert.match(detail, /; agent_type=-; last_tool=Edit; keys=/);
+  });
+
+  it("stop_warnsInsteadOfAContractMiss_whenAnUnnamedAgentStopsWithNoTranscriptAndNoMessage", () => {
+    for (const agentType of [null, ""]) {
+      sandbox.close();
+      sandbox = new HookSandbox();
+      const result = stop(null, { agentTranscript: join(sandbox.root, "missing.jsonl"), agentType });
+      assert.equal(result.stdout, "", String(agentType));
+      assert.deepEqual(contractMisses(), [], String(agentType));
+      const warns = assertFired(sandbox, "K2", "warn", "report-gate");
+      assert.deepEqual(warns.map((fire) => fire.detail), [`unnamed agent stopped with no transcript and no message; agent_id=${AGENT_ID}`], String(agentType));
+    }
+  });
+
+  it("stop_logsAContractMiss_whenAnUnnamedAgentWithNoTranscriptAlsoLacksItsAgentId", () => {
+    const path = join(sandbox.root, "missing.jsonl");
+    const payload = subagentStop(sandbox.root, sandbox.mainTranscript(), path, null, false);
+    delete payload["agent_type"];
+    delete payload["agent_id"];
+    sandbox.runHook(REPORT_GATE, { payload });
+    assert.match(contractMisses()[0]?.detail ?? "", /^contract-miss: cc_version=9\.9\.9; missing agent_id,last_assistant_message; /);
+  });
+
   it("stop_prefersThePayloadMessage_whenBothThePayloadAndTheTranscriptCarryFinalText", () => {
     const path = withFinalText(sandbox.agentTranscript(`[SCOPE] ${scope}\nDo the task.`, [editIn(scope, "a.py")]), PROVEN_REPORT);
     const result = stop("Changed it.", { agentTranscript: path });
@@ -626,3 +779,138 @@ function tooDeep(fields: string): string {
   const nesting = "[".repeat(MAX_JSON_DEPTH + 1) + "]".repeat(MAX_JSON_DEPTH + 1);
   return `{${fields}, "deep": ${nesting}}`;
 }
+
+describe("StructuredReportEvidenceTest", () => {
+  const UNPROVEN_JSON_REPORTS = [["an object", '{"status": "done", "verdict": "PASS"}'], ["an array", '["done", "PASS"]']] as const;
+
+  for (const [shape, report] of UNPROVEN_JSON_REPORTS) {
+    it(`handback_deniesWithK2_whenTheReportIsJsonAs${shape === "an object" ? "AnObject" : "AnArray"}WithNoEvidenceToken`, () => {
+      const result = handback(report, { toolUses: [editIn(scope, "a.py")] });
+      assert.equal(result.code, 2);
+      assert.ok(result.stderr.startsWith("[K2] report-gate: "), result.stderr);
+    });
+
+    it(`stop_blocksWithK2_whenTheReportIsJsonAs${shape === "an object" ? "AnObject" : "AnArray"}WithNoEvidenceToken`, () => {
+      const result = stop(report, { toolUses: [editIn(scope, "a.py")] });
+      assert.equal(result.json().decision, "block");
+      assert.ok(result.json().reason.startsWith("[K2] report-gate: "), result.json().reason);
+    });
+  }
+
+  it("handback_deniesWithK2_whenAJsonFindingNamesAFileButNoLine", () => {
+    const result = handback('[{"file": "src/a.py", "summary": "dead branch"}]', { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.code, 2);
+  });
+
+  it("handback_deniesWithK2_whenTheJsonReportIsAnEmptyArray", () => {
+    assert.equal(handback("[]", { toolUses: [editIn(scope, "a.py")] }).code, 2);
+  });
+
+  const UNUSABLE_FINDINGS = [
+    ["ALineOfZero", '[{"file": "src/a.py", "line": 0}]'],
+    ["ANegativeLine", '[{"file": "src/a.py", "line": -4}]'],
+    ["ALineWrittenAsText", '[{"file": "src/a.py", "line": "12"}]'],
+    ["AFractionalLine", '[{"file": "src/a.py", "line": 1.5}]'],
+    ["ABlankFile", '[{"file": "  ", "line": 12}]'],
+    ["AFileOfOnlyAByteOrderMark", '[{"file": "\\ufeff", "line": 12}]'],
+  ] as const;
+
+  for (const [flaw, report] of UNUSABLE_FINDINGS) {
+    it(`handback_deniesWithK2_whenTheOnlyJsonFindingHas${flaw}`, () => {
+      assert.equal(handback(report, { toolUses: [editIn(scope, "a.py")] }).code, 2);
+    });
+  }
+
+  it("handback_deniesWithK2_whenAJsonReportCarriesAVerdictAndTheAgentWroteNothing", () => {
+    const result = handback('{"verdict": "PASS"}');
+    assert.equal(result.code, 2);
+    assert.ok(result.stderr.startsWith("[K2] report-gate: "), result.stderr);
+  });
+
+  it("handback_passes_whenAJsonFindingHasABlankFileButAPathAndALine", () => {
+    assert.equal(handback('[{"file": "", "path": "src/a.py", "line": 3}]', { toolUses: [editIn(scope, "a.py")] }).code, 0);
+  });
+
+  it("handback_passesWithK2Pass_whenAJsonFindingCarriesAFileAndALineNumber", () => {
+    const result = handback('[{"file": "src/a.py", "line": 12, "summary": "dead branch"}]', { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.code, 0);
+    assert.ok(sandbox.fires().some((fire) => fire.rule_id === "K2" && fire.outcome === "pass"));
+  });
+
+  it("stop_passes_whenANestedJsonFindingCarriesAPathAndALineNumber", () => {
+    const result = stop('{"findings": [{"path": "src/a.py", "line": 3}]}', { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.stdout, "");
+  });
+
+  it("handback_passesWithK2Pass_whenAJsonReportCitesAFileAndLine", () => {
+    const result = handback('{"status": "done", "changed": "src/a.py:12"}', { toolUses: [editIn(scope, "a.py")] });
+    assert.equal(result.code, 0);
+    assert.ok(sandbox.fires().some((fire) => fire.rule_id === "K2" && fire.outcome === "pass"));
+  });
+});
+
+describe("EvidenceDeadlineTest", () => {
+  it("cliTimeoutSeconds_givesTheFullPerCallTimeout_whenTheHookHasJustStarted", () => {
+    assert.equal(cliTimeoutSeconds(0), 20);
+  });
+
+  it("cliTimeoutSeconds_givesOnlyWhatIsLeftOfTheSharedDeadline_whenEarlierCallsUsedPartOfIt", () => {
+    assert.equal(cliTimeoutSeconds(EVIDENCE_DEADLINE_SECONDS - 7), 7);
+  });
+
+  it("cliTimeoutSeconds_roundsDownToWholeSeconds_whenWhatIsLeftIsFractional", () => {
+    assert.equal(cliTimeoutSeconds(EVIDENCE_DEADLINE_SECONDS - 7.4), 7);
+  });
+
+  it("cliTimeoutSeconds_stillMakesTheCall_whenExactlyOneSecondOfTheDeadlineIsLeft", () => {
+    assert.equal(cliTimeoutSeconds(EVIDENCE_DEADLINE_SECONDS - 1), 1);
+  });
+
+  it("cliTimeoutSeconds_skipsTheCall_whenLessThanASecondOfTheDeadlineIsLeft", () => {
+    assert.equal(cliTimeoutSeconds(EVIDENCE_DEADLINE_SECONDS - 0.5), null);
+  });
+
+  it("cliTimeoutSeconds_skipsTheCall_whenTheDeadlineHasPassed", () => {
+    assert.equal(cliTimeoutSeconds(EVIDENCE_DEADLINE_SECONDS + 3), null);
+  });
+
+  it("handback_stopsCallingTheCli_whenHangingWriteReviewCallsUseUpTheSharedDeadline", () => {
+    sandbox.env["KEEL_CLI"] = sandbox.stub("keel", { stdout: CLI_RESPONSE, hangSeconds: 120 });
+    const lines = ["/work/app", "/work/lib", "/work/docs"].map((repo) => KEEL_EVIDENCE_LINE.replace("/work/app", repo));
+    const report = "VERDICT: PASS\nNo findings. 3 files changed, 40 insertions(+).\n" + lines.join("\n");
+
+    const result = handback(report);
+
+    assert.equal(result.code, 0);
+    assert.equal(sandbox.stubCalls("keel").length, 2);
+    assert.ok(sandbox.fires().some((fire) => fire.rule_id === "K1" && fire.outcome === "warn" && fire.detail?.includes("write-review skipped")));
+  });
+});
+
+describe("ScratchWriteReviewEvidenceTest", () => {
+  it("handback_writesEvidence_whenTheReviewerWroteItsNotesWithTheWriteToolUnderTmp", () => {
+    handback(PASS_REPORT, { toolUses: [["Write", { file_path: "/tmp/review-notes.md", content: "notes" }]] });
+    assert.equal(sandbox.stubCalls("keel").length, 1);
+  });
+
+  it("handback_refusesEvidence_whenTheWriteToolPathClimbsOutOfTmp", () => {
+    handback(PASS_REPORT, { toolUses: [["Write", { file_path: `/tmp/../${scope}/a.py`, content: "x" }]] });
+    assert.deepEqual(sandbox.stubCalls("keel"), []);
+  });
+
+  it("handback_refusesEvidence_whenABashRedirectClimbsOutOfTmp", () => {
+    handback(PASS_REPORT, { toolUses: [["Bash", { command: `echo x > /tmp/../${scope}/a.py` }]] });
+    assert.deepEqual(sandbox.stubCalls("keel"), []);
+  });
+
+  it("handback_refusesEvidence_whenTheWriteToolTargetIsEmptyAndTmpdirIsTheWorkingDirectory", () => {
+    sandbox.env["TMPDIR"] = ".";
+    handback(PASS_REPORT, { toolUses: [["Write", { file_path: "", content: "x" }]] });
+    assert.deepEqual(sandbox.stubCalls("keel"), []);
+  });
+
+  it("handback_refusesEvidence_whenTheReviewerEditedARepoFileBesidesItsScratchNotes", () => {
+    handback(PASS_REPORT, { toolUses: [["Write", { file_path: "/tmp/review-notes.md", content: "notes" }], editIn(scope, "a.py")] });
+    assert.deepEqual(sandbox.stubCalls("keel"), []);
+  });
+});

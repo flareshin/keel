@@ -12,9 +12,9 @@ import * as codexReview from '../../lib/evidence/codex_review.ts';
 import { onlyCommentDeletions } from '../../lib/evidence/comment_cleanup.ts';
 import { RegistryError, readTsv } from '../../lib/evidence/registry.ts';
 import * as store from '../../lib/evidence/store.ts';
-import { runCaptured } from '../../lib/evidence/subprocess.ts';
+import { runCaptured, runProcessGroup } from '../../lib/evidence/subprocess.ts';
 import { TimeoutExpired } from '../../measure/lib/measurekit/timeout.ts';
-import { recognize } from '../../lib/evidence/testrun.ts';
+import { recognize, recognizeFailures } from '../../lib/evidence/testrun.ts';
 import { Refused, Usage, isInputFailure } from '../../lib/evidence/writers.ts';
 import { LOGIC_WITH_TEST, Sandbox } from './helpers.ts';
 
@@ -257,6 +257,24 @@ describe('failure classification', () => {
   });
 });
 
+describe('a command word that cannot be encoded as UTF-8', () => {
+  const REPLACEMENT_BYTES = Buffer.from('a\u{fffd}b');
+
+  test('runCaptured passes an unpaired surrogate to the program as U+FFFD instead of refusing it', () => {
+    for (const lone of ['\ud800', '\udc80', '\udfff']) {
+      const completed = runCaptured(['printf', '%s', `a${lone}b`]);
+      assert.equal(completed.returncode, 0, JSON.stringify(lone));
+      assert.deepEqual(completed.stdout, REPLACEMENT_BYTES, JSON.stringify(lone));
+    }
+  });
+
+  test('runProcessGroup passes an unpaired surrogate to the program as U+FFFD instead of refusing it', async () => {
+    const completed = await runProcessGroup(['printf', '%s', 'a\ud800b']);
+    assert.equal(completed.returncode, 0);
+    assert.deepEqual(completed.stdout, REPLACEMENT_BYTES);
+  });
+});
+
 describe('deliberate differences on odd input in the evidence helpers', () => {
   test('a comment body with U+0085 is not prose, so its deletion no longer keeps review evidence', () => {
     const before = Buffer.from('// plain words\nconst x = 1;\n');
@@ -314,6 +332,50 @@ describe('Codex rollouts and runner output at their edges', () => {
     assert.deepEqual(recognize('\u2139 tests 5\n\u2139 suites 1\n\u2139 pass 5\n\u2139 fail 0\n'), [5, 'spec']);
   });
 
+  test('each runner summary reports its failing tests, and a zero, a TAP diagnostic or a glued word reports none', () => {
+    const cases: Array<[string, number]> = [
+      ['Tests run: 4, Failures: 1, Errors: 0\nTests run: 9, Failures: 2, Errors: 1\n', 3],
+      ['Tests run: 4, Failures: 1, Errors: 0\nTests run: 6, Failures: 0, Errors: 0\n', 1],
+      ['Ran 3 tests\n\nFAILED (failures=1, errors=2)\n', 3],
+      ['FAILED (errors=1, skipped=2)\n', 1],
+      ['FAILED (skipped=1, unexpected successes=1)\n', 1],
+      ['# pass 3\n# fail 2\n', 2],
+      ['\u2139 pass 5\n\u2139 fail 4\n', 4],
+      ['===== 2 failed, 5 passed in 0.12s =====\n', 2],
+      ['Tests:       1 failed, 9 passed, 10 total\n', 1],
+      ['      Tests  3 failed | 64 passed (67)\n', 3],
+      ['Tests run: 4, Failures: 0, Errors: 0\n# fail 0\n\u2139 fail 0\n', 0],
+      ['ok 1 - replays\n# parity: 3 failed silently\n# pass 1\n', 0],
+      ['x3 failed\n\u2139 fail 2x\nFAILED tests/a.py::b - boom\n', 0],
+    ];
+    for (const [output, expected] of cases) assert.equal(recognizeFailures(output), expected, output);
+  });
+
+  test('a failed test file reports a failure although every counted test passed, and a TAP diagnostic one does not', () => {
+    const cases: Array<[string, number]> = [
+      [' Test Files  1 failed | 3 passed (4)\n      Tests  40 passed (40)\n', 1],
+      ['Test Suites: 1 failed, 2 total\nTests:       9 passed, 9 total\n', 1],
+      [' Test Files  2 failed | 1 passed (3)\n      Tests  1 failed | 8 passed (9)\n', 2],
+      [' Test Files  1 failed | 3 passed (4)\n      Tests  3 failed | 37 passed (40)\n', 3],
+      [' Test Files  4 passed (4)\n      Tests  40 passed (40)\n', 0],
+      ['# Test Files 1 failed\n# pass 3\n', 0],
+    ];
+    for (const [output, expected] of cases) assert.equal(recognizeFailures(output), expected, output);
+  });
+
+  test('an application log line ending in N failed reports no failure, and a pytest summary beside a surefire one still reports its failures', () => {
+    const logLine = '13:32:04.186 WARN  [main] c.b.h.service.MaintenanceInvoiceFiling   : [invoice-store] record 15 failed\n';
+    const cases: Array<[string, number]> = [
+      [`${logLine}[INFO] Tests run: 277, Failures: 0, Errors: 0, Skipped: 0\n[INFO] BUILD SUCCESS\n`, 0],
+      [`${logLine}[ERROR] Tests run: 277, Failures: 2, Errors: 0, Skipped: 0\n[INFO] BUILD FAILURE\n`, 2],
+      ['[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0\n===== 3 failed in 0.20s =====\n', 3],
+      ['[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0\n Test Files  1 failed | 3 passed (4)\n', 1],
+      ['[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0\n# pass 3\n# fail 2\n', 2],
+      [logLine, 0],
+    ];
+    for (const [output, expected] of cases) assert.equal(recognizeFailures(output), expected, output);
+  });
+
   test('a TAP diagnostic line that says N passed is not counted as passing tests', () => {
     const output = 'ok 1 - replays\n# parity hook: 587 cases, 0 mismatches (196 passed silently)\n    # nested: 3 passed\n# pass 1\n';
     assert.deepEqual(recognize(output), [1, 'tap']);
@@ -321,5 +383,34 @@ describe('Codex rollouts and runner output at their edges', () => {
 
   test('a runner summary relayed under a BuildKit step prefix is still counted', () => {
     assert.deepEqual(recognize('#12 0.532 ===== 5 passed in 0.12s =====\n'), [5, 'passed']);
+  });
+
+  test('a jest or vitest summary under a task prefix is counted, and one in a TAP diagnostic or glued to a word is not', () => {
+    const cases: Array<[string, [number, number]]> = [
+      ['app:test:       Tests  1 failed | 2 passed (3)\n', [2, 1]],
+      ['#7 1.204 Tests:       1 failed, 3 passed, 4 total\n', [3, 1]],
+      ['# Tests  3 failed | 1 passed (4)\n', [0, 0]],
+      ['fooTests  3 failed | 1 passed (4)\n', [0, 0]],
+    ];
+    for (const [output, expected] of cases) assert.deepEqual([recognize(output)[0], recognizeFailures(output)], expected, output);
+  });
+
+  test('a pytest summary that reports an error reports it as a failure', () => {
+    assert.equal(recognizeFailures('========================== 2 passed, 1 error in 0.03s ==========================\n'), 1);
+    assert.equal(recognizeFailures('3 passed, 2 errors in 0.10s\n'), 2);
+  });
+
+  test('a pytest summary is read with a long-run duration, a several-word plugin tally or a task prefix, and not inside a TAP diagnostic or glued to a word', () => {
+    const cases: Array<[string, [number, number]]> = [
+      ['===== 1 failed, 2 passed in 65.32s (0:01:05) =====\n', [2, 1]],
+      ['================ 1 failed, 1 passed, 2 subtests failed in 0.03s ================\nTests:       2 passed, 2 total\n', [3, 3]],
+      ['===== 2 passed, 1 subtests passed in 0.03s =====\n', [3, 0]],
+      ['# ===== 3 failed in 0.20s =====\n', [0, 0]],
+      ['app-1  | 1 failed, 2 passed in 0.10s\n', [2, 1]],
+      ['app:test: 3 passed in 0.10s\n', [3, 0]],
+      ['x1 failed in 0.10s\n', [0, 0]],
+      ['# 1 failed in 0.10s\n', [0, 0]],
+    ];
+    for (const [output, expected] of cases) assert.deepEqual([recognize(output)[0], recognizeFailures(output)], expected, output);
   });
 });

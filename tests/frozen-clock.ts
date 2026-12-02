@@ -1,4 +1,4 @@
-import { pathToFileURL } from "node:url";
+import { withNodePreload } from "../lib/node-preload.ts";
 
 export const FROZEN_NOW_VARIABLE = "KEEL_TEST_FROZEN_NOW";
 
@@ -21,8 +21,6 @@ function freezeClockAt(moment: number): void {
   globalThis.Date = FrozenDate as DateConstructor;
 }
 
-export function frozenClockEnv(moment: string): Record<string, string> {
-  const preload = `--import=${pathToFileURL(import.meta.filename).href}`;
-  const inherited = process.env["NODE_OPTIONS"];
-  return { [FROZEN_NOW_VARIABLE]: moment, NODE_OPTIONS: inherited ? `${inherited} ${preload}` : preload };
+export function frozenClockEnv(moment: string, inheritedNodeOptions?: string): Record<string, string> {
+  return withNodePreload(new URL(import.meta.url), { [FROZEN_NOW_VARIABLE]: moment }, inheritedNodeOptions);
 }

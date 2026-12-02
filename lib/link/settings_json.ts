@@ -20,6 +20,7 @@ export const PRE_KEEL_BACKUP = "pre_keel_settings_backup"
 export const PRE_KEEL_CLAUDE_MD = "pre_keel_claude_md_backup"
 export const RESTORE_OP = "restore-settings"
 export const MODE_KEY = "mode"
+export const KEEL_PLUGIN_ID = "keel@keel"
 
 const PRIVATE_FILE_MODE = 0o600
 const PRIVATE_DIR_MODE = 0o700
@@ -42,6 +43,10 @@ interface Member {
   readonly valueStart: number
   readonly valueEnd: number
   readonly indent: string
+}
+
+export function keelPluginSetting(values: JsonObject): JsonValue | undefined {
+  return member(objectMember(values, "enabledPlugins"), KEEL_PLUGIN_ID)
 }
 
 export function settingsPath(paths: KeelPaths): string {
@@ -115,9 +120,18 @@ export function restorePreKeelSettings(paths: KeelPaths): JsonObject | null {
 }
 
 export function changedSinceLastWrite(paths: KeelPaths, live: LiveSettings): string[] {
-  const recordedDigests = member(readLinkState(paths), "settings_owned_sha256")
-  const recorded = recordedDigests === undefined ? {} : asLinkStateObject(recordedDigests, "settings_owned_sha256")
+  const recorded = recordedOwnedDigests(paths)
   return Object.keys(recorded).filter((key) => digest(member(live.values, key)) !== recorded[key]).sort()
+}
+
+export function keysStillAsLastWritten(paths: KeelPaths, merged: JsonObject): string[] {
+  const recorded = recordedOwnedDigests(paths)
+  return Object.keys(recorded).filter((key) => digest(member(merged, key)) === recorded[key]).sort()
+}
+
+function recordedOwnedDigests(paths: KeelPaths): JsonObject {
+  const recordedDigests = member(readLinkState(paths), "settings_owned_sha256")
+  return recordedDigests === undefined ? {} : asLinkStateObject(recordedDigests, "settings_owned_sha256")
 }
 
 export function recordLastWrite(paths: KeelPaths, mode: LinkMode, merged: JsonObject, backupPath: string | null, claudeMdBackup: string | null): void {
@@ -267,10 +281,13 @@ function droppedEnv(live: JsonObject, merged: JsonObject): string[] {
   return [...removed, ...changed]
 }
 
+export function hooksMissingFrom(settings: JsonObject, wanted: JsonObject): Registration[] {
+  const present = new Set(iterHookEntries(member(settings, "hooks")).map(hookIdentity))
+  return iterHookEntries(member(wanted, "hooks")).filter((entry) => !present.has(hookIdentity(entry)))
+}
+
 function droppedHooks(live: JsonObject, merged: JsonObject): string[] {
-  const kept = new Set(iterHookEntries(member(merged, "hooks")).map(hookIdentity))
-  const dropped = iterHookEntries(member(live, "hooks")).filter((entry) => !kept.has(hookIdentity(entry))).map(hookLabel)
-  return [...new Set(dropped)]
+  return [...new Set(hooksMissingFrom(merged, live).map(hookLabel))]
 }
 
 function hookIdentity(entry: Registration): string {

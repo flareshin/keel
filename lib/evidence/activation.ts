@@ -36,7 +36,7 @@ export function approvedFastForward(repo: string, target: unknown): boolean {
 }
 
 function approvalNamesTarget(chain: Chain, key: string, target: string): boolean {
-  const proof = verify.boundEvidence('approval', chain.rootRunId, key, chain.head.evidence_id);
+  const proof = verify.boundApproval(chain, key);
   return proof !== null && (proof['commits'] ?? {})[key] === target;
 }
 

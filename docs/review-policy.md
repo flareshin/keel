@@ -22,7 +22,10 @@ source audit with medium or high findings gets separate verification of those
 findings together. That verifier checks the cited evidence, reproduction and
 relevant callers; it does not repeat the full audit. Every medium or high finding
 needs an individual evidenced decision. Missing, duplicate or unavailable
-decisions cannot establish a clean result.
+decisions cannot establish a clean result for a finding that could block this
+review (blocking impact plus a repro). In the Claude workflow one that could
+not, such as a medium in a fix delta, is listed non-blocking and `not verified`;
+the Codex importer still needs a decision for every finding.
 
 A trivial diff is a root review (no `since`) whose `git diff --shortstat`
 from the review base shows at most 2 files and at most 10 changed lines
@@ -57,6 +60,14 @@ can observe it, and fix or note each consumer outside the diff. Pass the output
 verbatim as the lens-review `precheck` argument. lens-review refuses a single-repo
 root review without it when the diff changes three or more non-test TS/JS sources
 in a repo with tests `keel precheck run` can run (`keel precheck required` decides).
+The precheck runs only node:test files at keel's paths (`tests/**/*.test.ts`,
+`codex/tests/*.test.ts`, `tests/workflows/*.test.mjs`). A repo with none of them,
+such as a vitest, jest or Maven/Gradle JUnit repo, gets no mutation census:
+`keel precheck run` refuses with the reason and records the refusal in
+`keel-precheck.jsonl`, and `keel precheck required` adds the reason as
+`unsupported`, which lens-review reports as `Precheck: unsupported: …`. Quote that
+refusal or line in place of a census; neither counts as prechecked in the
+C-precheck metric, and neither does a run whose baseline found no test to run.
 `keel precheck run` first runs `tsc --noEmit` when the repo has a `tsconfig.json`
 and refuses with tsc's first lines on a type error; after the census it appends
 the writing-readable-code rule-checks lines (`rule-checks signal …`, and the summary as
@@ -102,16 +113,16 @@ Choose each run by what changed since the last passing run:
   `keel test -- node --test <files>`.
 - A smoke-only change (paths the overlay's risk rules class smoke-only, or a repo
   whose gate is smoke) needs no test run; the gate asks for smoke evidence
-  instead. A light change (in keel: `docs/*`, `settings/*` and every `*.md`,
-  including skills and PRINCIPLES.md) still needs one passing run on its tree in
-  a repo whose tests are required: run the tests that read the changed files, or
-  the smallest test file that runs when no test reads them.
+  instead. Every other change, docs, settings and `*.md` included, is standard
+  at least: it needs one passing run on its tree, and a test path in the same
+  range or the reviewer's `no_test_reason` in KEEL-EVIDENCE. For a docs-only
+  change, run the tests that read the changed files, or the smallest test file
+  that runs when no test reads them, and ask the reviewer to state the reason.
 - Run `keel test --affected --with-replays` once per candidate when the
   change touches code a hook runs: `hooks/**`, `lib/**`, `measure/lib/**`,
   `measure/boundary*`, `codex/hooks/**`, `codex/lib/**`,
   `skills/writing-readable-code/scripts/**`, `githooks/**` or
-  `settings/core.json`. This list overrides the light rule for the paths it
-  names. The run adds every recorded parity and cross-implementation replay
+  `settings/core.json`. The run adds every recorded parity and cross-implementation replay
   (`REPLAY_TESTS` in `lib/precheck/affected.ts`) to the tests the change
   reaches; every failed full suite on record failed in one of those replays.
   Start it in the background when you request the root review, not before:
@@ -170,10 +181,22 @@ Do not restart the entire review merely because a small fix was made.
 In a Claude fix delta (a `since` review that carries `priorFindings`), only
 impact high is merge-blocking. A prior finding the fix leaves unresolved comes
 back at impact high and still blocks; a new medium finding is listed as
-non-blocking and goes to the Worklog as a follow-up. Each delta finds fresh
-mediums, so letting them block kept chains running for many rounds. A root
-review and a delta after a PASS keep high and medium blocking. The Codex
+non-blocking and is recorded as a follow-up in the report. Each delta finds
+fresh mediums, so letting them block kept chains running for many rounds. A
+root review and a delta after a PASS keep high and medium blocking. The Codex
 protocol keeps its existing blocking rule.
+
+The bar is checked where the evidence is written, not taken from the caller. A
+fix delta's `KEEL-EVIDENCE` carries `fix_delta: true`, and `keel evidence
+write-review` refuses it unless the review at its `since` tree is NEEDS_FIXES.
+A lens-review delta whose `since` review is NEEDS_FIXES must carry the flag, so
+a fix cannot skip its prior findings by running as a plain delta. The flag is per
+run and the check per repo, so a multi-repo delta whose repos' `since` reviews
+differ in verdict runs as two deltas under the same `rootRunId`, one per side.
+The refusal reaches the author only as a K1 warn in the fires log: the chain
+head stays at the parent, which `keel evidence check` shows. The check
+covers the precondition only: the `priorFindings` text is still the caller's,
+and new code that rides inside a real fix delta is judged at the high-only bar.
 
 A prior finding is resolved only when its defect is fixed. A fix that makes the
 finding stop applying by deleting, hiding, renaming or exempting the flagged
@@ -217,7 +240,7 @@ protocol records no origin, so its findings keep the existing blocking rule.
 
 Codex uses the version 2 protocol in [codex-review.md](codex-review.md).
 It records the completed native audit and verifier sessions. Old-format records
-are read-only until their valid references expire; old registration is removed.
+are refused; old registration is removed.
 
 Agent-call counts demonstrate batching, not token or latency savings. Measure
 actual usage before claiming a reduction in tokens or elapsed time.
@@ -249,7 +272,7 @@ The CLI pins the candidate without an agent; review reads the pinned Git objects
 
 Claude audit and verification use `opus`. Their effort follows the change's risk
 tier, which `keel review prepare` reports as `risk_class` from the repo's gated
-row and risk rules (the heaviest across repos): `medium` for smoke-only, light
+row and risk rules (the heaviest across repos): `medium` for smoke-only
 and standard, `low` for a trivial diff (above), `high` for heavy and `high`
 when any repo has no gated row or no tier was prepared. A caller `effort`
 overrides the tier. Measured on two

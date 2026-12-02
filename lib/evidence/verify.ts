@@ -1,4 +1,5 @@
-import { compareCodePoints } from '../../measure/lib/measurekit/json.ts';
+import { compareCodePoints, isJsonObject, stringifySorted } from '../../measure/lib/measurekit/json.ts';
+import * as approver from './approver.ts';
 import { buildChains } from './chain.ts';
 import type { Chain } from './chain.ts';
 import * as codexReview from './codex_review.ts';
@@ -7,7 +8,7 @@ import * as gitcmd from './gitcmd.ts';
 import type { PathEntry } from './gitcmd.ts';
 import * as registry from './registry.ts';
 import type { GatedRepo } from './registry.ts';
-import { LIGHT, SMOKE_ONLY, classify, hasTestPath, logicPaths } from './risk.ts';
+import { SMOKE_ONLY, classify, hasTestPath, logicPaths } from './risk.ts';
 import type { Risk } from './risk.ts';
 import * as store from './store.ts';
 import { isBlankEitherWay } from './text.ts';
@@ -18,6 +19,9 @@ import { NO_TEST_REASON } from './writers.ts';
 export const K1 = 'K1';
 export const K3 = 'K3';
 export const RISK = 'risk';
+export const F_IRREVERSIBLE = 'F-irreversible';
+const MIN_TREES_WORTH_ONE_QUERY = 2;
+const MAX_PROBED_PATHS = 32;
 const PASS = 'PASS';
 const LENS_REVIEW = 'lens-review';
 const GATE_SMOKE = 'smoke';
@@ -163,6 +167,13 @@ export function boundEvidence(kind: string, rootRunId: string, repoKey: string, 
     .find((evidence) => evidence['root_run_id'] === rootRunId && evidence['heads'][repoKey] === headId) ?? null;
 }
 
+export function boundApproval(chain: Chain, repoKey: string): Evidence | null {
+  const digests = stringifySorted(approver.chainDigests(chain));
+  return store.load(writers.APPROVAL_KIND).reverse().find((evidence) =>
+    evidence['root_run_id'] === chain.rootRunId && isJsonObject(evidence['chains']) && stringifySorted(evidence['chains'][repoKey]) === digests
+    && approver.isSealed(evidence)) ?? null;
+}
+
 function resolveReviews(outgoing: Outgoing, entries: PathEntry[]): [Chain | null, string[], Reason[]] {
   const chains = buildChains(store.loadReviews(outgoing.repoKey));
   const [chain, reasons] = bestChain(outgoing, entries, chains);
@@ -227,6 +238,7 @@ function* approvedPredecessors(outgoing: Outgoing, boundary: string, chains: Cha
 
 function stackableChains(outgoing: Outgoing, chains: Chain[]): Chain[] {
   const approved = { ...outgoing, needsApproval: true };
+  gitcmd.preloadAncestorsOf(outgoing.repoRoot, outgoing.head, reviewBases(chains));
   return chains.filter((chain) => gitcmd.isAncestor(outgoing.repoRoot, chain.root.review_base, outgoing.head)
     && chainLevelReasons(approved, chain).length === 0);
 }
@@ -278,6 +290,8 @@ function reviewsEveryPath(chain: Chain, entries: PathEntry[]): boolean {
 
 function* consecutivePredecessors(outgoing: Outgoing, boundary: string, chains: Chain[]): Generator<Predecessor> {
   const tree = gitcmd.treeOfCommit(outgoing.repoRoot, boundary);
+  gitcmd.preloadDescendantsOf(outgoing.repoRoot, outgoing.mergeBase, reviewBases(chains));
+  gitcmd.preloadAncestorsOf(outgoing.repoRoot, boundary, reviewBases(chains));
   for (const [base, basedChains] of byReviewBase(chains)) {
     if (base === boundary) continue;
     if (!gitcmd.isAncestor(outgoing.repoRoot, outgoing.mergeBase, base)) continue;
@@ -293,6 +307,10 @@ function* consecutivePredecessors(outgoing: Outgoing, boundary: string, chains: 
   }
 }
 
+function reviewBases(chains: Chain[]): string[] {
+  return chains.map((chain) => chain.root.review_base);
+}
+
 function byReviewBase(chains: Chain[]): Map<string, Chain[]> {
   const grouped = new Map<string, Chain[]>();
   for (const chain of chains) {
@@ -303,14 +321,30 @@ function byReviewBase(chains: Chain[]): Map<string, Chain[]> {
 }
 
 function bestChain(outgoing: Outgoing, entries: PathEntry[], chains: Chain[]): [Chain | null, Reason[]] {
-  if (chains.length === 0) {
+  const relevant = chains.filter((chain) => reviewsAnyOutgoingPath(chain, entries));
+  if (relevant.length === 0) {
     return [null, [{ ruleId: K1, text: `no review evidence for ${outgoing.repoKey}: run lens-review on this change` }]];
   }
-  const judged = chains.map((chain): [Chain, Reason[]] => [chain, chainReasons(outgoing, chain, entries)]);
+  gitcmd.preloadAncestorsOf(outgoing.repoRoot, outgoing.mergeBase, reviewBases(relevant));
+  const judged = relevant.map((chain): [Chain, Reason[]] => [chain, chainReasons(outgoing, chain, entries)]);
   const clean = judged.find(([, reasons]) => reasons.length === 0);
   if (clean) return [clean[0], []];
-  const best = judged.find(([chain]) => coverageReasons(chain, entries, outgoing.repoRoot).length === 0) ?? judged[0]!;
-  return best;
+  const covering = judged.find(([chain]) => coverageReasons(chain, entries, outgoing.repoRoot).length === 0);
+  return covering ?? mostReviewed(judged, entries);
+}
+
+function reviewsAnyOutgoingPath(chain: Chain, entries: PathEntry[]): boolean {
+  const reviewable = entries.filter((entry) => !gitcmd.isGitlink(entry));
+  return reviewable.length === 0 || reviewable.some((entry) => chain.reviewed.has(entry.path));
+}
+
+function reviewedPathCount(chain: Chain, entries: PathEntry[]): number {
+  return entries.filter((entry) => chain.reviewed.has(entry.path)).length;
+}
+
+function mostReviewed(judged: Array<[Chain, Reason[]]>, entries: PathEntry[]): [Chain, Reason[]] {
+  return judged.reduce((best, candidate) =>
+    reviewedPathCount(candidate[0], entries) > reviewedPathCount(best[0], entries) ? candidate : best);
 }
 
 function chainReasons(outgoing: Outgoing, chain: Chain, entries: PathEntry[]): Reason[] {
@@ -390,7 +424,7 @@ function failureText(error: unknown): string {
 function approvalReasons(outgoing: Outgoing, chain: Chain): Reason[] {
   const headId = chain.head.evidence_id;
   if (outgoing.promote || !outgoing.needsApproval || registry.mergesWithoutApproval(outgoing.row)) return [];
-  if (boundEvidence('approval', chain.rootRunId, outgoing.repoKey, headId)) return [];
+  if (boundApproval(chain, outgoing.repoKey)) return [];
   return [{ ruleId: K1, text: `no approval bound to chain head ${headId}: run \`keel approve ${chain.rootRunId}\`` }];
 }
 
@@ -403,7 +437,8 @@ function promoteReasons(outgoing: Outgoing, uncovered: boolean): Reason[] {
         + `--repo ${outgoing.repoRoot} --base ${outgoing.mergeBase} --head ${outgoing.head}\` lists them`,
     });
   }
-  const approved = store.load('promote', outgoing.repoKey).some((evidence) => evidence['head'] === outgoing.head);
+  const approved = store.load('promote', outgoing.repoKey)
+    .some((evidence) => evidence['repo'] === outgoing.repoKey && evidence['head'] === outgoing.head && approver.isSealed(evidence));
   if (!approved && !registry.mergesWithoutApproval(outgoing.row)) {
     reasons.push({ ruleId: K1, text: `no promote approval for ${outgoing.head}: run \`keel approve --promote ${outgoing.repoKey} ${outgoing.head}\`` });
   }
@@ -411,7 +446,6 @@ function promoteReasons(outgoing: Outgoing, uncovered: boolean): Reason[] {
 }
 
 function testReasons(outgoing: Outgoing, entries: PathEntry[], risk: Risk): Reason[] {
-  if (risk.riskClass === LIGHT && !registry.testsRequired(outgoing.row)) return [];
   if (!registry.testsRequired(outgoing.row)) {
     return [{ ruleId: K3, text: `add test infrastructure first: ${outgoing.repoKey} has tests=none and the change is ${risk.riskClass}` }];
   }
@@ -454,7 +488,27 @@ function noTestReason(chain: Chain | null): string | null {
 }
 
 function coveredBy(kind: string, outgoing: Outgoing, entries: PathEntry[]): boolean {
-  return store.load(kind, outgoing.repoKey).reverse().some((evidence) => covers(outgoing.repoRoot, evidence['tree'], entries));
+  const trees: string[] = store.load(kind, outgoing.repoKey).reverse().map((evidence) => evidence['tree']);
+  return treesThatMayCover(outgoing.repoRoot, trees, entries).some((tree) => covers(outgoing.repoRoot, tree, entries));
+}
+
+function treesThatMayCover(repoRoot: string, trees: string[], entries: PathEntry[]): string[] {
+  const probed = entries.filter((entry) => !gitcmd.isGitlink(entry) && gitcmd.isPlainPath(entry.path)).slice(0, MAX_PROBED_PATHS);
+  const probedTrees = [...new Set(trees)].filter(gitcmd.isObjectId);
+  if (probedTrees.length < MIN_TREES_WORTH_ONE_QUERY || probed.length === 0) return trees;
+  const current = currentObjects(repoRoot, probed);
+  const held = gitcmd.sizedObjectsAt(repoRoot, probedTrees.flatMap((tree) => probed.map((entry): [string, string] => [tree, entry.path])));
+  if (current === null || held === null) return trees;
+  const cannotCover = new Set(probedTrees.filter((_, treeIndex) => !probed.every((entry, entryIndex) =>
+    commentCleanup.couldMatchContent(entry.path, held[treeIndex * probed.length + entryIndex]!, current[entryIndex]!))));
+  return trees.filter((tree) => !cannotCover.has(tree));
+}
+
+function currentObjects(repoRoot: string, entries: PathEntry[]): Array<gitcmd.SizedObject | null> | null {
+  const kept = entries.filter((entry) => !gitcmd.isDeleted(entry));
+  const sized = gitcmd.sizedObjectsNamed(repoRoot, kept.map((entry) => entry.blob!));
+  if (sized === null || sized.includes(null)) return null;
+  return entries.map((entry) => (gitcmd.isDeleted(entry) ? null : sized[kept.indexOf(entry)]!));
 }
 
 function smokeReasons(outgoing: Outgoing, entries: PathEntry[]): Reason[] {
@@ -466,4 +520,28 @@ function shown(items: string[]): string {
   let text = items.slice(0, PATHS_SHOWN).join(', ');
   if (items.length > PATHS_SHOWN) text += `, +${items.length - PATHS_SHOWN} more`;
   return text;
+}
+
+export function productionDeleteReason(production: string): Reason {
+  return {
+    ruleId: F_IRREVERSIBLE,
+    text: `this push deletes ${production}, and production is never deleted by a push; review and test evidence cannot lift this. `
+      + `Delete it on the hosting service yourself if that is really meant`,
+  };
+}
+
+export function baseDeleteReason(base: string): Reason {
+  return {
+    ruleId: F_IRREVERSIBLE,
+    text: `this push deletes ${base}, the integration base, which is never deleted by a push; review and test evidence cannot lift this. `
+      + `Delete it on the hosting service yourself if that is really meant`,
+  };
+}
+
+export function productionPushReason(production: string): Reason {
+  return {
+    ruleId: F_IRREVERSIBLE,
+    text: `this push may land on ${production}, and production is reached only by merging a pull request (\`gh pr merge\`), never by a push; `
+      + `review and test evidence cannot lift this. Push a feature branch with its destination named (\`git push origin <branch>:<branch>\`) and open a PR into ${production}`,
+  };
 }

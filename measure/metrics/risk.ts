@@ -1,9 +1,11 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { stateDir } from "../../lib/evidence/env.ts"
+import { GITLINK_MODE, stateDir } from "../../lib/evidence/env.ts"
 import { writeTextAtomic } from "../../lib/link/atomic.ts"
+import { GitError as EvidenceGitError, treeEntry } from "../../lib/evidence/gitcmd.ts"
 import * as store from "../../lib/evidence/store.ts"
+import { EvidenceError, EvidenceTooDeepError } from "../../lib/evidence/store.ts"
 import * as env from "../lib/measurekit/env.ts"
 import { addDays } from "../lib/measurekit/dates.ts"
 import { dateOption, parseCommandLine, printJson, runMain, stringOption, EXIT_OK } from "../lib/measurekit/cli.ts"
@@ -12,13 +14,13 @@ import { readJsonl } from "../lib/measurekit/datafiles.ts"
 import { FIRES_LOG } from "../lib/measurekit/fireslog.ts"
 import { GitError, gitSucceeds, runGitOrThrow } from "../lib/measurekit/gitutil.ts"
 import { compareCodePoints, isJsonObject, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
-import type { JsonObject } from "../lib/measurekit/json.ts"
-import { isCountedFire, isWithinWindow } from "../lib/measurekit/metrics.ts"
+import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
+import { collectMetricItems, defectRunnerNames, isCountedFire, isWithinWindow, MetricError, runNamedRunnersConcurrently } from "../lib/measurekit/metrics.ts"
 
 const COMMAND: CommandSpec = {
   prog: "measure/metrics/risk",
   usage: "measure/metrics/risk --since YYYY-MM-DD",
-  description: "Report the DESIGN 6.1 risk pilot inputs per class: ships, rework, review-to-approval time; name each input it cannot compute.",
+  description: "Report the DESIGN 6.1 risk pilot inputs per class: ships, escaped defects from the overlay defects-* runners, rework, review-to-approval time; name each input it cannot compute and list each defect it cannot trace to a ship.",
   argumentHelp: [["--since YYYY-MM-DD", "window start"]],
   options: { since: { type: "string" } },
 }
@@ -33,10 +35,18 @@ const ORIGIN_BRANCH_PREFIX = "refs/remotes/origin/"
 const MS_PER_MINUTE = 60_000
 const PERCENT = 100
 const ESCAPED_DEFECTS_NO_SOURCE = "no source"
+const FULL_SHA = /^[0-9a-f]{40}$/
 const BASELINE_DEFERRED = "deferred"
 const REWORK_CACHE_FILE = path.join("metrics", "risk-rework.json")
+const REWORK_CACHE_VERSION = 2
 const PRIVATE_FILE_MODE = 0o600
 const UNREADABLE_CACHE_CODES = new Set(["EACCES", "EISDIR"])
+const OBJECT_NAME = /^[0-9a-f]+$/
+
+interface DiffStat {
+  files: number
+  lines: number
+}
 
 interface Ship {
   repo: string
@@ -44,6 +54,7 @@ interface Ship {
   rootRunId: string | null
   riskClass: string
   shippedAt: string
+  diffStat: DiffStat | null
 }
 
 type Rework =
@@ -53,6 +64,23 @@ type Rework =
 
 type DecidedRework = Extract<Rework, { state: "decided" }>
 
+interface Defect {
+  repo: string
+  commit: string
+  ts: string
+  kind: string
+  offending: string[]
+  tracedBy: string
+}
+
+interface DefectSources {
+  statuses: Record<string, JsonObject>
+  defects: Defect[]
+  hasUsableSource: boolean
+}
+
+type DefectTrace = { defect: Defect; ship: Ship } | { defect: Defect; reason: string }
+
 interface ReviewRecord {
   evidenceId: string
   repo: string
@@ -60,28 +88,55 @@ interface ReviewRecord {
   repoRoot: string | null
 }
 
-function main(argv: string[]): number {
+interface EvidenceRead {
+  readable: JsonObject[]
+  unreadable: number
+}
+
+interface DefaultBranchFetches {
+  tipMs: number
+  originFetchLine: string | null
+  fetchHeads: { mtimeMs: number; lines: string[] }[]
+}
+
+type ShipBase = { base: string } | { reason: string }
+
+interface CommitGraph {
+  parents: Map<string, string[]>
+  generation: Map<string, number>
+}
+
+async function main(argv: string[]): Promise<number> {
   const since = dateOption(COMMAND, "--since", stringOption(parseCommandLine(COMMAND, argv), "since")) ?? "0000-00-00"
   const allShips = shipsSince("0000-00-00")
   const ships = allShips.filter((ship) => isWithinWindow({ ts: ship.shippedAt }, since))
-  const reviews = reviewRecords()
-  const firstApprovals = firstApprovalByRootRun()
+  const reviewEvidence = readEvidence("review")
+  const approvalEvidence = readEvidence("approval")
+  const reviews = reviewRecords(reviewEvidence.readable)
+  const firstApprovals = firstApprovalByRootRun(approvalEvidence.readable)
   const now = new Date()
   const cache = readReworkCache()
-  const cachedShips = cache.size
+  const defectSources = await readDefectSources(since)
+  locateShipHeads(allShips, defectSources.defects, reviews)
+  const traces = defectSources.defects.map((defect) => traceDefect(defect, allShips))
   const items = classesPresent(ships).map((riskClass) => {
     const classShips = ships.filter((ship) => ship.riskClass === riskClass)
     return {
       class: riskClass,
       ships: classShips.length,
-      escaped_defects: ESCAPED_DEFECTS_NO_SOURCE,
-      rework: summarizeRework(classShips.map((ship) => cachedRework(ship, cache, () => reworkOf(ship, allShips, reviews, now)))),
+      escaped_defects: defectSources.hasUsableSource ? escapedDefectsOf(classShips, traces) : ESCAPED_DEFECTS_NO_SOURCE,
+      rework: summarizeRework(classShips.map((ship) => cachedRework(ship, cache, () => reworkOf(ship, allShips, now)))),
       review_to_approval: summarizeApprovalWait(classShips, reviews, firstApprovals),
       baseline: BASELINE_DEFERRED,
     }
   })
-  if (cache.size > cachedShips) writeReworkCache(cache)
-  printJson({ count: ships.filter((ship) => ship.riskClass !== UNCLASSIFIED).length, items })
+  printJson({
+    count: ships.filter((ship) => ship.riskClass !== UNCLASSIFIED).length,
+    items,
+    defect_sources: defectSources.statuses,
+    untraced_defects: untracedDefectsOf(traces),
+    unreadable_evidence: reviewEvidence.unreadable + approvalEvidence.unreadable,
+  })
   return EXIT_OK
 }
 
@@ -101,9 +156,79 @@ function shipsSince(since: string): Ship[] {
       rootRunId: typeof record["root_run_id"] === "string" ? record["root_run_id"] : null,
       riskClass: typeof record["risk"] === "string" ? record["risk"] : UNCLASSIFIED,
       shippedAt: record["ts"] as string,
+      diffStat: Number.isInteger(record["files"]) && Number.isInteger(record["lines"]) ? { files: record["files"] as number, lines: record["lines"] as number } : null,
     })
   }
   return [...ships.values()]
+}
+
+async function readDefectSources(since: string): Promise<DefectSources> {
+  const statuses: Record<string, JsonObject> = {}
+  const defects = new Map<string, Defect>()
+  const names = defectRunnerNames(env.overlayDir())
+  const finished = await runNamedRunnersConcurrently(names, since)
+  for (const name of names) {
+    try {
+      const [, rawItems] = collectMetricItems("run:" + name, since, finished)
+      const parsed = rawItems.map((item) => parseDefect(name, item))
+      for (const defect of parsed) {
+        const key = shipKey(defect.repo, defect.commit)
+        if (!defects.has(key)) defects.set(key, defect)
+      }
+      statuses[name] = { count: parsed.length }
+    } catch (error) {
+      if (!(error instanceof MetricError)) throw error
+      statuses[name] = { error: error.message }
+    }
+  }
+  const hasUsableSource = Object.values(statuses).some((status) => !("error" in status))
+  return { statuses, defects: [...defects.values()], hasUsableSource }
+}
+
+function parseDefect(runner: string, item: JsonValue): Defect {
+  const offending = isJsonObject(item) ? item["offending"] : undefined
+  if (
+    !isJsonObject(item) || typeof item["repo"] !== "string" || typeof item["commit"] !== "string" || !FULL_SHA.test(item["commit"])
+    || typeof item["ts"] !== "string" || typeof item["kind"] !== "string" || typeof item["traced_by"] !== "string"
+    || !Array.isArray(offending) || !offending.every((sha) => typeof sha === "string" && FULL_SHA.test(sha))
+  ) {
+    throw new MetricError(`runner ${runner} printed an item that is not {repo, commit, ts, kind, offending, traced_by} with full shas`)
+  }
+  return { repo: item["repo"], commit: item["commit"], ts: item["ts"], kind: item["kind"], offending: offending as string[], tracedBy: item["traced_by"] }
+}
+
+function traceDefect(defect: Defect, allShips: Ship[]): DefectTrace {
+  if (defect.offending.length === 0) return { defect, reason: "no offending commit" }
+  const repoShips = allShips
+    .filter((ship) => sameRepo(ship.repo, defect.repo) && ship.head !== null)
+    .sort((left, right) => compareCodePoints(left.shippedAt, right.shippedAt))
+  if (repoShips.length === 0) return { defect, reason: "no shipped head for the repo" }
+  const checkouts = new Set<string>()
+  for (const ship of repoShips) {
+    const checkout = checkoutHolding(ship.repo, ship.head as string)
+    if (checkout === null) continue
+    checkouts.add(checkout)
+    if (defect.offending.some((sha) => isAncestor(checkout, sha, ship.head as string))) return { defect, ship }
+  }
+  if (checkouts.size === 0) return { defect, reason: "no local checkout holds a shipped head" }
+  const known = [...checkouts].some((checkout) => defect.offending.some((sha) => commitsInCheckout.get(checkout)?.has(sha) === true))
+  return { defect, reason: known ? "no shipped head contains the offending commit" : "offending commit not found in the checkout" }
+}
+
+function escapedDefectsOf(classShips: Ship[], traces: DefectTrace[]) {
+  const items = traces
+    .filter((trace): trace is { defect: Defect; ship: Ship } => "ship" in trace && classShips.includes(trace.ship))
+    .map(({ defect, ship }) => ({ repo: defect.repo, commit: defect.commit, kind: defect.kind, traced_by: defect.tracedBy, ship_head: ship.head }))
+  return { count: items.length, items }
+}
+
+function untracedDefectsOf(traces: DefectTrace[]) {
+  const items = traces
+    .filter((trace): trace is { defect: Defect; reason: string } => "reason" in trace)
+    .map(({ defect, reason }) => ({
+      repo: defect.repo, commit: defect.commit, ts: defect.ts, kind: defect.kind, offending: defect.offending, traced_by: defect.tracedBy, reason,
+    }))
+  return { count: items.length, items }
 }
 
 function shipKey(repo: string, headOrTimestamp: string): string {
@@ -117,8 +242,21 @@ function classesPresent(ships: Ship[]): string[] {
   return [...known, ...other, ...(present.has(UNCLASSIFIED) ? [UNCLASSIFIED] : [])]
 }
 
-function reviewRecords(): ReviewRecord[] {
-  return store.repoKeys("review").flatMap((repoKey) => store.listFiles("review", repoKey).map((file) => store.readFile(file) as JsonObject))
+function readEvidence(kind: string): EvidenceRead {
+  const files = kind === "review" ? store.repoKeys(kind).flatMap((repoKey) => store.listFiles(kind, repoKey)) : store.listFiles(kind)
+  const readable: JsonObject[] = []
+  for (const file of files) {
+    try {
+      readable.push(store.readFile(file) as JsonObject)
+    } catch (error) {
+      if (!(error instanceof EvidenceError || error instanceof EvidenceTooDeepError)) throw error
+    }
+  }
+  return { readable, unreadable: files.length - readable.length }
+}
+
+function reviewRecords(evidence: JsonObject[]): ReviewRecord[] {
+  return evidence
     .filter((review) => typeof review["evidence_id"] === "string" && typeof review["repo"] === "string")
     .map((review) => ({
       evidenceId: review["evidence_id"] as string,
@@ -128,8 +266,8 @@ function reviewRecords(): ReviewRecord[] {
     }))
 }
 
-function firstApprovalByRootRun(): Map<string, JsonObject> {
-  const approvals = store.listFiles("approval").map((file) => store.readFile(file) as JsonObject)
+function firstApprovalByRootRun(evidence: JsonObject[]): Map<string, JsonObject> {
+  const approvals = evidence
     .filter((approval) => typeof approval["root_run_id"] === "string" && typeof approval["created_at"] === "string")
     .sort((left, right) => compareCodePoints(left["created_at"] as string, right["created_at"] as string))
   const first = new Map<string, JsonObject>()
@@ -141,18 +279,23 @@ function firstApprovalByRootRun(): Map<string, JsonObject> {
 }
 
 function summarizeApprovalWait(ships: Ship[], reviews: ReviewRecord[], firstApprovals: Map<string, JsonObject>) {
-  const waits = ships.map((ship) => approvalWaitMinutes(ship, reviews, firstApprovals)).filter((wait): wait is number => wait !== null)
-  return { approved_ships: waits.length, no_approval_evidence: ships.length - waits.length, median_minutes: median(waits) }
+  const waits = ships.map((ship) => approvalWaitMs(ship, reviews, firstApprovals)).filter((wait): wait is number => wait !== null)
+  const medianMs = median(waits)
+  return { approved_ships: waits.length, no_approval_evidence: ships.length - waits.length, median_minutes: medianMs === null ? null : roundToTenth(medianMs / MS_PER_MINUTE) }
 }
 
-function approvalWaitMinutes(ship: Ship, reviews: ReviewRecord[], firstApprovals: Map<string, JsonObject>): number | null {
+function approvalWaitMs(ship: Ship, reviews: ReviewRecord[], firstApprovals: Map<string, JsonObject>): number | null {
   const approval = ship.rootRunId === null ? undefined : firstApprovals.get(ship.rootRunId)
   const heads = approval?.["heads"]
   if (approval === undefined || !isJsonObject(heads)) return null
   const headEvidenceId = Object.entries(heads).find(([repo]) => sameRepo(repo, ship.repo))?.[1]
   const headReview = reviews.find((review) => review.evidenceId === headEvidenceId)
   if (headReview === undefined) return null
-  return Math.round((Date.parse(approval["created_at"] as string) - Date.parse(headReview.createdAt)) / MS_PER_MINUTE)
+  return Date.parse(approval["created_at"] as string) - Date.parse(headReview.createdAt)
+}
+
+function roundToTenth(value: number): number {
+  return Math.round(value * 10) / 10
 }
 
 function median(values: number[]): number | null {
@@ -173,7 +316,7 @@ function summarizeRework(results: Rework[]) {
     not_computable: countReasons(notComputable.map((result) => result.reason)),
     shipped_lines: shippedLines,
     reworked_lines: reworkedLines,
-    rate_percent: shippedLines === 0 ? null : Math.round((reworkedLines / shippedLines) * PERCENT * 10) / 10,
+    rate_percent: shippedLines === 0 ? null : roundToTenth((reworkedLines / shippedLines) * PERCENT),
   }
 }
 
@@ -188,7 +331,10 @@ function cachedRework(ship: Ship, cache: Map<string, DecidedRework>, compute: ()
   const cached = key === null ? undefined : cache.get(key)
   if (cached !== undefined) return cached
   const rework = compute()
-  if (key !== null && rework.state === "decided") cache.set(key, rework)
+  if (key !== null && rework.state === "decided") {
+    cache.set(key, rework)
+    writeReworkCache(cache)
+  }
   return rework
 }
 
@@ -202,9 +348,10 @@ function readReworkCache(): Map<string, DecidedRework> {
     if (error instanceof SyntaxError || UNREADABLE_CACHE_CODES.has((error as NodeJS.ErrnoException).code ?? "")) return new Map()
     throw error
   }
-  if (!isJsonObject(parsed)) return new Map()
+  const ships = isJsonObject(parsed) && parsed["version"] === REWORK_CACHE_VERSION ? parsed["ships"] : undefined
+  if (!isJsonObject(ships)) return new Map()
   const cache = new Map<string, DecidedRework>()
-  for (const [key, entry] of Object.entries(parsed)) {
+  for (const [key, entry] of Object.entries(ships)) {
     if (isJsonObject(entry) && Number.isInteger(entry["shipped"]) && Number.isInteger(entry["reworked"])) {
       cache.set(key, { state: "decided", shipped: entry["shipped"] as number, reworked: entry["reworked"] as number })
     }
@@ -213,24 +360,24 @@ function readReworkCache(): Map<string, DecidedRework> {
 }
 
 function writeReworkCache(cache: Map<string, DecidedRework>): void {
-  const entries = Object.fromEntries([...cache].map(([key, rework]) => [key, { shipped: rework.shipped, reworked: rework.reworked }]))
-  writeTextAtomic(path.join(stateDir(), REWORK_CACHE_FILE), stringifySorted(entries) + "\n", PRIVATE_FILE_MODE)
+  const ships = Object.fromEntries([...cache].map(([key, rework]) => [key, { shipped: rework.shipped, reworked: rework.reworked }]))
+  writeTextAtomic(path.join(stateDir(), REWORK_CACHE_FILE), stringifySorted({ version: REWORK_CACHE_VERSION, ships }) + "\n", PRIVATE_FILE_MODE)
 }
 
-function reworkOf(ship: Ship, allShips: Ship[], reviews: ReviewRecord[], now: Date): Rework {
+function reworkOf(ship: Ship, allShips: Ship[], now: Date): Rework {
   const horizonDate = addDays(ship.shippedAt.slice(0, 10), REWORK_DAYS) + ship.shippedAt.slice(10)
   if (Date.parse(horizonDate) > now.getTime()) return { state: "pending" }
   if (ship.head === null) return { state: "not computable", reason: "no head" }
-  const checkout = checkoutHolding(ship.repo, ship.head, reviews)
+  const checkout = checkoutHolding(ship.repo, ship.head)
   if (checkout === null) return { state: "not computable", reason: "no local checkout holds the head" }
   const earlierHeads = allShips
     .filter((other) => sameRepo(other.repo, ship.repo) && other.head !== null && other.head !== ship.head && other.shippedAt < ship.shippedAt)
     .sort((left, right) => compareCodePoints(right.shippedAt, left.shippedAt))
     .map((other) => other.head as string)
   try {
-    return reworkInCheckout(checkout, ship.head, earlierHeads, horizonDate)
+    return reworkInCheckout(checkout, ship, earlierHeads, horizonDate)
   } catch (error) {
-    if (error instanceof GitError) return { state: "not computable", reason: "git could not read the ship" }
+    if (error instanceof GitError || error instanceof EvidenceGitError) return { state: "not computable", reason: "git could not read the ship" }
     throw error
   }
 }
@@ -239,22 +386,56 @@ function sameRepo(left: string, right: string): boolean {
   return left.toLowerCase() === right.toLowerCase()
 }
 
-function checkoutHolding(repo: string, head: string, reviews: ReviewRecord[]): string | null {
-  const roots = new Set(reviews.filter((review) => sameRepo(review.repo, repo) && review.repoRoot !== null).map((review) => review.repoRoot as string))
-  for (const root of roots) {
-    if (fs.existsSync(root) && gitSucceeds(root, ["cat-file", "-e", `${head}^{commit}`])) return root
-  }
-  return null
+const checkoutByShipHead = new Map<string, string>()
+const headsByCheckout = new Map<string, string[]>()
+const commitsInCheckout = new Map<string, Set<string>>()
+
+function checkoutHolding(repo: string, head: string): string | null {
+  return checkoutByShipHead.get(shipKey(repo, head)) ?? null
 }
 
-function reworkInCheckout(checkout: string, head: string, earlierHeads: string[], horizonDate: string): Rework {
-  if (!gitSucceeds(checkout, ["rev-parse", "--verify", "--quiet", DEFAULT_BRANCH_REF])) return { state: "not computable", reason: "no origin/HEAD" }
-  if (!isAncestor(checkout, head, DEFAULT_BRANCH_REF)) return { state: "not computable", reason: "head not on the default branch" }
+function locateShipHeads(ships: Ship[], defects: Defect[], reviews: ReviewRecord[]): void {
+  for (const repo of new Set(ships.map((ship) => ship.repo.toLowerCase()))) {
+    let unlocated = [...new Set(ships.filter((ship) => sameRepo(ship.repo, repo) && ship.head !== null).map((ship) => ship.head as string))]
+    const offending = defects.filter((defect) => sameRepo(defect.repo, repo)).flatMap((defect) => defect.offending)
+    const roots = new Set(reviews.filter((review) => sameRepo(review.repo, repo) && review.repoRoot !== null).map((review) => review.repoRoot as string))
+    for (const root of roots) {
+      if (unlocated.length === 0) break
+      if (!fs.existsSync(root)) continue
+      const commits = commitsAmong(root, [...new Set([...unlocated, ...offending])])
+      const held = unlocated.filter((head) => commits.has(head))
+      for (const head of held) checkoutByShipHead.set(shipKey(repo, head), root)
+      headsByCheckout.set(root, [...(headsByCheckout.get(root) ?? []), ...held])
+      commitsInCheckout.set(root, new Set([...(commitsInCheckout.get(root) ?? []), ...commits]))
+      unlocated = unlocated.filter((head) => !commits.has(head))
+    }
+  }
+}
+
+function commitsAmong(checkout: string, names: string[]): Set<string> {
+  if (names.length === 0) return new Set()
+  let answers: string[]
+  try {
+    answers = lines(runGitOrThrow(checkout, ["cat-file", "--batch-check=%(objectname)"], {}, names.map((name) => `${name}^{commit}\n`).join("")))
+  } catch (error) {
+    if (error instanceof GitError) return new Set()
+    throw error
+  }
+  if (answers.length !== names.length) return new Set()
+  return new Set(names.filter((_, index) => OBJECT_NAME.test(answers[index] as string)))
+}
+
+function reworkInCheckout(checkout: string, ship: Ship, earlierHeads: string[], horizonDate: string): Rework {
+  const head = ship.head as string
+  const originHead = originHeadOf(checkout)
+  if (originHead === null) return { state: "not computable", reason: "no origin/HEAD" }
+  if (!isAncestor(checkout, head, originHead)) return { state: "not computable", reason: "head not on the default branch" }
   if (!defaultBranchSeenPast(checkout, horizonDate)) return { state: "not computable", reason: "default branch not fetched past the horizon" }
   const horizon = runGitOrThrow(checkout, ["rev-list", "-1", "--first-parent", `--before=${horizonDate}`, DEFAULT_BRANCH_REF]).trim()
   if (horizon === "" || !isAncestor(checkout, head, horizon)) return { state: "not computable", reason: "head reached the default branch after the horizon" }
-  const base = shipBase(checkout, head, earlierHeads)
-  if (base === null) return { state: "not computable", reason: "no earlier ship bounds a fast-forwarded head" }
+  const shipBaseResult = shipBase(checkout, ship, earlierHeads)
+  if ("reason" in shipBaseResult) return { state: "not computable", reason: shipBaseResult.reason }
+  const base = shipBaseResult.base
   const shipCommits = new Set(lines(runGitOrThrow(checkout, ["rev-list", "--first-parent", `${base}..${head}`])))
   const refactorCommits = refactorOnlyCommits(checkout, head, horizon)
   const renames = renamesBetween(checkout, head, horizon)
@@ -263,22 +444,56 @@ function reworkInCheckout(checkout: string, head: string, earlierHeads: string[]
   for (const file of lines(runGitOrThrow(checkout, ["diff", "--name-only", "--diff-filter=AMR", base, head]))) {
     shipped += blamedToShip(checkout, head, file, shipCommits, [])
     const later = renames.get(file) ?? file
-    survived += gitSucceeds(checkout, ["cat-file", "-e", `${horizon}:${later}`]) ? blamedToShip(checkout, horizon, later, shipCommits, refactorCommits) : 0
+    survived += isFileAt(checkout, horizon, later) ? blamedToShip(checkout, horizon, later, shipCommits, refactorCommits) : 0
   }
   return { state: "decided", shipped, reworked: Math.max(shipped - survived, 0) }
 }
 
+const originHeadByCheckout = new Map<string, string | null>()
+
+function originHeadOf(checkout: string): string | null {
+  if (!originHeadByCheckout.has(checkout)) originHeadByCheckout.set(checkout, readOriginHead(checkout))
+  return originHeadByCheckout.get(checkout) as string | null
+}
+
+function readOriginHead(checkout: string): string | null {
+  try {
+    return runGitOrThrow(checkout, ["rev-parse", "--verify", "--quiet", DEFAULT_BRANCH_REF]).trim()
+  } catch (error) {
+    if (error instanceof GitError) return null
+    throw error
+  }
+}
+
 function defaultBranchSeenPast(checkout: string, horizonDate: string): boolean {
   const horizon = Date.parse(horizonDate)
+  const fetches = defaultBranchFetches(checkout)
+  if (fetches.tipMs >= horizon) return true
+  const originFetch = fetches.originFetchLine
+  if (originFetch === null) return false
+  return fetches.fetchHeads.some((fetchHead) => fetchHead.mtimeMs >= horizon && fetchHead.lines.some((line) => line.endsWith(originFetch)))
+}
+
+const fetchesByCheckout = new Map<string, DefaultBranchFetches>()
+
+function defaultBranchFetches(checkout: string): DefaultBranchFetches {
+  const known = fetchesByCheckout.get(checkout)
+  if (known !== undefined) return known
   const tipDate = runGitOrThrow(checkout, ["log", "-1", "--format=%cI", DEFAULT_BRANCH_REF]).trim()
-  if (Date.parse(tipDate) >= horizon) return true
-  if (!gitSucceeds(checkout, ["symbolic-ref", "-q", DEFAULT_BRANCH_REF])) return false
-  if (!gitSucceeds(checkout, ["remote", "get-url", "origin"])) return false
+  const fetches: DefaultBranchFetches = {
+    tipMs: Date.parse(tipDate),
+    originFetchLine: originFetchLine(checkout),
+    fetchHeads: fetchHeadsOfRepo(checkout).map((fetchHead) => ({ mtimeMs: fs.statSync(fetchHead).mtimeMs, lines: fs.readFileSync(fetchHead, "utf8").split("\n") })),
+  }
+  fetchesByCheckout.set(checkout, fetches)
+  return fetches
+}
+
+function originFetchLine(checkout: string): string | null {
+  if (!gitSucceeds(checkout, ["symbolic-ref", "-q", DEFAULT_BRANCH_REF])) return null
+  if (!gitSucceeds(checkout, ["remote", "get-url", "origin"])) return null
   const branch = runGitOrThrow(checkout, ["symbolic-ref", DEFAULT_BRANCH_REF]).trim().slice(ORIGIN_BRANCH_PREFIX.length)
-  const originFetch = `\tbranch '${branch}' of ${asFetchHeadUrl(runGitOrThrow(checkout, ["remote", "get-url", "origin"]).trim())}`
-  return fetchHeadsOfRepo(checkout)
-    .filter((fetchHead) => fs.statSync(fetchHead).mtimeMs >= horizon)
-    .some((fetchHead) => fs.readFileSync(fetchHead, "utf8").split("\n").some((line) => line.endsWith(originFetch)))
+  return `\tbranch '${branch}' of ${asFetchHeadUrl(runGitOrThrow(checkout, ["remote", "get-url", "origin"]).trim())}`
 }
 
 function fetchHeadsOfRepo(checkout: string): string[] {
@@ -294,15 +509,98 @@ function asFetchHeadUrl(url: string): string {
 }
 
 function isAncestor(checkout: string, ancestor: string, descendant: string): boolean {
+  const graph = commitGraphOf(checkout)
+  if (graph !== null && graph.parents.has(descendant)) return reaches(graph, descendant, ancestor)
   return gitSucceeds(checkout, ["merge-base", "--is-ancestor", ancestor, descendant])
 }
 
-function shipBase(checkout: string, head: string, earlierHeads: string[]): string | null {
+const graphByCheckout = new Map<string, CommitGraph | null>()
+
+function commitGraphOf(checkout: string): CommitGraph | null {
+  if (!graphByCheckout.has(checkout)) graphByCheckout.set(checkout, readCommitGraph(checkout))
+  return graphByCheckout.get(checkout) as CommitGraph | null
+}
+
+function readCommitGraph(checkout: string): CommitGraph | null {
+  const originHead = originHeadOf(checkout)
+  const tips = [...(originHead === null ? [] : [originHead]), ...(headsByCheckout.get(checkout) ?? [])]
+  let childrenFirst: string[]
+  try {
+    childrenFirst = lines(runGitOrThrow(checkout, ["rev-list", "--parents", "--topo-order", "--stdin"], {}, tips.map((tip) => tip + "\n").join("")))
+  } catch (error) {
+    if (error instanceof GitError) return null
+    throw error
+  }
+  const parents = new Map<string, string[]>()
+  const generation = new Map<string, number>()
+  for (const line of childrenFirst.reverse()) {
+    const [commit, ...commitParents] = line.split(" ") as [string, ...string[]]
+    parents.set(commit, commitParents)
+    generation.set(commit, 1 + Math.max(0, ...commitParents.map((parent) => generation.get(parent) ?? 0)))
+  }
+  return { parents, generation }
+}
+
+function reaches(graph: CommitGraph, descendant: string, ancestor: string): boolean {
+  const floor = graph.generation.get(ancestor)
+  if (floor === undefined) return false
+  const seen = new Set([descendant])
+  const pending = [descendant]
+  for (let commit = pending.pop(); commit !== undefined; commit = pending.pop()) {
+    if (commit === ancestor) return true
+    for (const parent of graph.parents.get(commit) ?? []) {
+      if (seen.has(parent) || (graph.generation.get(parent) ?? 0) < floor) continue
+      seen.add(parent)
+      pending.push(parent)
+    }
+  }
+  return false
+}
+
+function shipBase(checkout: string, ship: Ship, earlierHeads: string[]): ShipBase {
+  const head = ship.head as string
   const landing = lines(runGitOrThrow(checkout, ["rev-list", "--first-parent", "--ancestry-path", `${head}..${DEFAULT_BRANCH_REF}`])).at(-1)
   const landedByMerge = landing !== undefined && runGitOrThrow(checkout, ["rev-parse", `${landing}^1`]).trim() !== head
-  if (landedByMerge) return runGitOrThrow(checkout, ["merge-base", head, `${landing}^1`]).trim()
-  const firstParentChain = new Set(lines(runGitOrThrow(checkout, ["rev-list", "--first-parent", head])))
-  return earlierHeads.find((earlier) => firstParentChain.has(earlier)) ?? null
+  if (landedByMerge) return { base: runGitOrThrow(checkout, ["merge-base", head, `${landing}^1`]).trim() }
+  const firstParentChain = lines(runGitOrThrow(checkout, ["rev-list", "--first-parent", head]))
+  const onChain = new Set(firstParentChain)
+  const earlierShip = earlierHeads.find((earlier) => onChain.has(earlier))
+  if (earlierShip === undefined) return { reason: "no earlier ship bounds a fast-forwarded head" }
+  const shipStat = ship.diffStat
+  if (shipStat === null) return { base: earlierShip }
+  const candidates = firstParentChain.slice(1, firstParentChain.indexOf(earlierShip) + 1)
+  const stats = diffStatsToHead(checkout, head, candidates)
+  const base = candidates.find((_, index) => sameDiffStat(stats[index] as DiffStat, shipStat))
+  return base === undefined ? { reason: "no base on the first-parent chain matches the pass line's diff stat" } : { base }
+}
+
+function diffStatsToHead(checkout: string, head: string, bases: string[]): DiffStat[] {
+  const args = ["diff-tree", "--stdin", "--always", "-r", "--numstat", "-z", "--no-renames", "--ignore-submodules=none"]
+  const records = runGitOrThrow(checkout, args, {}, bases.map((base) => `${head} ${base}\n`).join("")).split("\0")
+  const stats: DiffStat[] = []
+  for (const record of records) {
+    if (record === head) stats.push({ files: 0, lines: 0 })
+    else if (record !== "") addNumstat(stats.at(-1), record)
+  }
+  if (stats.length !== bases.length) throw new GitError(`git diff-tree --stdin printed ${stats.length} diffs for ${bases.length} bases in ${checkout}`)
+  return stats
+}
+
+function addNumstat(stat: DiffStat | undefined, record: string): void {
+  if (stat === undefined) throw new GitError(`git diff-tree --stdin printed a file before its commit in: ${record}`)
+  const [added, deleted] = record.split("\t")
+  const binary = added === "-"
+  stat.files += 1
+  stat.lines += binary ? 0 : Number(added) + Number(deleted)
+}
+
+function sameDiffStat(left: DiffStat, right: DiffStat): boolean {
+  return left.files === right.files && left.lines === right.lines
+}
+
+function isFileAt(checkout: string, revision: string, file: string): boolean {
+  const entry = treeEntry(checkout, revision, file)
+  return entry !== null && entry[0] !== GITLINK_MODE
 }
 
 function refactorOnlyCommits(checkout: string, head: string, horizon: string): string[] {

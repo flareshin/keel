@@ -185,6 +185,58 @@ describe("KeelOwnedFilesTest", () => {
   });
 });
 
+describe("TerminalToolTest", () => {
+  const TERMINAL_TOOL = "mcp__terminal__run_in_terminal";
+  let repo: string;
+
+  beforeEach(() => {
+    repo = sandbox.makeRepo("example", "app");
+  });
+
+  function typed(command: string, terminalCwd: string | undefined, sessionCwd = sandbox.root): HookResult {
+    const input = terminalCwd === undefined ? { command } : { command, cwd: terminalCwd };
+    return sandbox.runHook(GIT_GUARD, { payload: preToolUse(TERMINAL_TOOL, input, sessionCwd) });
+  }
+
+  it("aCommandTypedIntoTheTerminal_isJudgedLikeBash", () => {
+    const viaTerminal = typed("git commit --no-verify -m wip", repo);
+    assertDenied(viaTerminal, "F-hookskip");
+    assert.equal(viaTerminal.stderr, guard("git commit --no-verify -m wip", repo).stderr);
+  });
+
+  it("theTerminalCwdDecidesWhereTheCommandRuns_notTheSessionCwd", () => {
+    const result = typed("git commit --no-verify -m wip", repo, sandbox.root);
+    assert.equal(lastLine(result.stderr), `${RUN_YOURSELF}cd ${repo} && git commit --no-verify -m wip`);
+  });
+
+  it("aTerminalCallWithNoCwd_runsInTheSessionCwd", () => {
+    const result = typed("git commit --no-verify -m wip", undefined, repo);
+    assert.equal(lastLine(result.stderr), `${RUN_YOURSELF}cd ${repo} && git commit --no-verify -m wip`);
+  });
+
+  it("aTerminalCwdOutsideEveryRepository_isJudgedLikeBashThere", () => {
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "keel-terminal-cwd-")));
+    try {
+      const viaTerminal = typed("git commit --no-verify -m wip", elsewhere, repo);
+      const viaBash = guard("git commit --no-verify -m wip", elsewhere);
+      assert.deepEqual([viaTerminal.code, viaTerminal.stderr], [viaBash.code, viaBash.stderr]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("aTerminalCommandThatTouchesNoGuardedState_passes", () => {
+    assertPassed(typed("npm run dev", repo));
+  });
+
+  it("theRegisteredMatcher_startsGitGuardForTheTerminalTool", () => {
+    const settings = JSON.parse(readFileSync(SETTINGS_PATH, "utf8"));
+    const matchers = settings.hooks.PreToolUse.filter((entry: any) => entry.hooks.some((hook: any) => String(hook.command).includes("git-guard.ts")))
+      .map((entry: any) => entry.matcher as string);
+    assert.ok(matchers.some((matcher: string) => matcher.split("|").includes(TERMINAL_TOOL)), matchers.join(", "));
+  });
+});
+
 describe("HookSkipTest", () => {
   let repo: string;
 
@@ -215,6 +267,18 @@ describe("HookSkipTest", () => {
 
   it("push_passes_whenDashNIsADryRun", () => {
     assertPassed(guard("git push -n origin main", repo));
+  });
+
+  it("pushCommitAndMerge_denied_whenNoVerifyIsAbbreviated", () => {
+    for (const command of ["git push --no-verif origin main", "git commit --no-verif -m wip", "git merge --no-ver topic"]) {
+      assertDenied(guard(command, repo), "F-hookskip");
+    }
+  });
+
+  it("push_passes_whenALaterVerifyUndoesNoVerify", () => {
+    for (const command of ["git push --no-verify --verify origin main", "git push --no-verify --verif origin main"]) {
+      assertPassed(guard(command, repo));
+    }
   });
 
   it("git_deniedWithFHookskip_whenSudoCarriesAnOptionTheParserDoesNotRead", () => {
@@ -967,6 +1031,21 @@ describe("KeelCommandTest", () => {
     assertFired(sandbox, "K1", "deny", "git-guard");
   });
 
+  it("bash_deniedWithFHookskip_whenKeelUpdate", () => {
+    assertDenied(guard("keel update"), "F-hookskip");
+    assertDenied(guard("bash -c '~/.claude/bin/keel update'"), "F-hookskip");
+    assertDenied(guard("~/git/keel/bin/keel update"), "F-hookskip");
+    assertDenied(guard("node /x/bin/keel.ts update"), "F-hookskip");
+    assertDenied(guard('"${KEEL_DATA_DIR:-$HOME/.claude}/bin/keel" update'), "F-hookskip");
+    assertDenied(guard("python3 -I /x/bin/keel update"), "F-hookskip");
+    assertDenied(guard("KEEL_HOME=/x keel update"), "F-hookskip");
+    assertFired(sandbox, "F-hookskip", "deny", "git-guard");
+  });
+
+  it("bash_passes_whenKeelHome", () => {
+    assertPassed(guard("keel home"));
+  });
+
   it("bash_denied_whenKeelApproveByDataDirPath", () => {
     assertDenied(guard('"${KEEL_DATA_DIR:-$HOME/.claude}/bin/keel" approve rv-1 --read'), "K1");
   });
@@ -997,6 +1076,58 @@ describe("KeelCommandTest", () => {
 
   it("bash_passes_whenKeelEvidenceShow", () => {
     assertPassed(guard("keel evidence show --repo ."));
+  });
+});
+
+describe("InstallCommandTest", () => {
+  it("bash_deniedWithFHookskip_whenAnAgentWritesOrRemovesTheKeelLinks", () => {
+    for (const command of [
+      "bin/link --write", "bin/link --write --plugin", "~/git/keel/bin/link --write --full", "./bin/link --unlink",
+      "node /x/keel/bin/link.ts --write", "codex/bin/link --write", "/x/keel/codex/bin/link --unlink",
+      "bash -c 'bin/link --write'", "cd ~/git/keel && bin/link --write --force",
+      "cd /x/keel/bin && ./link --write", "cd /x/keel/bin && node link.ts --unlink", "/x/keel/BIN/Link --write",
+      "cd /x/keel/bin && bash link --write", "cd /x/keel/bin && zsh link --unlink",
+    ]) {
+      assertDenied(guard(command), "F-hookskip");
+    }
+    assertFired(sandbox, "F-hookskip", "deny", "git-guard");
+  });
+
+  it("bash_deniedWithFHookskip_whenAnAgentChangesAnyPluginInstall", () => {
+    for (const command of [
+      "claude plugin install keel@keel", "claude plugin uninstall keel", "claude plugin disable keel@keel",
+      "claude plugin enable keel@keel", "claude plugin update keel@keel", "claude plugins disable keel@keel",
+      "claude plugin marketplace add ~/git/keel", "claude plugin marketplace remove keel", "claude plugin marketplace update",
+      "claude plugin i keel@keel", "claude plugin remove keel@keel", "claude plugin marketplace rm keel",
+      "claude plugin disable --all", "claude plugin disable -as user", "claude plugin update", "Claude plugin disable keel@keel",
+      "cd /x/keel && claude plugin marketplace add \"$PWD\"", "claude plugin marketplace add https://github.com/o/keel.GIT",
+      "claude plugin install other@market", "claude plugin disable other@market", "claude plugin marketplace add ~/git/other",
+      "claude plugin install keel@keel --accept-command -h", "claude plugin install other@market --registry -h",
+      "claude plugin install -- keel@keel -h", "claude -- plugin install keel@keel -h",
+      "claude plugin install keel@keel --some-new-option -h",
+      "claude --model x plugin install keel@keel",
+    ]) {
+      assertDenied(guard(command), "F-hookskip");
+    }
+  });
+
+  it("bash_passes_whenTheLinkToolOnlyReports", () => {
+    for (const command of ["bin/link", "bin/link --check", "bin/link --plugin", "codex/bin/link --check", "bin/link --help"]) {
+      assertPassed(guard(command));
+    }
+  });
+
+  it("bash_passes_whenTheCommandOnlyReadsOrIsNotAnInstallTool", () => {
+    for (const command of [
+      "link a b", "ln -s a b", "cat bin/link", "claude plugin", "claude plugin list", "claude plugin list --json",
+      "claude plugin marketplace", "claude plugin marketplace list", "claude plugin validate .", "claude plugin help",
+      "claude plugin details keel@keel", "claude plugin install --help", "claude plugin marketplace add -h",
+      "claude plugin eval keel", "claude plugin test .", "claude plugin marketplace help", "claude plugin install keel@keel -h",
+      "claude plugin install keel@keel --json -h", "claude plugin uninstall keel@keel -y --help", "claude plugin install -h -- keel@keel", "claude plugin install keel@keel --scope=user -h",
+      "claude plugin prune --dry-run -h", "claude plugin tag --push -h", "claude plugin init foo -f -h", "claude plugin configure keel@keel --values-stdin -h", "claude plugin restore-set-aside keel@keel --discard -h",
+    ]) {
+      assertPassed(guard(command));
+    }
   });
 });
 
@@ -1435,6 +1566,126 @@ describe("SameCallStagingTest", () => {
     assertProceduralDenied(guard(`cd ${repo}; git add leak.txt; git commit -m wip`));
   });
 
+  it("commit_passes_whenALeadingLiteralCdAndChainsAddAndCommit", () => {
+    assertPassed(guard(`cd ${repo} && git add clean.txt && git commit -q -m wip && git log --oneline -1`));
+  });
+
+  it("commit_deniedWithTheSecret_whenALeadingLiteralCdAndChainsAddOfASecretFile", () => {
+    assertSecretDenied(guard(`cd ${repo} && git add clean.txt leak.txt && git commit -q -m wip`), "leak.txt");
+  });
+
+  it("commit_deniedWithTheSecret_whenALeadingRelativeCdResolvesFromTheHookCwd", () => {
+    assertSecretDenied(guard("cd example/app && git add -A && git commit -m wip", join(sandbox.root, "work")), "leak.txt");
+    assertSecretDenied(guard("cd ./example/app && git add -A && git commit -m wip", join(sandbox.root, "work")), "leak.txt");
+  });
+
+  it("commit_deniedWithTheSecret_whenALeadingLiteralCdAndChainsCommitAll", () => {
+    commitTracked("t.txt", SECRET_LINE);
+    assertSecretDenied(guard(`cd ${repo} && git commit -am wip`), "t.txt");
+  });
+
+  it("commit_resolvesALeadingCdThroughDotDotAndASymlinkTheWayTheShellDoes", () => {
+    sandbox.write(join(repo, "sub", "inner.txt"), "nothing secret\n");
+    const link = join(sandbox.root, "work", "app-link");
+    symlinkSync(repo, link);
+    assertSecretDenied(guard(`cd ${repo}/sub/.. && git add leak.txt && git commit -m wip`), "leak.txt");
+    assertSecretDenied(guard(`cd ${link} && git add leak.txt && git commit -m wip`), "leak.txt");
+    assertPassed(guard(`cd ${link}/sub && git add inner.txt && git commit -m wip`));
+  });
+
+  it("commit_denied_whenDotDotAfterASymlinkLeadsLogicallyAndPhysicallyToDifferentDirectories", () => {
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.write(join(other, "both.txt"), "nothing secret\n");
+    sandbox.write(join(repo, "both.txt"), SECRET_LINE);
+    sandbox.write(join(repo, "sub", "inner.txt"), "nothing secret\n");
+    symlinkSync(join(repo, "sub"), join(other, "into-app"));
+    assertProceduralDenied(guard(`cd ${other}/into-app/.. && git add both.txt && git commit -m wip`));
+  });
+
+  it("commit_scansTheRepoTheLeadingCdEnters_notTheHookCwdRepo", () => {
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.write(join(other, "o.txt"), "nothing secret\n");
+    sandbox.write(join(other, "o-leak.txt"), SECRET_LINE);
+    sandbox.git(repo, "add", "leak.txt");
+    assertPassed(guard(`cd ${other} && git add o.txt && git commit -m wip`, repo));
+    assertSecretDenied(guard(`cd ${other} && git add o-leak.txt && git commit -m wip`, repo), "o-leak.txt");
+  });
+
+  it("commit_scansTheSubmoduleIndex_whenTheLeadingCdEntersASubmodule", () => {
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.git(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", other, "mod");
+    const module = join(repo, "mod");
+    sandbox.write(join(module, "m.txt"), "nothing secret\n");
+    sandbox.write(join(module, "m-leak.txt"), SECRET_LINE);
+    sandbox.git(repo, "add", "leak.txt");
+    assertPassed(guard(`cd ${module} && git add m.txt && git commit -m wip`, repo));
+    assertSecretDenied(guard(`cd ${module} && git add m-leak.txt && git commit -m wip`, repo), "m-leak.txt");
+  });
+
+  it("commit_resolvesALeadingTildeCdAgainstTheHookHome", () => {
+    sandbox.env["HOME"] = join(sandbox.root, "work");
+    assertPassed(guard("cd ~/example/app && git add clean.txt && git commit -m wip"));
+    assertSecretDenied(guard("cd ~/example/app && git add leak.txt && git commit -m wip"), "leak.txt");
+    sandbox.env["HOME"] = repo;
+    assertSecretDenied(guard("cd ~ && git add leak.txt && git commit -m wip"), "leak.txt");
+  });
+
+  it("commit_denied_whenTheLeadingTildeIsQuotedOrNamesAnotherUserOrDirectoryStack", () => {
+    sandbox.env["HOME"] = join(sandbox.root, "work");
+    assertProceduralDenied(guard('cd "~/example/app" && git add clean.txt && git commit -m wip'));
+    assertProceduralDenied(guard("cd '~'/example/app && git add clean.txt && git commit -m wip"));
+    assertProceduralDenied(guard("cd ~nobody/example/app && git add clean.txt && git commit -m wip"));
+    assertProceduralDenied(guard("cd ~+ && git add clean.txt && git commit -m wip", repo));
+    assertProceduralDenied(guard("cd ~- && git add clean.txt && git commit -m wip", repo));
+  });
+
+  it("commit_denied_whenCdpathIsSetAndTheLeadingCdOperandIsRelative", () => {
+    sandbox.env["CDPATH"] = join(sandbox.root, "work");
+    assertProceduralDenied(guard("cd example/app && git add clean.txt && git commit -m wip", join(sandbox.root, "work")));
+    assertSecretDenied(guard("cd ./example/app && git add leak.txt && git commit -m wip", join(sandbox.root, "work")), "leak.txt");
+    assertSecretDenied(guard(`cd ${repo} && git add leak.txt && git commit -m wip`), "leak.txt");
+  });
+
+  it("commit_denied_whenTheLeadingCdIsNotAPlainAndChainedLiteral", () => {
+    const sub = join(repo, "sub");
+    sandbox.write(join(sub, "inner.txt"), "nothing secret\n");
+    sandbox.write(join(repo, "-", "clean.txt"), "nothing secret\n");
+    sandbox.write(join(repo, "+1", "clean.txt"), "nothing secret\n");
+    assertProceduralDenied(guard(`X=${repo}; cd "$X" && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`cd ${repo} && cd sub && git add inner.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`git status && cd ${repo} && git add clean.txt && git commit -m wip`, repo));
+    assertProceduralDenied(guard(`cd ${repo} ${sub} && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard("cd - && git add clean.txt && git commit -m wip", repo));
+    assertProceduralDenied(guard(`cd -P ${repo} && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard("cd +1 && git add clean.txt && git commit -m wip", repo));
+    assertProceduralDenied(guard(`cd ${repo} || git add clean.txt && git commit -m wip`, repo));
+    assertProceduralDenied(guard(`cd ${repo}\ngit add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`FOO=1 cd ${repo} && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`builtin cd ${repo} && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`env cd ${repo} && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`command cd ${repo} && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`cd ${repo} > /dev/null && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`cd ${repo} && python3 gen.py && git add -A && git commit -m wip`));
+    assertProceduralDenied(guard(`cd ${repo} && git status && git add clean.txt && git commit -m wip`));
+    assertProceduralDenied(guard(`cd ${join(sandbox.root, "work", "missing")} && git add clean.txt && git commit -m wip`, repo));
+  });
+
+  it("commit_deniedWithASeparateCallStep_whenOnlyTheStagingCannotBeReplayed", () => {
+    const result = guard(`cd ${repo}; git add clean.txt; git commit -m wip`);
+    const lines = result.stderr.trimEnd().split("\n");
+    assertProceduralDenied(result);
+    assert.equal(lines[lines.length - 2], "Stage with `git -C <dir> add <files>`, then commit in a separate call.", result.stderr);
+    assert.ok(lastLine(result.stderr).startsWith(RUN_YOURSELF), result.stderr);
+  });
+
+  it("commit_keepsTheSeparateCallStep_whenTheCommitMessageIsLongAndMultiLine", () => {
+    const body = Array.from({ length: 60 }, (_, line) => `line ${line} of a long body that runs on`).join("\n");
+    const result = guard(`cd ${repo}; git add clean.txt; git commit -m "subject\n\n${body}"`);
+    assertProceduralDenied(result);
+    assert.ok(result.stderr.includes("…\n"), result.stderr);
+    assert.ok(result.stderr.includes("Stage with `git -C <dir> add <files>`, then commit in a separate call.\n"), result.stderr);
+  });
+
   it("commit_denied_whenCdDashReturnsTheCommitToTheCallRepo", () => {
     const other = sandbox.makeRepo("example", "other");
     commitTracked("t.txt", SECRET_LINE, other);
@@ -1743,6 +1994,97 @@ describe("ForcePushTest", () => {
     assertDenied(guard("git push -fu origin feature", repo), "F-force-push");
   });
 
+  it("push_denied_whenForceIsAbbreviatedOrAmbiguous", () => {
+    for (const command of ["git push --forc origin feature", "git push --force-w origin feature:main"]) {
+      assertDenied(guard(command, repo), "F-force-push");
+    }
+  });
+
+  it("push_passes_whenALaterNoForceUndoesForce", () => {
+    assertPassed(guard("git push -f --no-force origin feature", repo));
+  });
+
+  it("mirrorPush_deniedWithFForcePush_byOptionOrRemoteConfig", () => {
+    for (const command of ["git push --mirror origin", "git push --mirro origin", "git -c remote.origin.mirror=true push origin"]) {
+      assertDenied(guard(command, repo), "F-force-push");
+    }
+    sandbox.git(repo, "config", "remote.origin.mirror", "true");
+    assertDenied(guard("git push origin", repo), "F-force-push");
+  });
+
+  it("mirrorPush_deniedWithFForcePush_whenTheCommandSetsMirrorThroughConfigEnvOrVariables", () => {
+    for (const command of ["M=true git --config-env=remote.origin.mirror=M push origin",
+      "export M=true; git --config-env remote.origin.mirror=M push origin",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.mirror GIT_CONFIG_VALUE_0=true git push origin"]) {
+      assertDenied(guard(command, repo), "F-force-push");
+    }
+  });
+
+  it("mirrorPush_deniedWithFForcePush_whenTheMirrorSettingCannotBeRead", () => {
+    for (const command of ["M=$(cat mirror.txt) git --config-env=remote.origin.mirror=M push origin feature",
+      "git --config-env=remote.origin.mirror=UNSET_MIRROR_VARIABLE push origin feature"]) {
+      assertDenied(guard(command, repo), "F-force-push");
+    }
+  });
+
+  it("barePush_deniedWithFForcePush_whenThePushRemoteItResolvesIsAMirror", () => {
+    sandbox.git(repo, "remote", "add", "backup", sandbox.git(repo, "remote", "get-url", "origin").trim());
+    sandbox.git(repo, "config", "remote.pushDefault", "backup");
+    assertPassed(guard("git push", repo));
+    sandbox.git(repo, "config", "remote.backup.mirror", "true");
+    assertDenied(guard("git push", repo), "F-force-push");
+  });
+
+  it("barePush_deniedWithFForcePush_whenACommandOverrideRoutesItToAMirror", () => {
+    sandbox.git(repo, "remote", "add", "backup", sandbox.git(repo, "remote", "get-url", "origin").trim());
+    sandbox.git(repo, "config", "remote.backup.mirror", "true");
+    assertDenied(guard("git -c remote.pushDefault=backup push", repo), "F-force-push");
+  });
+
+  it("mirrorPush_deniedWithFForcePush_whenTheRemoteOrMirrorKeyIsDecidedAtRunTime", () => {
+    sandbox.git(repo, "remote", "add", "backup", sandbox.git(repo, "remote", "get-url", "origin").trim());
+    sandbox.git(repo, "config", "remote.backup.mirror", "true");
+    for (const command of ['git -c "remote.$(cat r.txt).mirror=true" push origin feature',
+      'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="remote.$(cat r.txt).mirror" GIT_CONFIG_VALUE_0=true git push origin feature',
+      'git -c remote.pushDefault="$(cat r.txt)" push', 'git push "$(cat r.txt)" feature']) {
+      assertDenied(guard(command, repo), "F-force-push");
+    }
+  });
+
+  it("mirrorPush_deniedWithFForcePush_whenAnUnexportedVariableWouldOverrideTheStoredMirror", () => {
+    sandbox.git(repo, "config", "remote.origin.mirror", "true");
+    assertDenied(guard("GIT_CONFIG_COUNT=1; GIT_CONFIG_KEY_0=remote.origin.mirror; GIT_CONFIG_VALUE_0=false; git push origin", repo),
+      "F-force-push");
+  });
+
+  it("mirrorPush_deniedWithFForcePush_whenTheCommandPointsGitAtAGlobalConfigThatSetsMirror", () => {
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "keel-guard-home-")));
+    const globalConfig = sandbox.env["GIT_CONFIG_GLOBAL"]!;
+    delete sandbox.env["GIT_CONFIG_GLOBAL"];
+    try {
+      const mirrorConfig = '[remote "origin"]\n\tmirror = true\n';
+      writeFileSync(join(home, ".gitconfig"), mirrorConfig);
+      mkdirSync(join(home, "git"));
+      writeFileSync(join(home, "git", "config"), mirrorConfig);
+      for (const command of [`HOME=${home} git push origin feature`, `XDG_CONFIG_HOME=${home} git push origin feature`,
+        `HOME="$(cat home.txt)" git push origin feature`]) {
+        assertDenied(guard(command, repo), "F-force-push");
+      }
+    } finally {
+      sandbox.env["GIT_CONFIG_GLOBAL"] = globalConfig;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("push_passes_whenTheCommandOverridesOnlyUnrelatedConfig", () => {
+    for (const command of ["git -c user.name=x push origin feature",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git push origin feature",
+      'git -c user.name="$(cat name.txt)" push origin feature',
+      "NOT_A_MIRROR=false git --config-env remote.origin.mirror=NOT_A_MIRROR push origin feature"]) {
+      assertPassed(guard(command, repo));
+    }
+  });
+
   it("push_denied_whenGitsOwnDashedPushProgramForces", () => {
     assertDenied(guard("/usr/libexec/git-core/git-push --force origin feature", repo), "F-force-push");
   });
@@ -1818,8 +2160,138 @@ describe("ForcePushTest", () => {
     assertPassed(guard("git push --force-with-lease origin feature", repo));
   });
 
+  it("push_namesOnlyTheAlwaysProtectedBranches_whenRoutingIsDecidedAtRunTimeAndTheRegistryNamesNoBase", () => {
+    const rows = ["", "example/app\toff\t-\t-\tnone\n"];
+    for (const row of rows) {
+      sandbox.write(join(sandbox.overlay, "gated-repos.tsv"), "origin\tgate\tintegration_base\trisk_rules\ttests\n" + row);
+      const result = guard('git -c "remote.origin.push=$MAPPING" push --force-with-lease origin feature', repo);
+      assertDenied(result, "F-force-push");
+      assert.ok(result.stderr.includes("--force-with-lease onto main, master is"), JSON.stringify(row) + result.stderr);
+    }
+  });
+
+  it("push_failsClosed_whenTheRegistryHasAGateValueShipGateRejects", () => {
+    sandbox.write(join(sandbox.overlay, "gated-repos.tsv"),
+      "origin\tgate\tintegration_base\trisk_rules\ttests\nexample/app\tbogus\tdevelop\t-\trequired\n");
+    const result = guard("git push --force-with-lease origin feature", repo);
+    assertDenied(result, "F-attribution");
+    assert.ok(result.stderr.includes("RegistryError"), result.stderr);
+  });
+
   it("push_passes_whenDeletingRemoteBranch", () => {
     assertPassed(guard("git push origin --delete old-feature", repo));
+  });
+
+  describe("a lease whose destination git config decides", () => {
+    beforeEach(() => {
+      sandbox.git(repo, "checkout", "-q", "-b", "feature");
+      sandbox.git(repo, "branch", "-q", "--set-upstream-to", "origin/main");
+    });
+
+    for (const command of ["git push --force-with-lease", "git push --force-with-lease origin feature"]) {
+      it(`push_denied_whenPushDefaultUpstreamSendsTheLeaseToMain: ${command}`, () => {
+        sandbox.git(repo, "config", "push.default", "upstream");
+        assertDenied(guard(command, repo), "F-force-push");
+      });
+    }
+
+    it("push_denied_whenARemotePushMappingSendsTheLeaseToMain", () => {
+      sandbox.git(repo, "config", "remote.origin.push", "refs/heads/feature:refs/heads/main");
+      assertDenied(guard("git push --force-with-lease origin feature", repo), "F-force-push");
+    });
+
+    it("push_denied_whenACommandLineConfigSendsTheLeaseToMain", () => {
+      assertDenied(guard("git -c push.default=upstream push --force-with-lease origin feature", repo), "F-force-push");
+    });
+
+    it("push_denied_whenConfigVariablesOfTheCommandSendTheLeaseToMain", () => {
+      const command = "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream git push --force-with-lease origin feature";
+      assertDenied(guard(command, repo), "F-force-push");
+    });
+
+    it("push_denied_whenConfigVariablesPickAPushRemoteWhoseMappingSendsTheLeaseToMain", () => {
+      sandbox.git(repo, "config", "remote.fork.push", "refs/heads/feature:refs/heads/main");
+      const command = "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.pushDefault GIT_CONFIG_VALUE_0=fork git push --force-with-lease";
+      assertDenied(guard(command, repo), "F-force-push");
+    });
+
+    it("push_passes_whenTheLeaseStaysOnTheFeatureBranch", () => {
+      sandbox.git(repo, "config", "push.default", "current");
+      assertPassed(guard("git push --force-with-lease origin feature", repo));
+      assertPassed(guard("git push --force-with-lease", repo));
+    });
+  });
+});
+
+describe("ObserveModeTest", () => {
+  const LEDGER_HEADER = "id\tscope\ttype\tstatement\tlayer\tenforced_at\twhy_not_stronger\tjustification\tincidents\tmetric\treview_by\tgrace_until\tstatus\n";
+
+  function givenOverlayRow(ruleId: string, status: string): void {
+    const row = [ruleId, "overlay", "incentive", "A demo overlay rule.", "hook", "hook:git-guard", "-", "-", "private:a,private:b", `fires:${ruleId}`, "2099-01-01", "-", status];
+    sandbox.write(join(sandbox.overlay, "ledger.tsv"), LEDGER_HEADER + row.join("\t") + "\n");
+  }
+
+  beforeEach(() => {
+    sandbox.useExampleOverlay("git-guard/repo-rules.tsv");
+  });
+
+  it("commit_passesAndLogsWouldDeny_whenTheOnlyViolatedRowObserves", () => {
+    givenOverlayRow("O-files", "observe");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    assertPassed(guard('git commit -m "Add a"', repo));
+    const [fire] = assertFired(sandbox, "O-files", "would-deny", "git-guard");
+    assert.ok(String(fire?.detail).includes("a.sql"), JSON.stringify(fire));
+    assert.equal(sandbox.fires().filter((logged) => logged.outcome === "deny").length, 0);
+  });
+
+  it("commit_deniesOnlyTheEnforcedRow_whenAnObservedRowIsViolatedInTheSameCall", () => {
+    givenOverlayRow("O-files", "observe");
+    const repo = sandbox.makeRepo("acmecorp", "platform-root");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    const result = guard('git commit -m "Add a"', repo);
+    assertDenied(result, "O-parent");
+    assert.ok(!result.stderr.includes("[O-files]"), result.stderr);
+    assertFired(sandbox, "O-files", "would-deny", "git-guard");
+    assertFired(sandbox, "O-parent", "deny", "git-guard");
+  });
+
+  it("commit_givesTheNextStepOfTheEnforcedViolationOnly_whenAnObservedRowIsViolatedInTheSameCall", () => {
+    givenOverlayRow("O-files", "observe");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.write(join(repo, "clean.txt"), "clean\n");
+    sandbox.git(repo, "add", "a.sql");
+    const result = guard(`cd ${repo}; git add clean.txt; git commit -m wip`);
+    assertDenied(result, "F-secrets");
+    assert.ok(!result.stderr.includes("[O-files]"), result.stderr);
+    assert.ok(result.stderr.includes("Stage with `git -C <dir> add <files>`, then commit in a separate call.\n"), result.stderr);
+    assertFired(sandbox, "O-files", "would-deny", "git-guard");
+  });
+
+  it("commit_denied_whenTheViolatedRowIsActive", () => {
+    givenOverlayRow("O-files", "active");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    assertDenied(guard('git commit -m "Add a"', repo), "O-files");
+  });
+
+  it("commit_deniedWithFAttribution_whenTheOverlayLedgerMarksTheFloorRowObserve", () => {
+    givenOverlayRow("F-attribution", "observe");
+    const repo = sandbox.makeRepo("example", "app");
+    assertDenied(guard(`git commit -m "Fix parser" -m "${ATTRIBUTION_TRAILER}"`, repo), "F-attribution");
+    assert.equal(sandbox.fires().filter((logged) => logged.outcome === "would-deny").length, 0);
+  });
+
+  it("commit_denied_whenTheOverlayLedgerIsMalformed", () => {
+    sandbox.write(join(sandbox.overlay, "ledger.tsv"), LEDGER_HEADER + "O-files\toverlay\tobserve\n");
+    const repo = sandbox.makeRepo("acmecorp", "storefront");
+    sandbox.write(join(repo, "a.sql"), "select 1;\n");
+    sandbox.git(repo, "add", "a.sql");
+    assertDenied(guard('git commit -m "Add a"', repo), "O-files");
   });
 });
 
@@ -2407,6 +2879,19 @@ describe("CommentWriteTest", () => {
 
     assertCommentDenied(guard(viaCat), "# reads the rows");
     assertCommentDenied(guard(viaTee), "// saves the rows");
+  });
+
+  it("bash_denied_whenAHeredocWritesACommentAfterCdDash", () => {
+    const directory = dirname(codeFile("load.py"));
+    const elsewhere = mkdtempSync(join(tmpdir(), "keel-cd-dash-"));
+    const write = "cat > load.py <<'EOF'\n# reads the rows\nrows = load()\nEOF";
+
+    try {
+      assertCommentDenied(guard(`cd ${elsewhere} && cd - && ${write}`, directory), "# reads the rows");
+      assertCommentDenied(guard(`cd - && ${write}`, directory), "# reads the rows");
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 
   it("bash_judgesAnAppendAgainstTheFileOnDisk", () => {

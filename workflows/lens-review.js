@@ -13,7 +13,7 @@ const CALLER_LENSES = A.lenses
 const PRIOR_FINDINGS = A.priorFindings
 const MODEL = A.model || 'opus'
 const UNTIERED_EFFORT = 'high'
-const TIER_EFFORT = { 'smoke-only': 'medium', light: 'medium', standard: 'medium', heavy: 'high' }
+const TIER_EFFORT = { 'smoke-only': 'medium', standard: 'medium', heavy: 'high' }
 const TRIVIAL_EFFORT = 'low'
 const TRIVIAL_MAX_FILES = 2
 const TRIVIAL_MAX_LINES = 10
@@ -25,8 +25,11 @@ const KEEL_NAMESPACE = 'keel:'
 const REVIEW_KIND = 'lens-review'
 const READABLE_KEY = 'writing-readable-code'
 const RULE_CHECKS_KEY = 'rule-checks'
+const TESTS_LENS_KEY = 'tests'
 const BLOCKING_IMPACT = ['high', 'medium']
 const FIX_DELTA_BLOCKING_IMPACT = ['high']
+const UNVERIFIED_NON_BLOCKING = { verdict: 'UNVERIFIED', evidence: 'not verified: the verifier failed, and this finding cannot block this review' }
+const NOT_VERIFIED_VERDICTS = ['UNVERIFIED_LOW', UNVERIFIED_NON_BLOCKING.verdict]
 const PRE_EXISTING = 'pre-existing'
 const NEEDS_FIXES_ROUND_CAP = 3
 const AUTHOR_TEXT_ARGS = ['readingGuide', 'guardrails', 'precheck']
@@ -58,9 +61,12 @@ const HARNESS_NOTICE = /^\[harness: [^\n]*\]\n\s*\n/
 const RULE_CHECKS_SUMMARY = /summary repos=\d+ scanned_lines=\d+ signals=\d+ unscanned=[^\n]*? blocked=(\S+)/g
 const TRAILING_QUOTE_OR_PUNCTUATION = /[`'".,;:)\]]+$/
 const EVIDENCE_PREFIX = 'KEEL-EVIDENCE: '
-const EVIDENCE_LINE = /^\s*KEEL-EVIDENCE:/
+const SPACE_CHARS = String.raw`\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000`
+const EVIDENCE_LINE = new RegExp(`^[${SPACE_CHARS}]*KEEL-EVIDENCE:`)
 const LINE_BREAKS = /\s*[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]+\s*/g
 const JOINED_LINES = ' / '
+const INVISIBLE_CHARACTERS = /(?![ \n])[\s\p{Cc}\p{Cf}]/gu
+const BLANK_TO_EVIDENCE_WRITER = /^[\s\x1c-\x1f\x85]*$/
 const PRECHECK_HEADER = /^precheck tree ([0-9a-f]{40})(?: ·|$)/
 const PRECHECK_BLOBS = /^blobs\s+(.+)$/m
 const BLOB_ENTRY = /^(.+) ([0-9a-f]{40})$/
@@ -113,8 +119,8 @@ const audit = await runAudit(reviewed, lensSet, effort, precheck)
 if (audit.error) return failed(audit.error)
 
 const outcome = judge(audit, lensSet, reviewed.length, priorNeedsFixesRounds, PRIOR_FINDINGS ? FIX_DELTA_BLOCKING_IMPACT : BLOCKING_IMPACT)
-log(`${outcome.verdict}: ${outcome.blocking.length} merge-blocking, ${outcome.nonBlocking.length} non-blocking, ${audit.unverified.length} unverified, ${outcome.failedLenses.length} lens(es) not run, ${audit.refuted.length} refuted`)
-const evidenceLines = reviewed.map((target) => buildEvidenceLine(target, runId, rootRunId))
+log(`${outcome.verdict}: ${outcome.blocking.length} merge-blocking, ${outcome.nonBlocking.length} non-blocking, ${outcome.unverified.length} unverified, ${outcome.failedLenses.length} lens(es) not run, ${audit.refuted.length} refuted`)
+const evidenceLines = reviewed.map((target) => buildEvidenceLine(target, runId, rootRunId, findNoTestReason(audit, target)))
 const expectedReport = buildReport(outcome, audit, reviewed, evidenceLines, precheck)
 
 phase('Report')
@@ -135,8 +141,9 @@ return {
   preExisting: outcome.preExisting,
   needsFixesRound: outcome.needsFixesRound,
   effort,
-  unverified: audit.unverified,
+  unverified: outcome.unverified,
   refutedCount: audit.refuted.length,
+  refuted: audit.refuted,
   precheck,
 }
 
@@ -468,9 +475,14 @@ async function runAudit(reviewed, lensSet, effort, precheck) {
 function buildTarget(reviewed, precheck) {
   const commands = reviewed.flatMap((target) => [buildLensDiffCommand(target), buildReviewBaseCommand(target)]).join('\n')
   const delta = reviewed.some((target) => target.since) ? `\n${describeDelta()}` : ''
+  const noTestRanges = reviewed.filter((target) => target.since).map(describeNoTestRange).join('')
   const requirement = A.requirement ? `\nRequirement (the request as stated, not a claim that the diff meets it):\n${A.requirement}` : ''
   const census = precheck ? `\n${buildPrecheckBlock(precheck)}` : ''
-  return `the code diff from these commands; review only what it introduces or changes, judge new and changed lines; existing-comment cleanup is a separate requested task. Read file content at the reviewed end with \`git show <end>:<path>\`, never from the live working tree, which may have moved on:\n${commands}${delta}${requirement}${census}`
+  return `the code diff from these commands; review only what it introduces or changes, judge new and changed lines; existing-comment cleanup is a separate requested task. Read file content at the reviewed end with \`git show <end>:<path>\`, never from the live working tree, which may have moved on:\n${commands}${delta}${noTestRanges}${requirement}${census}`
+}
+
+function describeNoTestRange(target) {
+  return `\nNo-test range for ${target.repo_root}: git -C '${target.repo_root}' diff ${target.review_base} ${target.head || target.snapshot_tree}. A no_test_reasons entry for this repo waives the test obligation for this whole range, not only the delta: give one only after reading this range and finding no changed logic that needs a test.`
 }
 
 function buildPrecheckBlock(precheck) {
@@ -504,8 +516,10 @@ function judge(audit, lensSet, repoCount, priorNeedsFixesRounds, blockingImpact)
   const preExisting = audit.confirmed.filter(isPreExisting)
   const introduced = audit.confirmed.filter((f) => !isPreExisting(f))
   const blocking = introduced.filter((f) => isMergeBlocking(f, blockingImpact))
-  const nonBlocking = introduced.filter((f) => !isMergeBlocking(f, blockingImpact))
-  const isIncomplete = audit.unverified.length > 0 || failedLenses.length > 0
+  const unverified = audit.unverified.filter((f) => isMergeBlocking(f, blockingImpact))
+  const unverifiedNonBlocking = audit.unverified.filter((f) => !isMergeBlocking(f, blockingImpact)).map((f) => ({ ...f, verdict: UNVERIFIED_NON_BLOCKING }))
+  const nonBlocking = [...introduced.filter((f) => !isMergeBlocking(f, blockingImpact)), ...unverifiedNonBlocking]
+  const isIncomplete = unverified.length > 0 || failedLenses.length > 0
   const verdict = blocking.length || isIncomplete ? 'NEEDS_FIXES' : 'PASS'
   return {
     verdict,
@@ -516,6 +530,7 @@ function judge(audit, lensSet, repoCount, priorNeedsFixesRounds, blockingImpact)
     blocking,
     nonBlocking,
     preExisting,
+    unverified,
   }
 }
 
@@ -539,7 +554,7 @@ function hasRepro(finding) {
   return typeof finding.repro === 'string' && finding.repro.trim() !== ''
 }
 
-function buildEvidenceLine(target, runId, rootRunId) {
+function buildEvidenceLine(target, runId, rootRunId, noTestReason) {
   const evidence = {
     v: 1,
     repo_root: target.repo_root,
@@ -550,20 +565,30 @@ function buildEvidenceLine(target, runId, rootRunId) {
     run_id: runId,
     root_run_id: rootRunId,
     review_kind: REVIEW_KIND,
+    ...(noTestReason ? { no_test_reason: noTestReason } : {}),
+    ...(PRIOR_FINDINGS ? { fix_delta: true } : {}),
   }
   return `${EVIDENCE_PREFIX}${JSON.stringify(evidence)}`
+}
+
+function findNoTestReason(audit, target) {
+  return (audit.noTestReasons || [])
+    .filter((item) => item.lens === TESTS_LENS_KEY && item.repo_root === target.repo_root)
+    .map((item) => item.reason)
+    .filter((reason) => !BLANK_TO_EVIDENCE_WRITER.test(reason))
+    .map(toOneLine)[0]
 }
 
 function buildReport(outcome, audit, reviewed, evidenceLines, precheck) {
   return [
     `VERDICT: ${outcome.verdict}`,
     `Diff: ${reviewed.map((target) => `${target.repo_root}: ${toOneLine(target.diff_stat).trim() || '0 files changed'}`).join('; ')}`,
-    ...(precheck ? [`Precheck: ${toOneLine(describePrecheck(precheck))}`] : []),
+    ...(precheck ? [`Precheck: ${toOneLine(describePrecheck(precheck))}`] : describeUnsupportedPrecheck(reviewed[0])),
     `Lenses fired: ${toOneLine(outcome.lensesFired.join(', '))}`,
     describeFindings('Merge-blocking', outcome.blocking),
     describeFindings('Non-blocking', outcome.nonBlocking),
     describeFindings('Pre-existing (present at the review base; not merge-blocking)', outcome.preExisting),
-    describeFindings('Unverified (the verifier failed; re-verify before any PASS)', audit.unverified),
+    describeFindings('Unverified (the verifier failed; re-verify before any PASS)', outcome.unverified),
     `Lenses that did not run (re-run the review): ${outcome.failedLenses.length ? toOneLine(outcome.failedLenses.join(', ')) : 'none'}`,
     `Refuted: ${audit.refuted.length}`,
     ...(outcome.needsFixesRound >= NEEDS_FIXES_ROUND_CAP && outcome.verdict === 'NEEDS_FIXES' ? [describeStepBack(outcome.needsFixesRound)] : []),
@@ -573,11 +598,16 @@ function buildReport(outcome, audit, reviewed, evidenceLines, precheck) {
   ].join('\n\n')
 }
 
+function describeUnsupportedPrecheck(target) {
+  const reason = target.precheck_required?.unsupported
+  return typeof reason === 'string' ? [`Precheck: unsupported: ${toOneLine(reason)}`] : []
+}
+
 function describeFindings(title, findings) {
   if (findings.length === 0) return `${title}: none`
   const items = findings.map((f) => {
     const adjusted = f.verdict && f.verdict.verdict === 'ADJUSTED' ? ', ADJUSTED' : ''
-    const notVerified = f.verdict && f.verdict.verdict === 'UNVERIFIED_LOW' ? ', not verified' : ''
+    const notVerified = NOT_VERIFIED_VERDICTS.includes(f.verdict?.verdict) ? ', not verified' : ''
     const unreproduced = BLOCKING_IMPACT.includes(f.impact) && !hasRepro(f) ? ', no repro' : ''
     return `- [${toOneLine(f.impact)}${adjusted}${notVerified}${unreproduced}] ${toOneLine(f.lens)}/${toOneLine(f.id)}: ${toOneLine(f.summary)}\n  At: ${toOneLine(f.file)} - ${toOneLine(f.quote)}\n  Repro: ${hasRepro(f) ? toOneLine(f.repro) : 'none'}\n  Fix: ${toOneLine(f.proposal)}`
   })
@@ -599,7 +629,11 @@ function describeLensNotes(lensNotes) {
 }
 
 function toOneLine(text) {
-  return String(text).replace(LINE_BREAKS, JOINED_LINES)
+  return String(text).replace(LINE_BREAKS, JOINED_LINES).replace(INVISIBLE_CHARACTERS, toCodePoint)
+}
+
+function toCodePoint(character) {
+  return `U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`
 }
 
 async function handBackWithOneRetry(report, evidenceLines) {

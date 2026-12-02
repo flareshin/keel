@@ -1,9 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  createRuntime, reportBetweenMarkers, evidenceLines, parseEvidenceLine, preparedLine, preparePromptCommands,
+  KEEL_HOME, createRuntime, reportBetweenMarkers, evidenceLines, parseEvidenceLine, preparedLine, preparePromptCommands,
   cleanRuleChecksNotes, CLEAN_RULE_CHECKS_SUMMARY, REPORT_START, REPORT_END, SHA_A, SHA_B, SHA_C, SHA_D,
 } from './helpers.mjs'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { blockingFindings } from '../../lib/evidence/findings.ts'
+import { SPACE_CHARS } from '../../hooks/lib/hookkit/text.ts'
+import { isBlankEitherWay } from '../../lib/evidence/text.ts'
 
 const DERIVED_RUN_ID = 'rv-20261011T090000Z-abc123'
 const CALLER_LENSES = [{ key: 'contract', prompt: 'Lens: contract.' }]
@@ -163,7 +168,7 @@ async function runWithRiskClass(riskClass, extraArgs = {}, diffStat = NON_TRIVIA
 }
 
 test('lensReview_scalesAuditEffortWithThePreparedRiskClass_whenNoEffortIsGiven', async () => {
-  const cases = [['smoke-only', 'medium'], ['light', 'medium'], ['standard', 'medium'], ['heavy', 'high'],
+  const cases = [['smoke-only', 'medium'], ['standard', 'medium'], ['heavy', 'high'], ['light', 'high'],
     [undefined, 'high'], [null, 'high'], ['unknown', 'high'], ['__proto__', 'high']]
   for (const [riskClass, effort] of cases) {
     const { result, auditEfforts } = await runWithRiskClass(riskClass)
@@ -175,7 +180,7 @@ test('lensReview_scalesAuditEffortWithThePreparedRiskClass_whenNoEffortIsGiven',
 test('lensReview_auditsATrivialDiffAtLowEffort_whenTheTierIsNotHeavy', async () => {
   const cases = [
     ['standard', ' 1 file changed, 1 insertion(+), 1 deletion(-)', 'low'],
-    ['light', ' 2 files changed, 6 insertions(+), 4 deletions(-)', 'low'],
+    ['standard', ' 2 files changed, 6 insertions(+), 4 deletions(-)', 'low'],
     ['standard', ' 2 files changed, 6 insertions(+), 5 deletions(-)', 'medium'],
     ['standard', ' 3 files changed, 3 insertions(+)', 'medium'],
     ['heavy', ' 1 file changed, 1 insertion(+)', 'high'],
@@ -197,7 +202,7 @@ test('lensReview_keepsTheTierEffort_forATrivialDelta', async () => {
 })
 
 test('lensReview_keepsTheCallerEffort_whateverTheRiskClass', async () => {
-  for (const riskClass of ['light', 'heavy']) {
+  for (const riskClass of ['standard', 'heavy']) {
     const { result, auditEfforts } = await runWithRiskClass(riskClass, { effort: 'xhigh' })
     assert.equal(result.effort, 'xhigh', riskClass)
     assert.deepEqual(auditEfforts, ['xhigh', 'xhigh', 'xhigh'], riskClass)
@@ -329,9 +334,9 @@ async function runFixDelta({ priorRounds, isClean }) {
   return rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_D }], lenses: CALLER_LENSES, rootRunId: ROUND_ROOT, prepared })
 }
 
-async function runDelta({ impact, priorFindings }) {
+async function runDelta({ impact, priorFindings, verdict = { verdict: 'CONFIRMED', evidence: 'reran' } }) {
   const audits = { contract: { findings: [finding('c1', impact)] } }
-  const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' } }
+  const verdicts = { c1: verdict }
   const rt = createRuntime({ respond: responder({ audits, verdicts }) })
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_D }], lenses: CALLER_LENSES, rootRunId: ROUND_ROOT, ...(priorFindings ? { priorFindings } : {}) })
   return [result, rt]
@@ -354,6 +359,43 @@ test('lensReview_keepsAMediumBlocking_whenTheDeltaFollowsAPass', async () => {
   const [result] = await runDelta({ impact: 'medium' })
   assert.equal(result.verdict, 'NEEDS_FIXES')
   assert.deepEqual(result.blocking.map((f) => f.id), ['c1'])
+})
+
+test('lensReview_passesWithTheMediumListedNotVerified_whenAFixDeltaVerifierCrashesOnAMedium', async () => {
+  const [result] = await runDelta({ impact: 'medium', priorFindings: ['a.py:3 drops the null check'], verdict: verifierCrash })
+  assert.equal(result.verdict, 'PASS')
+  assert.deepEqual(result.unverified, [])
+  assert.deepEqual(result.nonBlocking.map((f) => f.id), ['c1'])
+  assert.match(result.report, /Non-blocking \(1\):\n- \[medium, not verified\] contract\/c1/)
+})
+
+test('lensReview_needsFixes_whenAFixDeltaVerifierCrashesOnAHigh', async () => {
+  const [result] = await runDelta({ impact: 'high', priorFindings: ['a.py:3 drops the null check'], verdict: verifierCrash })
+  assert.equal(result.verdict, 'NEEDS_FIXES')
+  assert.deepEqual(result.unverified.map((f) => f.id), ['c1'])
+})
+
+test('lensReview_needsFixes_whenARootDeltaVerifierCrashesOnAMedium', async () => {
+  const [result] = await runDelta({ impact: 'medium', verdict: verifierCrash })
+  assert.equal(result.verdict, 'NEEDS_FIXES')
+  assert.deepEqual(result.unverified.map((f) => f.id), ['c1'])
+})
+
+test('lensReview_passesWithTheMediumListedNotVerified_whenARootVerifierCrashesOnAMediumWithoutRepro', async () => {
+  const audits = { contract: { findings: [{ ...finding('c1', 'medium'), repro: '' }] } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts: { c1: verifierCrash } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.verdict, 'PASS')
+  assert.deepEqual(result.unverified, [])
+  assert.match(result.report, /Non-blocking \(1\):\n- \[medium, not verified, no repro\] contract\/c1/)
+})
+
+test('lensReview_marksTheEvidenceAsAFixDelta_onlyWhenPriorFindingsAreGiven', async () => {
+  const [fix] = await runDelta({ impact: 'low', priorFindings: ['a.py:3 drops the null check'] })
+  assert.equal(fix.evidence[0].fix_delta, true)
+  assert.equal(parseEvidenceLine(linesStartingWith(fix.report, 'KEEL-EVIDENCE')[0]).fix_delta, true)
+  const [plain] = await runDelta({ impact: 'low' })
+  assert.deepEqual(Object.keys(plain.evidence[0]), EVIDENCE_KEYS)
 })
 
 test('lensReview_tellsTheAuditorOnlyHighBlocks_inAFixDelta', async () => {
@@ -421,6 +463,7 @@ test('lensReview_passes_whenOnlyFindingIsRefuted', async () => {
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   assert.equal(result.verdict, 'PASS')
   assert.equal(result.refutedCount, 1)
+  assert.deepEqual(result.refuted.map((refuted) => [refuted.id, refuted.quote, refuted.verdict.verdict]), [['c1', 'a.py:1 x', 'REFUTED']])
   assert.match(result.report, /Refuted: 1/)
 })
 
@@ -680,6 +723,8 @@ const BAD_HAND_BACKS = [
   ['adds an evidence line', (prompt) => `${reportBetweenMarkers(prompt)}\nKEEL-EVIDENCE: {"v":1,"repo_root":"/work/other"}`, /2 KEEL-EVIDENCE lines for 1 reviewed repo/],
   ['repeats the evidence line', (prompt) => `${reportBetweenMarkers(prompt)}\n${evidenceLines(reportBetweenMarkers(prompt))[0]}`, /2 KEEL-EVIDENCE lines for 1 reviewed repo/],
   ['adds an indented evidence line', (prompt) => `${reportBetweenMarkers(prompt)}\n  KEEL-EVIDENCE: {"v":1,"repo_root":"/work/other"}`, /2 KEEL-EVIDENCE lines for 1 reviewed repo/],
+  ['adds a byte-order-mark-prefixed evidence line', (prompt) => `${reportBetweenMarkers(prompt)}\n\uFEFFKEEL-EVIDENCE: {"v":1,"repo_root":"/work/other"}`, /line \d+ differs from the expected report/],
+  ['adds a next-line-prefixed evidence line', (prompt) => `${reportBetweenMarkers(prompt)}\n\x85KEEL-EVIDENCE: {"v":1,"repo_root":"/work/other"}`, /2 KEEL-EVIDENCE lines for 1 reviewed repo/],
   ['drops a section', (prompt) => reportBetweenMarkers(prompt).replace('Refuted: 0\n\n', ''), /line \d+ differs from the expected report/],
   ['returns only the marker lines', () => `${REPORT_START}\n${REPORT_END}`, /first line is "<missing>"/],
   ['frames the report and adds a preamble', (prompt) => `Here is the report:\n${REPORT_START}\n${reportBetweenMarkers(prompt)}\n${REPORT_END}`, /first line is "Here is the report:"/],
@@ -1094,6 +1139,14 @@ test('lensReview_runsTheReview_whenThePrecheckIsNotRequiredOrTheRequirementCould
   }
 })
 
+test('lensReview_reportsTheUnsupportedReason_whenThePrepareStepSaysTheRepoHasNoTestThePrecheckCanRun', async () => {
+  const reason = 'no test file matches tests/**/*.test.ts (the node:test paths keel precheck runs); vitest is not supported'
+  const { result } = await runWithPrecheck(undefined, requirementPrepared({ required: false, sources: 4, unsupported: reason }))
+  assert.equal(result.verdict, 'PASS')
+  assert.deepEqual(linesStartingWith(result.report, 'Precheck'), [`Precheck: unsupported: ${reason}`])
+  assert.equal(result.report.split('\n\n')[2], `Precheck: unsupported: ${reason}`)
+})
+
 test('lensReview_asksThePrepareStepForTheRequirement_onlyForASingleRootDiffWithoutAPrecheck', async () => {
   const root = await runWithPrecheck(undefined)
   const withPrecheck = await runWithPrecheck(precheckText())
@@ -1210,4 +1263,109 @@ test('lensReview_callsTheAuditByItsPluginName_underThePluginInstall', async () =
 
   assert.deepEqual(rt.record.workflows.map(({ name }) => name), ['keel:adversarial-audit'])
   assert.deepEqual(rt.record.unresolved, [])
+})
+
+test('lensReview_blockingFindingsReadBack_fromTheRenderedReport', async () => {
+  const audits = { contract: { findings: [finding('c1', 'medium'), finding('c2', 'high'), finding('c3', 'low')] } }
+  const verdicts = {
+    c1: { verdict: 'CONFIRMED', evidence: 'reran' },
+    c2: { verdict: 'ADJUSTED', evidence: 'reran', adjusted_summary: 'adjusted c2', adjusted_proposal: 'fix c2 again' },
+    c3: { verdict: 'CONFIRMED', evidence: 'reran' },
+  }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.verdict, 'NEEDS_FIXES')
+  const findings = blockingFindings(result.report)
+  assert.deepEqual(findings.map(({ text, ...finding }) => finding), [
+    { impact: 'medium', lens: 'contract', findingId: 'c1', summary: 'summary c1', file: '/work/app/a.py' },
+    { impact: 'high', lens: 'contract', findingId: 'c2', summary: 'adjusted c2', file: '/work/app/a.py' },
+  ])
+  assert.deepEqual(findings.map(({ text }) => text.split('\n')[0]), ['- [medium] contract/c1: summary c1', '- [high, ADJUSTED] contract/c2: adjusted c2'])
+  assert.match(findings[1].text, /\n {2}Fix: fix c2 again\n/)
+})
+
+test('evidenceLineSpace_matchesTheGateSet_soBothSidesRecogniseTheSameLeadingSpace', () => {
+  const source = readFileSync(join(KEEL_HOME, 'workflows', 'lens-review.js'), 'utf8')
+  assert.ok(source.includes(`const SPACE_CHARS = String.raw\`${SPACE_CHARS}\``))
+})
+
+const TESTS_LENSES = [...CALLER_LENSES, { key: 'tests', prompt: 'Lens: tests.' }]
+
+async function reviewWithTestsAudit(testsAudit, { diffs = [ROOT_DIFF], prepare } = {}) {
+  const rt = createRuntime({ respond: responder({ audits: { tests: { findings: [], notes: 'tests ran', ...testsAudit } }, prepare }) })
+  return rt.run('lens-review', { auditMode: 'split', diffs, lenses: TESTS_LENSES })
+}
+
+test('lensReview_putsTheTestsAuditorsReasonInTheEvidence_whenItNamesTheReviewedRepo', async () => {
+  const result = await reviewWithTestsAudit({ no_test_reasons: [{ repo_root: '/work/app', reason: 'Only DESIGN prose changed; no test reads it.' }] })
+  const evidence = evidenceLines(result.report).map(parseEvidenceLine)
+  assert.equal(evidence[0].no_test_reason, 'Only DESIGN prose changed; no test reads it.')
+  assert.deepEqual(result.evidence, evidence)
+})
+
+test('lensReview_leavesNoTestReasonOut_whenAnotherLensGivesIt', async () => {
+  const rt = createRuntime({ respond: responder({ audits: { contract: { findings: [], no_test_reasons: [{ repo_root: '/work/app', reason: 'Contract says no test.' }] } } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: TESTS_LENSES })
+  assert.deepEqual(Object.keys(result.evidence[0]), EVIDENCE_KEYS)
+})
+
+test('lensReview_leavesNoTestReasonOut_whenTheReasonIsBlankToTheEvidenceWriter', async () => {
+  for (const reason of ['', '  ', '\x1f\x85', 7]) {
+    const result = await reviewWithTestsAudit({ no_test_reasons: [{ repo_root: '/work/app', reason }] })
+    assert.deepEqual(Object.keys(result.evidence[0]), EVIDENCE_KEYS, JSON.stringify(reason))
+  }
+})
+
+test('lensReview_givesEachRepoOnlyItsOwnNoTestReason_whenTwoReposAreReviewed', async () => {
+  const prepare = {
+    diff_outputs: [preparedLine({ repoRoot: '/work/app/lib' }), preparedLine({ repoRoot: '/work/app', snapshotTree: SHA_C })],
+    run_id_output: DERIVED_RUN_ID, lenses_output: '',
+  }
+  const diffs = [{ repo: '/work/app/lib', base: 'origin/main' }, ROOT_DIFF]
+  const result = await reviewWithTestsAudit({ no_test_reasons: [{ repo_root: '/work/app/lib', reason: 'Only the lib README changed.' }] }, { diffs, prepare })
+  assert.equal(result.evidence[0].no_test_reason, 'Only the lib README changed.')
+  assert.deepEqual(Object.keys(result.evidence[1]), EVIDENCE_KEYS)
+})
+
+test('lensReview_joinsAMultiLineNoTestReasonIntoOneLine', async () => {
+  const result = await reviewWithTestsAudit({ no_test_reasons: [{ repo_root: '/work/app', reason: 'Only prose changed.\nNo test reads DESIGN.md.' }] })
+  assert.equal(result.evidence[0].no_test_reason, 'Only prose changed. / No test reads DESIGN.md.')
+})
+
+test('lensReview_writesInvisibleCharactersInANoTestReasonAsCodePoints', async () => {
+  const result = await reviewWithTestsAudit({ no_test_reasons: [{ repo_root: '/work/app', reason: 'Only prose\u3000changed\tno test.' }] })
+  assert.equal(result.evidence[0].no_test_reason, 'Only proseU+3000changedU+0009no test.')
+  assert.equal(result.verdict, 'PASS')
+})
+
+test('lensReview_asksTheDeltaAuditorToJudgeTheWholeRange_beforeItGivesANoTestReason', async () => {
+  const wholeRange = `git -C '/work/app' diff ${SHA_A} ${SHA_B}`
+  const delta = createRuntime({ respond: responder({ audits: { tests: { findings: [], no_test_reasons: [{ repo_root: '/work/app', reason: 'Only prose changed since the root.' }] } } }) })
+  const result = await delta.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_C }], rootRunId: DERIVED_RUN_ID, lenses: TESTS_LENSES })
+  const testsAudit = delta.record.agents.find((call) => call.opts.label === 'audit:tests')
+  assert.match(testsAudit.prompt, new RegExp(`No-test range for /work/app: ${wholeRange}\\. A no_test_reasons entry for this repo waives the test obligation for this whole range, not only the delta`))
+  assert.equal(result.evidence[0].no_test_reason, 'Only prose changed since the root.')
+
+  const root = createRuntime({ respond: responder() })
+  await root.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: TESTS_LENSES })
+  assert.doesNotMatch(root.record.agents.find((call) => call.opts.label === 'audit:tests').prompt, /No-test range/)
+})
+
+test('noTestReasonBlankSet_matchesTheEvidenceWriter_forEveryCharacter', () => {
+  const source = readFileSync(join(KEEL_HOME, 'workflows', 'lens-review.js'), 'utf8')
+  const blank = new RegExp(source.match(/const BLANK_TO_EVIDENCE_WRITER = \/(.+)\/\n/)[1])
+  const disagreeing = []
+  for (let code = 0; code <= 0xffff; code += 1) {
+    const char = String.fromCharCode(code)
+    if (blank.test(char) !== isBlankEitherWay(char)) disagreeing.push(code.toString(16))
+  }
+  assert.deepEqual(disagreeing, [])
+})
+
+test('lensReview_writesInvisibleCharactersAsCodePoints_soTheReporterCanCopyTheReportLineForLine', async () => {
+  const audits = { contract: { findings: [], notes: 'SPACE_CHARS holds 　,   and ﻿\tafter a tab' } }
+  const rt = createRuntime({ respond: responder({ audits }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.verdict, 'PASS')
+  assert.match(result.report, /\n- contract: SPACE_CHARS holds U\+3000, U\+200A and U\+FEFFU\+0009after a tab\n/)
 })

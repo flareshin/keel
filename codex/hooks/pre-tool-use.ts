@@ -8,6 +8,7 @@ import { resolveDirectory } from "../../hooks/lib/hookkit/variables.ts";
 import { writeTargets } from "../../hooks/lib/hookkit/writes.ts";
 import { run } from "../../hooks/lib/hookkit/subprocess.ts";
 import type { CompletedProcess } from "../../hooks/lib/hookkit/subprocess.ts";
+import { isGitHostingWrite } from "../../hooks/ship-gate/mcp-writes.ts";
 import { decodeStrict } from "../../measure/lib/measurekit/files.ts";
 import { emit } from "../lib/command.ts";
 import type { CommandResult } from "../lib/command.ts";
@@ -44,6 +45,10 @@ export function main(readInput: () => Buffer, runner: GuardRunner = spawnGuard):
     const calls = normalize(parseHookJson(decodeStrict(readInput(), "stdin")));
     const contexts: string[] = [];
     for (const call of calls) {
+      if (isGitHostingWrite(call.tool_name)) {
+        contexts.push(...runGuard("ship-gate", call, runner));
+        continue;
+      }
       protectAdapter(call);
       contexts.push(...runGuard("git-guard", call, runner));
       if (call.tool_name === "Bash") contexts.push(...runGuard("ship-gate", call, runner));
@@ -66,6 +71,7 @@ export function normalize(payload: unknown): Call[] {
   const name = payload["tool_name"];
   const tool = payload["tool_input"];
   if (!isJsonObject(tool)) throw new Refusal("tool_input must be an object");
+  if (typeof name === "string" && isGitHostingWrite(name)) return [payload as Call];
   if (typeof name === "string" && GUARDED_TOOLS.includes(name)) {
     if (name === "Bash" && typeof tool["command"] !== "string") throw new Refusal("Bash command is missing");
     return [payload as Call];

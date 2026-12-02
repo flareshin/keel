@@ -41,7 +41,7 @@ export interface ClaudeRun {
   stderrText: string
 }
 
-export function claudeCommand(model: string, unlockedTools: string[] = [], maxTurns = DEFAULT_MAX_TURNS): string[] {
+export function claudeCommand(model: string, unlockedTools: string[] = [], maxTurns = DEFAULT_MAX_TURNS, sessionContext: string | null = null): string[] {
   const unlockedNames = unlockedTools.flatMap((tool) => DENIED_NAMES_OF_UNLOCKABLE_TOOL[tool] ?? [])
   const tools = [...ALLOWED_TOOLS, ...unlockedTools]
   const denied = DENIED_TOOLS.filter((tool) => !unlockedNames.includes(tool))
@@ -50,8 +50,12 @@ export function claudeCommand(model: string, unlockedTools: string[] = [], maxTu
     "--settings", '{"disableAllHooks":true}',
     "--tools", tools.join(","), "--disallowedTools", denied.join(","),
     "--permission-mode", "acceptEdits", "--strict-mcp-config",
-    "--max-turns", String(maxTurns), "--no-session-persistence", "--append-system-prompt", QUESTION_PROTOCOL,
+    "--max-turns", String(maxTurns), "--no-session-persistence", "--append-system-prompt", appendedSystemPrompt(sessionContext),
   ]
+}
+
+function appendedSystemPrompt(sessionContext: string | null): string {
+  return sessionContext === null ? QUESTION_PROTOCOL : sessionContext + "\n" + QUESTION_PROTOCOL
 }
 
 export function runOnce(prompt: string, fixture: string, command: string[], configDir: string, timeoutSeconds: number): RunRecord {

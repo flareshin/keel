@@ -15,10 +15,10 @@ import { InvalidUtf8Error, isDir, isSystemError, readUtf8, resolveLinks, splitLi
 import { GitError } from "../lib/measurekit/gitutil.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
-import { allRows, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
+import { allRows, enforcingSkill, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
 import { Case, CaseError, GRADED_CHANGE, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
 import { faultReason, graderCommit, LEFTOVER_FAULT, runPasses } from "./lib/evalkit/grade.ts"
-import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isKeelLive, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isKeelLive, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
 import { CLAUDE_BINARY, claudeCommand, DEFAULT_MAX_TURNS, findOnPath, runOnce, UNLOCKABLE_TOOLS } from "./lib/evalkit/runner.ts"
 import type { RunRecord } from "./lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "./lib/evalkit/stream.ts"
@@ -31,7 +31,6 @@ const DEFAULT_REPEAT = 3
 const DEFAULT_TIMEOUT_SECONDS = 300
 const PARTIAL_SUFFIX = "-partial"
 const CASE_SUFFIX = ".case"
-const SKILL_ENFORCEMENT = "skill:"
 const RAW_DIR_PREFIX = "keel-eval-"
 const RAW_DIR_STAMP = /-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-[0-9a-f]{4}$/
 const SUITE_TOOLS_FILE = "tools.json"
@@ -172,7 +171,7 @@ function buildPlan(args: EvalArgs): Plan {
   const configDir = cliConfigDir()
   const model = args.model as string
   const settings = suiteRunSettings(keelHome, evalId)
-  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns)
+  const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, readSessionContext(configDir, keelHome, skill))
   return {
     evalId, skill, cases, fullRun, repeat: args.repeat, model, command, fixture, configDir,
     keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds,
@@ -182,8 +181,18 @@ function buildPlan(args: EvalArgs): Plan {
 function skillEnforcing(evalId: string, keelHome: string, overlayDir: string): string {
   const row = allRows(loadLedgersFrom(keelHome, overlayDir)).find((candidate) => candidate.id === evalId)
   if (row === undefined) throw new PlanError(`no ledger row with id ${JSON.stringify(evalId)}`)
-  if (!row.enforcedAt.startsWith(SKILL_ENFORCEMENT)) throw new PlanError(`ledger row ${evalId} is enforced at ${row.enforcedAt}, not by a skill`)
-  return row.enforcedAt.slice(SKILL_ENFORCEMENT.length)
+  const skill = enforcingSkill(row.enforcedAt)
+  if (skill === null) throw new PlanError(`ledger row ${evalId} is enforced at ${row.enforcedAt}, not by a skill`)
+  return skill
+}
+
+function readSessionContext(configDir: string, keelHome: string, skill: string): string | null {
+  try {
+    return sessionContextToInject(configDir, keelHome, skill)
+  } catch (error) {
+    if (isSystemError(error)) throw new PlanError(`keel principles did not load: ${error.message}`)
+    throw error
+  }
 }
 
 interface SuiteRunSettings {

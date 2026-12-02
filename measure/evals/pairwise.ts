@@ -68,7 +68,10 @@ function pairedOutputs(baseDir: string, candidateDir: string): PairInput[] {
   if (base.length === 0) usageError(COMMAND, `--base: ${baseDir} holds no output file`)
   if (candidate.length === 0) usageError(COMMAND, `--candidate: ${candidateDir} holds no output file`)
   if (base.length !== candidate.length) usageError(COMMAND, `--base holds ${plural(base.length, "output")} but --candidate holds ${plural(candidate.length, "output")}`)
-  return base.map((file, index) => ({ base: file, candidate: candidate[index] as string }))
+  const pairs = base.map((file, index) => ({ base: file, candidate: candidate[index] as string }))
+  const mismatched = pairs.find((pair) => path.extname(pair.base) !== path.extname(pair.candidate))
+  if (mismatched !== undefined) usageError(COMMAND, `${mismatched.base} and ${mismatched.candidate} have different extensions, which would tell the judge which is which`)
+  return pairs
 }
 
 function outputsIn(directory: string): string[] {

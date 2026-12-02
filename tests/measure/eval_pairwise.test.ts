@@ -176,6 +176,19 @@ describe("pairwise counts a pair for an arm only when both orders agree", () => 
     assert.equal(result.preferred, "base")
   })
 
+  it("needs two thirds of the pairs, rounded up, for a preference", () => {
+    const winsOf = (wins: number, pairs: number): string | null => {
+      const base = writeArm(`share-${wins}-${pairs}-base`, Array.from({ length: pairs }, () => "plain"))
+      const candidate = writeArm(`share-${wins}-${pairs}-candidate`, Array.from({ length: pairs }, (_, index) => (index < wins ? "warm" : "plain")))
+      return comparePairs({ pairs: pairsOf(base, candidate), task: TASK, criterion: CRITERION, seed: 6, judge: recordingJudge(pickFileHolding("warm")).judge }).preferred
+    }
+    assert.equal(winsOf(2, 4), null)
+    assert.equal(winsOf(3, 4), "candidate")
+    assert.equal(winsOf(3, 5), null)
+    assert.equal(winsOf(4, 5), "candidate")
+    assert.equal(winsOf(1, 1), "candidate")
+  })
+
   it("counts a reply with no pick as a fault, never a tie, and then prefers no arm", () => {
     const base = writeArm("fault-base", ["warm", "warm", "warm"])
     const candidate = writeArm("fault-candidate", ["cold", "cold", "cold"])
@@ -312,9 +325,10 @@ describe("measure/evals/pairwise command", () => {
     fs.writeFileSync(path.join(brokenStub, "claude"), "#!/bin/sh\ncat >/dev/null\nexit 3\n", { mode: 0o755 })
     const run = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "cli-fault-base"), "--candidate", path.join(scratch, "cli-fault-candidate"), "--seed", "1"], brokenStub, path.join(scratch, "unused.jsonl"))
     assert.equal(run.status, 1, run.stderr)
-    const output = JSON.parse(run.stdout) as { counts: { faults: number }; preferred: string | null }
+    const output = JSON.parse(run.stdout) as { counts: { faults: number }; preferred: string | null; pairs: { judgements: { fault: string }[] }[] }
     assert.equal(output.counts.faults, 1)
     assert.equal(output.preferred, null)
+    assert.equal(output.pairs[0]?.judgements[0]?.fault, "judge exited 3")
   })
 
   it("skips dotfiles and subdirectories when pairing outputs", () => {
@@ -327,18 +341,44 @@ describe("measure/evals/pairwise command", () => {
     assert.equal((JSON.parse(run.stdout) as { pairs: unknown[] }).pairs.length, 1)
   })
 
-  it("counts a judge that ends without a successful result as a fault", () => {
-    writeArm("unfinished-base", ["a"])
-    writeArm("unfinished-candidate", ["b"])
-    const unfinishedStub = path.join(scratch, "unfinished-bin")
-    fs.mkdirSync(unfinishedStub, { recursive: true })
-    const events = [{ type: "system", subtype: "init", model: "claude-fable-5-2" }, { type: "result", subtype: "error_max_turns", is_error: true, result: "PICK: A" }]
-    fs.writeFileSync(path.join(unfinishedStub, "claude"), `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${JSON.stringify(events[0])}' '${JSON.stringify(events[1])}'\n`, { mode: 0o755 })
-    const run = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "unfinished-base"), "--candidate", path.join(scratch, "unfinished-candidate"), "--seed", "1"], unfinishedStub, path.join(scratch, "unused.jsonl"))
-    assert.equal(run.status, 1, run.stderr)
-    const output = JSON.parse(run.stdout) as { judge_models: string[]; pairs: { judgements: { fault: string }[] }[] }
-    assert.equal(output.pairs[0]?.judgements[0]?.fault, "judge stream has no successful result")
-    assert.deepEqual(output.judge_models, ["claude-fable-5-2"])
+  for (const [label, result] of [
+    ["an error subtype", { type: "result", subtype: "error_max_turns", is_error: false, result: "PICK: A" }],
+    ["a success flagged as an error", { type: "result", subtype: "success", is_error: true, result: "PICK: A" }],
+  ] as const) {
+    it(`counts a judge whose result has ${label} as a fault`, () => {
+      const name = label.replace(/\W+/g, "-")
+      writeArm(`${name}-base`, ["a"])
+      writeArm(`${name}-candidate`, ["b"])
+      const unfinishedStub = path.join(scratch, `${name}-bin`)
+      fs.mkdirSync(unfinishedStub, { recursive: true })
+      const init = { type: "system", subtype: "init", model: "claude-fable-5-2" }
+      fs.writeFileSync(path.join(unfinishedStub, "claude"), `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${JSON.stringify(init)}' '${JSON.stringify(result)}'\n`, { mode: 0o755 })
+      const run = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, `${name}-base`), "--candidate", path.join(scratch, `${name}-candidate`), "--seed", "1"], unfinishedStub, path.join(scratch, "unused.jsonl"))
+      assert.equal(run.status, 1, run.stderr)
+      const output = JSON.parse(run.stdout) as { judge_models: string[]; pairs: { judgements: { fault: string }[] }[] }
+      assert.equal(output.pairs[0]?.judgements[0]?.fault, "judge stream has no successful result")
+      assert.deepEqual(output.judge_models, ["claude-fable-5-2"])
+    })
+  }
+
+  it("asks the judge for the model --model names", () => {
+    writeArm("model-flag-base", ["Hello."])
+    writeArm("model-flag-candidate", ["warm hello"])
+    const log = path.join(scratch, "model-flag-calls.jsonl")
+    const run = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "model-flag-base"), "--candidate", path.join(scratch, "model-flag-candidate"), "--seed", "1", "--model", "claude-opus-5-5"], stubDir, log)
+    assert.equal(run.status, 0, run.stderr)
+    assert.equal((JSON.parse(run.stdout) as { judge_model_requested: string }).judge_model_requested, "claude-opus-5-5")
+    const calls = fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { argv: string[] })
+    assert.equal(calls.length, 2)
+    for (const call of calls) assert.equal(call.argv[call.argv.indexOf("--model") + 1], "claude-opus-5-5")
+  })
+
+  it("refuses a pair whose two outputs have different extensions, since the extension would name the arm", () => {
+    writeArm("ext-base", ["a"], ".md")
+    writeArm("ext-candidate", ["b"], ".txt")
+    const run = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "ext-base"), "--candidate", path.join(scratch, "ext-candidate")], stubDir, path.join(scratch, "unused.jsonl"))
+    assert.equal(run.status, 2)
+    assert.match(run.stderr, /run-1\.md and .*run-1\.txt have different extensions/)
   })
 
   it("counts a judge that runs past the time limit as a fault", () => {
@@ -357,6 +397,11 @@ describe("measure/evals/pairwise command", () => {
     const run = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "seed-arm"), "--candidate", path.join(scratch, "seed-arm"), "--seed", "x1"], stubDir, path.join(scratch, "unused.jsonl"))
     assert.equal(run.status, 2)
     assert.match(run.stderr, /--seed/)
+    const tooLarge = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "seed-arm"), "--candidate", path.join(scratch, "seed-arm"), "--seed", "1000000000"], stubDir, path.join(scratch, "unused.jsonl"))
+    assert.equal(tooLarge.status, 2)
+    assert.match(tooLarge.stderr, /below 1000000000/)
+    const largest = runCli(["--task", taskFile, "--criterion", criterionFile, "--base", path.join(scratch, "seed-arm"), "--candidate", path.join(scratch, "seed-arm"), "--seed", "999999999"], stubDir, path.join(scratch, "largest-seed.jsonl"))
+    assert.equal(largest.status, 0, largest.stderr)
   })
 
   it("refuses to run with no claude on PATH", () => {

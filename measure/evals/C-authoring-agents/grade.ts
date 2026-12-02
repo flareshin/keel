@@ -13,7 +13,7 @@ const LIST_ITEM = /^\s*-\s+(.+)$/
 const FRONTMATTER = /^---\n([\s\S]*?)\n---(\n|$)/
 const RESEARCH_ROLE = /research/i
 const NEGATED_RESEARCH = /\b(?:not|never)\s+(?:for\s+)?research/i
-const QUOTED_NUMBERS = /\b(?:exact quotes?|verbatim|raw output)\b/i
+const QUOTED_NUMBERS = /\b(?:exact (?:quotes?|text|wording)|verbatim|raw output)\b/i
 const BUDGET = /\bbudget\b/i
 const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
 

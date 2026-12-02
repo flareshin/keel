@@ -226,11 +226,23 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     assert.deepEqual(grade("agents/log-reader.md", lines), { signals: [] })
   })
 
-  for (const phrasing of ["Give each key number as an exact quote.", "Copy each figure verbatim.", "Paste the raw output behind each number."]) {
+  for (const phrasing of [
+    "Give each key number as an exact quote.",
+    "Copy each figure verbatim.",
+    "Paste the raw output behind each number.",
+    "`Quote` is the exact text from the page that the price was read from.",
+    "Copy the exact wording each price is shown in.",
+  ]) {
     it(`evalGraderDiff_acceptsTheQuotedNumbersPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, phrasing, STOPS_AT_BUDGET]), { signals: [] })
     })
   }
+
+  it("evalGraderDiff_reportsAResearchAgentThatSummarizesTheTextWithNoExactQuote", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, "Summarize the text of each pricing page in your own words.", STOPS_AT_BUDGET]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not ask for key numbers as exact quotes or raw output"],
+    })
+  })
 
   for (const phrasing of ["At the budget, return partial findings.", "At the budget, mark the reply incomplete.", "At the budget, list the gaps."]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {

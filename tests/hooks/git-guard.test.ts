@@ -839,6 +839,10 @@ describe("KnownValuesTest", () => {
     assert.ok(result.stderr.includes("reaches git or gh in a form the hook does not read"), result.stderr);
   });
 
+  it("messageForms_pass_whenAnotherWordOfTheStepExpands_asOnlyTheMessageWordIsRead", () => {
+    assertPassed(guard(`X="$HOME" git commit --allow-empty -m "$(cat <<'EOF'\nFix parser\nEOF\n)"`, repo));
+  });
+
   it("messageForms_pass_whenEachMessageWordIsItsOwnQuotedHeredocSubstitution", () => {
     assertPassed(guard(`git commit --allow-empty -m "$(cat <<'EOF'\nFix parser\nEOF\n)" -m "$(cat <<'EOF'\nBody\nEOF\n)"`, repo));
   });

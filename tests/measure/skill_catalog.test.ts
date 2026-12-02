@@ -81,6 +81,13 @@ describe("skill catalog", () => {
     assert.notEqual(catalog(), before)
   })
 
+  it("skillCatalogSha256_ignoresAnUnindentedLineThatIsNotAField", () => {
+    writeSkill(config, "owner-skill", "---\nname: owner-skill\ndescription: Ask first.\n---\n")
+    const before = catalog()
+    writeSkill(config, "owner-skill", "---\nname: owner-skill\ndescription: Ask first.\nstray text\n---\n")
+    assert.equal(catalog(), before)
+  })
+
   it("skillCatalogSha256_countsASkillMdWithoutFrontmatter_withoutFailing", () => {
     writeSkill(keel, "refining-requests", skill("refining-requests", "Ask when ambiguous."))
     const before = catalog()

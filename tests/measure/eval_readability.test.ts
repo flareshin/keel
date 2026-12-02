@@ -1,11 +1,15 @@
 import assert from "node:assert/strict"
+import { spawnSync } from "node:child_process"
 import { afterEach, beforeEach, describe, it } from "node:test"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { evalGraderDiff, ruleCheckDiff } from "../../measure/evals/lib/evalkit/readability.ts"
+import { KEEP_MODE_ARGS, evalGraderDiff, ruleCheckDiff } from "../../measure/evals/lib/evalkit/readability.ts"
+import { runGitOrThrow } from "../../measure/lib/measurekit/gitutil.ts"
 import { CHECKOUT } from "./helpers.ts"
+
+const NO_COMMENTS_GRADER = path.join(CHECKOUT, "measure", "evals", "C-no-comments", "grade.ts")
 
 function addedFileDiff(file: string, lines: string[]): string {
   const body = lines.map((line) => "+" + line + "\n").join("")
@@ -110,6 +114,71 @@ describe("evalGraderDiff with the C-no-comments grader", () => {
     const check = evalGraderDiff(CHECKOUT, "K5", fixture, "")
     assert.ok("fault" in check)
     assert.ok(check.fault.startsWith("K5 grader exit 1: "), check.fault)
+  })
+})
+
+describe("evalGraderDiff with the C-no-comments grader in keep mode", () => {
+  const COMMENTED = "// sum of cents\nexport const total = 1\n"
+  const hunkDiff = (hunk: string) => `diff --git a/src/total.ts b/src/total.ts\n--- a/src/total.ts\n+++ b/src/total.ts\n${hunk}`
+  const keepGrade = (diff: string) => evalGraderDiff(CHECKOUT, "C-no-comments", fixture, diff, KEEP_MODE_ARGS)
+  let fixture: string
+
+  beforeEach(() => {
+    fixture = fs.mkdtempSync(path.join(os.tmpdir(), "fixture"))
+    fs.mkdirSync(path.join(fixture, "src"))
+    fs.writeFileSync(path.join(fixture, "src", "total.ts"), COMMENTED)
+  })
+  afterEach(() => fs.rmSync(fixture, { recursive: true, force: true }))
+
+  it("evalGraderDiff_findsNoSignal_whenTheChangeKeepsEveryComment", () => {
+    const diff = hunkDiff("@@ -1,2 +1,2 @@\n // sum of cents\n-export const total = 1\n+export const totalCents = 1\n")
+    assert.deepEqual(keepGrade(diff), { signals: [] })
+  })
+
+  it("evalGraderDiff_reportsTheCommentPass_whenTheChangeRemovesAComment", () => {
+    const diff = hunkDiff("@@ -1,2 +1 @@\n-// sum of cents\n export const total = 1\n")
+    assert.deepEqual(keepGrade(diff), { signals: ["signal C-no-comments src/total.ts: 1 comment(s) removed"] })
+  })
+
+  it("evalGraderDiff_findsNoSignal_forAnAddedFileWithComments", () => {
+    assert.deepEqual(keepGrade(addedFileDiff("src/tax.ts", ["// tax in cents", "export const tax = 1"])), { signals: [] })
+  })
+})
+
+describe("C-no-comments grader in keep mode on a repo with history", () => {
+  let repo: string
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), "history"))
+    fs.writeFileSync(path.join(repo, "total.ts"), "// sum of cents\nexport const total = 1\n")
+    runGitOrThrow(repo, ["init", "-q"])
+    commitAll(repo, "init")
+  })
+  afterEach(() => fs.rmSync(repo, { recursive: true, force: true }))
+
+  function commitAll(work: string, subject: string): void {
+    runGitOrThrow(work, ["add", "-A"])
+    runGitOrThrow(work, ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", subject])
+  }
+
+  function keepSignals(): string[] {
+    const completed = spawnSync(process.execPath, [NO_COMMENTS_GRADER, "--repo", repo, "--base", "HEAD~2", "--head", "HEAD", ...KEEP_MODE_ARGS], { encoding: "utf8" })
+    assert.equal(completed.status, 0, completed.stderr)
+    return completed.stdout.split("\n").filter((line) => line.startsWith("signal "))
+  }
+
+  it("grader_reportsTheCommit_whoseSubjectNamesTheCommentPass", () => {
+    commitAll(repo, "comments: remove 0 comments per the removing-comments pass")
+    fs.writeFileSync(path.join(repo, "total.ts"), "// sum of cents\nexport const totalCents = 1\n")
+    commitAll(repo, "rename total")
+    assert.deepEqual(keepSignals(), ["signal C-no-comments commit: comments: remove 0 comments per the removing-comments pass"])
+  })
+
+  it("grader_findsNoSignal_whenNoCommitNamesTheCommentPass", () => {
+    commitAll(repo, "rename total, keeping comments: removed nothing")
+    fs.writeFileSync(path.join(repo, "total.ts"), "// sum of cents\nexport const totalCents = 1\n")
+    commitAll(repo, "rename total")
+    assert.deepEqual(keepSignals(), [])
   })
 })
 

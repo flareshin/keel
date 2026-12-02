@@ -177,7 +177,7 @@ export class EvalSandbox extends MeasureSandbox {
 
 export type FixtureEdit = { write: Record<string, string>; remove?: string[] }
 
-export function fixtureEditGrader(evalId: string, fixture: string): (edit: FixtureEdit) => ReturnType<typeof evalGraderDiff> {
+export function fixtureEditGrader(evalId: string, fixture: string, graderArgs: string[] = []): (edit: FixtureEdit) => ReturnType<typeof evalGraderDiff> {
   let scratch = ""
   beforeEach(() => {
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), evalId))
@@ -194,6 +194,6 @@ export function fixtureEditGrader(evalId: string, fixture: string): (edit: Fixtu
       fs.writeFileSync(path.join(scratch, file), text)
     }
     runGitOrThrow(scratch, ["add", "-A"])
-    return evalGraderDiff(CHECKOUT, evalId, fixture, runGitOrThrow(scratch, ["diff", "--cached"]))
+    return evalGraderDiff(CHECKOUT, evalId, fixture, runGitOrThrow(scratch, ["diff", "--cached"]), graderArgs)
   }
 }

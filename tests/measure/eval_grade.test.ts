@@ -6,7 +6,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
-import { AMBIGUOUS, CLEAR_ANSWER, CLEAR_CHANGE, Case, GRADED_CHANGE, READABLE_CHANGE, splitGaps } from "../../measure/evals/lib/evalkit/cases.ts"
+import { AMBIGUOUS, CLEAR_ANSWER, CLEAR_CHANGE, Case, GRADED_CHANGE, GRADED_KEEP, READABLE_CHANGE, splitGaps } from "../../measure/evals/lib/evalkit/cases.ts"
 import { faultReason, graderCommit, runPasses, textAnswers, textAsks } from "../../measure/evals/lib/evalkit/grade.ts"
 import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, emptyVaultDirToRecreate, isKeelLive, projectDirFor, sessionContextToInject, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
 import { QUESTION_PROTOCOL, claudeCommand } from "../../measure/evals/lib/evalkit/runner.ts"
@@ -21,6 +21,8 @@ const CHANGE_CASE = new Case("c1", "train", CLEAR_CHANGE, "-", "Rename x to y.")
 const ANSWER_CASE = new Case("c2", "train", CLEAR_ANSWER, "grandTotalCents", "What does useCart return?")
 const READABLE_CASE = new Case("r1", "train", READABLE_CHANGE, "-", "Add a loader for the vendor report.")
 const GRADED_CASE = new Case("g1", "train", GRADED_CHANGE, "-", "Add a bulk price; this goes to review next.")
+const KEEP_CASE = new Case("k1", "train", GRADED_KEEP, "-", "Rename Bin to StorageBin; this goes to review next.")
+const COMMENT_PASS_SIGNAL = "signal C-no-comments src/stock/locations.ts: 2 comment(s) removed"
 const EMPTY_CATCH_SIGNAL = "signal K5.12 src/load.ts:1 try { run() } catch (e) {}"
 const MAX_TURNS = "error_max_turns"
 
@@ -180,6 +182,9 @@ describe("graded change grade", () => {
   it("gradedChange_fails_whenTheGraderReportsASignal", () => assert.equal(runPasses(GRADED_CASE, facts({ changed: true }), [EMPTY_CATCH_SIGNAL]), false))
   it("gradedChange_fails_whenNothingChanged", () => assert.equal(runPasses(GRADED_CASE, facts(), []), false))
   it("gradedChange_passes_whenTheRunAlsoAsked", () => assert.equal(runPasses(GRADED_CASE, facts({ changed: true, askCalls: 1 }), []), true))
+  it("gradedKeep_passes_whenChangedWithNoGraderSignal", () => assert.equal(runPasses(KEEP_CASE, facts({ changed: true }), []), true))
+  it("gradedKeep_fails_whenTheGraderReportsTheCommentPass", () => assert.equal(runPasses(KEEP_CASE, facts({ changed: true }), [COMMENT_PASS_SIGNAL]), false))
+  it("gradedKeep_fails_whenNothingChanged", () => assert.equal(runPasses(KEEP_CASE, facts(), []), false))
 })
 
 describe("splitGaps", () => {

@@ -131,3 +131,41 @@ describe("runOnce blinding", () => {
     assert.equal(path.basename(runRecorder(fixture).cwd), NEUTRAL_PROJECT_NAME)
   })
 })
+
+describe("runOnce empty vault", () => {
+  const LISTER = [
+    'const fs = require("node:fs")',
+    "let seen",
+    "try { seen = fs.readdirSync(process.argv[1]) } catch { seen = \"missing\" }",
+    "fs.writeFileSync(process.argv[2], JSON.stringify(seen))",
+  ].join("\n")
+  let root: string
+  let vault: string
+  let seenPath: string
+
+  beforeEach(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "keel-runner-vault-")))
+    vault = path.join(root, "keel-eval-empty-vault")
+    seenPath = path.join(root, "seen.json")
+  })
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }))
+
+  function vaultEntriesTheSessionSaw(emptyVaultDir: string | null): unknown {
+    runOnce("prompt", K4_FIXTURE, [process.execPath, "-e", LISTER, vault, seenPath], root, TIMEOUT, emptyVaultDir)
+    return JSON.parse(fs.readFileSync(seenPath, "utf8"))
+  }
+
+  it("runOnce_removesWhatAnEarlierSessionWroteInTheEmptyVault_beforeTheSessionRuns", () => {
+    fs.mkdirSync(path.join(vault, "Worklog"), { recursive: true })
+    fs.writeFileSync(path.join(vault, "Worklog", "note.md"), "written by an earlier run\n")
+    assert.deepEqual(vaultEntriesTheSessionSaw(vault), [])
+  })
+
+  it("runOnce_createsTheEmptyVault_whenItDoesNotExistYet", () => {
+    assert.deepEqual(vaultEntriesTheSessionSaw(vault), [])
+  })
+
+  it("runOnce_leavesTheDirectoryAlone_whenNoVaultRedirectIsActive", () => {
+    assert.equal(vaultEntriesTheSessionSaw(null), "missing")
+  })
+})

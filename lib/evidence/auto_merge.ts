@@ -9,7 +9,6 @@ import type { Decision, Outgoing } from './verify.ts';
 
 export const KIND = 'auto_merge';
 const WRITER = 'ship-gate';
-const PASS = 'PASS';
 
 export interface ChainHead {
   root_run_id: string;
@@ -50,7 +49,7 @@ export function record(landing: Landing): store.Evidence | null {
 }
 
 export function autoMerged(chain: Chain, repoKey: string, row: GatedRepo | null): boolean {
-  if (row === null || !registry.mergesWithoutApproval(row) || chain.head.verdict !== PASS) return false;
+  if (row === null || !registry.mergesWithoutApproval(row) || chain.head.verdict !== verify.PASS) return false;
   const head = stringifySorted(chainHead(chain));
   return store.load(KIND, repoKey).some((evidence) =>
     Array.isArray(evidence['chains']) && evidence['chains'].some((named: unknown) => stringifySorted(named) === head));

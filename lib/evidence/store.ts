@@ -68,7 +68,7 @@ export function write(kind: string, body: { [key: string]: unknown }, repoKey: s
 
 export function compose(kind: string, body: { [key: string]: unknown }): Evidence {
   const now = env.utcNow();
-  const lifetime = env.CHAIN_LIFETIME_KINDS.includes(kind) ? env.CONSENT_TTL_MS : env.EVIDENCE_TTL_MS;
+  const lifetime = env.CHAIN_LIFETIME_KINDS.includes(kind) ? env.CHAIN_LIFETIME_TTL_MS : env.EVIDENCE_TTL_MS;
   return {
     schema: SCHEMA,
     kind,

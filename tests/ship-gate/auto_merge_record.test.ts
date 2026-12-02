@@ -99,6 +99,13 @@ describe('AutoMergeRecordTest', () => {
     assert.deepEqual(autoMergeRecords(feature.sandbox), []);
   });
 
+  test('autoMergeRecord_isNotWritten_whenTheOwnerApprovedTheChainInAnAutoMergeRepo', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    feature.sandbox.approve(ROOT);
+    assert.equal(landOnMain(feature).rc, 0);
+    assert.deepEqual(autoMergeRecords(feature.sandbox), []);
+  });
+
   test('autoMergeRecord_isNotWritten_whenAnotherStepOfTheSameCommandIsDenied', (t) => {
     const feature = reviewedAndTestedFeature(t);
     const run = feature.sandbox.push(feature.repo, 'git push origin HEAD:main && git push --all origin');

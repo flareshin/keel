@@ -21,6 +21,9 @@ evidence locations with `KEEL_OVERLAY_DIR` and `KEEL_DATA_DIR`. Defaults are
 `~/git/keel-overlay` and `~/.claude`; the latter intentionally shares existing
 keel evidence. `--home <temporary directory>` isolates a test installation;
 unset `CODEX_HOME` when testing the default home layout.
+Run it from the checkout that moves only by merge: `--write` refuses when keel is
+a linked worktree, and the dry run and `--check` report it, unless
+`--allow-worktree` is given. `--unlink` works from any checkout.
 
 Existing equivalent skill links are preserved and remain outside adapter
 ownership. Conflicting files cause a refusal before writes. Existing
@@ -31,6 +34,13 @@ PERSONAL.md or the Codex runtime instructions by running `--write` again.
 Shared skill ownership is recorded in `~/.agents/keel-codex-skills.json` under an exclusive installer lock. Each profile registers a reference; only the last unlink removes adapter-created links. Pre-existing links remain user-owned. Unlink uses recorded state even when sources have changed.
 The installer preflights conflicts; an OS failure during writing can still leave
 a partial installation. Keep its output and reconcile affected paths before retrying.
+
+`--check` is the drift check: it exits 1 when the installed instructions, hooks
+or skill links no longer match this checkout, for example after a merge changed
+`PRINCIPLES.md`. Its JSON also lists `notices` that do not change the exit code:
+each dangling link in `~/.agents/skills`, whoever created it. A user-owned skill
+whose source is gone shows as `forget <path>`: the registry drops its record and
+the link stays.
 
 Start a new Codex session after installation. Open `/hooks` in the Codex CLI,
 review the generated command and trust its exact definition. This adapter never
@@ -44,7 +54,7 @@ execution depends on the installed runtime and trust settings.
 | --- | --- |
 | Charter and owner preferences | Generated user `AGENTS.md`: shared PRINCIPLES.md + optional PERSONAL.md + Codex runtime guidance |
 | Skills | Core, overlay and Codex skill folders linked into `~/.agents/skills` |
-| Tool guards | Codex PreToolUse → `codex/hooks/pre-tool-use.ts` → existing git-guard and ship-gate hooks |
+| Tool guards | Codex PreToolUse → `codex/hooks/pre-tool-use.ts` → existing git-guard and ship-gate hooks; a git-hosting MCP write (merge, push, ref move) → ship-gate alone |
 | Patch edits | Each add/update/delete/move becomes a Write-shaped guard input; added text is scanned |
 | Test evidence | Existing `bin/keel test -- <command>` with explicit shared runtime paths |
 | Independent review | `$keel-review` with a fresh context or supported `codex review` invocation |
@@ -59,7 +69,7 @@ The hook is synchronous. As with Codex hooks generally, a runtime failure before
 that JSON is emitted may not stop the tool. Interactive `write_stdin`, hosted
 tools, or tool paths outside the registered matcher are not enforcement coverage.
 
-Claude's `report-gate`, `model-assign`, `handoff`, stack hooks, JS Workflow engine,
+Claude's `report-gate`, `model-assign`, stack hooks such as `env-preflight`, JS Workflow engine,
 `commands/ship1.md`, `commands/xrepo.md` and scheduled tasks are not ported or
 registered. Existing unrelated user skill links, including an older `ship1`, are
 left alone. This is not full Claude/Codex feature parity. A native review does

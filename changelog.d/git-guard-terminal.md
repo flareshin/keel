@@ -1,0 +1,1 @@
+- git-guard judges `mcp__terminal__run_in_terminal` like a Bash call in the terminal's `cwd` (the session cwd when it names none), so a command typed into the desktop app's terminal panel meets the same F-hookskip, F-secrets, F-force-push and comment checks as Bash.

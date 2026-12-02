@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { splitlines } from '../../hooks/lib/hookkit/text.ts';
-import { AUTO_MERGE_REGISTRY, LOGIC_WITH_TEST, PUSH_APPROVAL_REGISTRY, Sandbox, expireEvidence } from './helpers.ts';
+import { AUTO_MERGE_REGISTRY, DEFAULT_RULES, LOGIC_WITH_TEST, PUSH_APPROVAL_REGISTRY, Sandbox, expireEvidence } from './helpers.ts';
 import type { Repo, Run } from './helpers.ts';
 
 const TEST_FILE = 'tests/test_a.py';
@@ -12,6 +12,8 @@ const HEAVY_FILE = 'src/core/billing/a.py';
 const TWO_LINE_TEST = 'def test_a():\n    assert True\n';
 const ONE_LINE_TEST = 'def test_a(): assert True\n';
 const PUSH_FEATURE = 'git push origin feature';
+const UNRELATED_RUN = 'rv-unrelated-0001';
+const NEWEST_CREATED_AT = '2099-01-01T00:00:00Z';
 
 function feature(sandbox: Sandbox, files: Record<string, string | Buffer> = LOGIC_WITH_TEST): Repo {
   const repo = sandbox.clone('acme', 'app');
@@ -44,6 +46,19 @@ function sandboxAndFeature(t: TestContext, registry?: string[], files?: Record<s
   return [sandbox, feature(sandbox, files)];
 }
 
+function reviewUnrelatedBranch(sandbox: Sandbox, repo: Repo, path = 'src/other.py'): void {
+  repo.git('checkout', '-q', '-b', 'other', 'origin/main');
+  repo.commit({ [path]: "print('other')\n" }, 'other change');
+  sandbox.review(repo, { runId: UNRELATED_RUN, session: 's2', agentId: 'ag2' });
+  repo.git('checkout', '-q', 'feature');
+  for (const path of sandbox.evidenceFiles('review')) {
+    const evidence = JSON.parse(readFileSync(path, 'utf8'));
+    if (evidence.root_run_id !== UNRELATED_RUN) continue;
+    evidence.created_at = NEWEST_CREATED_AT;
+    writeFileSync(path, JSON.stringify(evidence) + '\n');
+  }
+}
+
 describe('PushScenarioTest', () => {
   test('push_passes_whenReviewTestsAndApprovalCoverTheChange', (t) => {
     const [sandbox, repo] = sandboxAndFeature(t);
@@ -52,6 +67,31 @@ describe('PushScenarioTest', () => {
     assert.equal(line.risk, 'standard');
     assert.equal(line.root_run_id, 'rv-root-0001');
     assert.equal(line.head, repo.head());
+    assert.equal(line.base, repo.git('merge-base', 'origin/main', 'HEAD').trim());
+  });
+
+  test('push_deniesAsWholeRepo_whenTheRemoteIsConfiguredAsAMirror', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.fullBundle(repo);
+    repo.git('config', 'remote.origin.mirror', 'true');
+    assertDenied(sandbox.push(repo, 'git push origin'), 'F-irreversible', 'cannot be attributed to one branch');
+  });
+
+  test('barePush_deniesAsWholeRepo_whenThePushRemoteItResolvesIsAMirror', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.fullBundle(repo);
+    repo.git('remote', 'add', 'backup', repo.git('remote', 'get-url', 'origin').trim());
+    repo.git('config', 'remote.pushDefault', 'backup');
+    repo.git('config', 'remote.backup.mirror', 'true');
+    assertDenied(sandbox.push(repo, 'git push'), 'F-irreversible', 'cannot be attributed to one branch');
+  });
+
+  test('push_failsClosed_whenTheMirrorSettingOfTheRemoteCannotBeRead', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.fullBundle(repo);
+    const url = repo.git('remote', 'get-url', 'origin').trim();
+    repo.git('config', `remote.${url}.mirror`, 'maybe');
+    assertDenied(sandbox.push(repo, `git push ${url} feature`), 'K1', `cannot read whether remote ${url} is a mirror`);
   });
 
   test('push_deniesK3_whenTestsEvidenceMissing', (t) => {
@@ -60,6 +100,7 @@ describe('PushScenarioTest', () => {
     sandbox.approve('rv-root-0001');
     assertDenied(sandbox.push(repo, PUSH_FEATURE), 'K3', 'no tests evidence');
     assert.equal(sandbox.fires('K3', 'deny')[0].risk, 'standard');
+    assert.equal(sandbox.fires('K3', 'deny')[0].base, repo.git('merge-base', 'origin/main', 'HEAD').trim());
   });
 
   test('push_passesWithoutApproval_whenReviewAndTestsCoverTheChange', (t) => {
@@ -146,7 +187,7 @@ describe('PushScenarioTest', () => {
     const rootTree = snapshotTree(sandbox, repo);
     sandbox.review(repo, { verdict: 'NEEDS_FIXES' });
     repo.commit({ 'src/a.py': 'print(2)\n' }, 'fix');
-    sandbox.review(repo, { runId: 'rv-delta-0002', rootRunId: 'rv-root-0001', since: rootTree });
+    sandbox.review(repo, { runId: 'rv-delta-0002', rootRunId: 'rv-root-0001', since: rootTree, fixDelta: true });
     sandbox.testsEvidence(repo);
     sandbox.approve('rv-root-0001');
     assertPassed(sandbox, sandbox.push(repo, PUSH_FEATURE));
@@ -210,7 +251,7 @@ describe('PushScenarioTest', () => {
     const sandbox = new Sandbox(t);
     const repo = sandbox.clone('acme', 'app');
     repo.branch('feature');
-    repo.commit({ 'README.md': null }, 'delete readme');
+    repo.commit({ 'README.md': null, 'tests/test_a.py': LOGIC_WITH_TEST['tests/test_a.py'] }, 'delete readme');
     sandbox.fullBundle(repo);
     assertPassed(sandbox, sandbox.push(repo, PUSH_FEATURE));
   });
@@ -342,19 +383,38 @@ describe('PushScenarioTest', () => {
     assertDenied(sandbox.push(repo, PUSH_FEATURE), 'K3', 'add test infrastructure first');
   });
 
-  test('push_passesWithoutTests_whenRegistryHasNoTestsAndChangeIsLight', (t) => {
-    const [sandbox, repo] = sandboxAndFeature(t, ['acme/app\tcode\tmain\tacme\tnone'], { 'docs/guide.md': 'light\n' });
+  test('push_deniesK3_whenRegistryHasNoTestsAndChangeIsDocsOnly', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t, ['acme/app\tcode\tmain\tacme\tnone'], { 'docs/guide.md': 'docs\n' });
     sandbox.review(repo);
     sandbox.approve('rv-root-0001');
-    const line = assertPassed(sandbox, sandbox.push(repo, PUSH_FEATURE));
-    assert.equal(line.risk, 'light');
+    assertDenied(sandbox.push(repo, PUSH_FEATURE), 'K3', 'add test infrastructure first: acme/app has tests=none and the change is standard');
   });
 
-  test('push_deniesRisk_whenEvenALightChangeHasOnlySingleLensReview', (t) => {
-    const [sandbox, repo] = sandboxAndFeature(t, ['acme/app\tcode\tmain\tacme\tnone'], { 'docs/guide.md': 'light\n' });
+  test('push_deniesK3_whenADocsOnlyChangeHasNoTestInTheRange', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t, undefined, { 'docs/guide.md': 'docs\n', 'README.md': 'readme\n' });
+    sandbox.pushBundle(repo);
+    assertDenied(sandbox.push(repo, PUSH_FEATURE), 'K3', 'logic changed with no test in the same range: README.md, docs/guide.md');
+    assert.equal(sandbox.fires('K3', 'deny')[0].risk, 'standard');
+  });
+
+  test('push_classesATestOnlyChangeAsStandard', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t, undefined, { 'tests/test_a.py': LOGIC_WITH_TEST['tests/test_a.py'] });
+    sandbox.fullBundle(repo);
+    assert.equal(assertPassed(sandbox, sandbox.push(repo, PUSH_FEATURE)).risk, 'standard');
+  });
+
+  test('push_failsClosed_whenARiskRuleStillNamesTheRetiredLightClass', (t) => {
+    const sandbox = new Sandbox(t, undefined, [...DEFAULT_RULES, 'acme\tdocs/*\tlight']);
+    const repo = feature(sandbox, { 'docs/guide.md': 'docs\n', 'tests/test_a.py': 'def test_a():\n    assert True\n' });
+    sandbox.fullBundle(repo);
+    assertDenied(sandbox.push(repo, PUSH_FEATURE), 'K1', 'risk-rules.tsv: unknown class "light"');
+  });
+
+  test('push_deniesRisk_whenEvenADocsChangeHasOnlySingleLensReview', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t, ['acme/app\tcode\tmain\tacme\tnone'], { 'docs/guide.md': 'docs\n' });
     sandbox.review(repo, { kind: 'single-lens' });
     assertDenied(sandbox.push(repo, PUSH_FEATURE), 'risk', 'every change needs a lens-review chain');
-    assert.equal(sandbox.fires('risk', 'deny')[0].risk, 'light');
+    assert.equal(sandbox.fires('risk', 'deny')[0].risk, 'standard');
   });
 
   test('push_passes_whenAnotherAgentPushes', (t) => {
@@ -369,5 +429,182 @@ describe('PushScenarioTest', () => {
     const path = sandbox.evidenceFiles('review')[0]!;
     expireEvidence(path);
     assertDenied(sandbox.push(repo, PUSH_FEATURE), 'K1', 'no review evidence');
+  });
+
+  test('push_deniesWithoutNamingAnUnrelatedChain_whenNoReviewSawTheChange', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    reviewUnrelatedBranch(sandbox, repo);
+    sandbox.testsEvidence(repo);
+    const run = sandbox.push(repo, PUSH_FEATURE);
+    assertDenied(run, 'K1', 'run lens-review on this change');
+    assert.ok(!run.stderr.includes(UNRELATED_RUN), run.stderr);
+  });
+
+  test('push_namesTheChainThatReviewedTheChange_overANewerUnrelatedChain', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.fullBundle(repo);
+    repo.commit({ 'src/a.py': "print('edited')\n" }, 'edit after review');
+    reviewUnrelatedBranch(sandbox, repo);
+    const run = sandbox.push(repo, PUSH_FEATURE);
+    assertDenied(run, 'K1', 'chain rv-root-0001 does not cover: src/a.py (content or mode changed after review)');
+    assert.ok(!run.stderr.includes(UNRELATED_RUN), run.stderr);
+  });
+
+  test('push_namesTheChainThatReviewedMoreOfTheChange_whenANewerChainSharesOnePath', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.fullBundle(repo);
+    repo.commit({ 'src/a.py': "print('edited')\n" }, 'edit after review');
+    reviewUnrelatedBranch(sandbox, repo, 'src/a.py');
+    const run = sandbox.push(repo, PUSH_FEATURE);
+    assertDenied(run, 'K1', 'chain rv-root-0001 does not cover: src/a.py (content or mode changed after review)');
+    assert.ok(!run.stderr.includes(UNRELATED_RUN), run.stderr);
+  });
+});
+
+const NO_APPROVAL = 'no approval bound to chain head';
+const FEATURE_ONTO_MAIN = 'git push origin feature:main';
+
+function mergedIntoMain(repo: Repo, ...mergeOptions: string[]): void {
+  repo.git('checkout', '-q', 'main');
+  repo.git('merge', '-q', ...mergeOptions, '--no-edit', 'feature');
+}
+
+function assertNeedsApproval(sandbox: Sandbox, repo: Repo, command: string): void {
+  assertDenied(sandbox.push(repo, command), 'K1', NO_APPROVAL);
+  sandbox.approve('rv-root-0001');
+  assertPassed(sandbox, sandbox.push(repo, command));
+}
+
+describe('IntegrationBasePushTest', () => {
+  for (const command of [
+    FEATURE_ONTO_MAIN, 'git push origin feature:refs/heads/main', 'git push origin feature:heads/main',
+    'git push origin HEAD:main', 'git push origin +feature:main', 'git push origin feature:HEAD',
+  ]) {
+    test(`pushOntoTheIntegrationBase_needsAnApproval: ${command}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.pushBundle(repo);
+      assertNeedsApproval(sandbox, repo, command);
+    });
+  }
+
+  for (const command of ['git push origin main', 'git push origin refs/heads/main', 'git push origin HEAD', 'git push origin @', 'git push']) {
+    test(`pushOfMainAfterALocalMerge_needsAnApproval: ${command}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.pushBundle(repo);
+      mergedIntoMain(repo, '--ff-only');
+      assertNeedsApproval(sandbox, repo, command);
+    });
+  }
+
+  for (const mergeOption of ['--ff-only', '--no-ff']) {
+    test(`pushOfMainAfterAnApprovedLocalMerge_passes: ${mergeOption}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.fullBundle(repo);
+      mergedIntoMain(repo, mergeOption);
+      const line = assertPassed(sandbox, sandbox.push(repo, 'git push origin main'));
+      assert.equal(line.head, repo.head());
+    });
+  }
+
+  for (const command of ['git push', PUSH_FEATURE, 'git push origin HEAD']) {
+    test(`push_needsAnApproval_whenPushDefaultUpstreamMapsTheBranchToMain: ${command}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.pushBundle(repo);
+      repo.git('branch', '-q', '--set-upstream-to=origin/main');
+      repo.git('config', 'push.default', 'upstream');
+      assertNeedsApproval(sandbox, repo, command);
+    });
+  }
+
+  test('gitItself_sendsAColonLessNamedPushToTheUpstream_whenPushDefaultIsUpstream', (t) => {
+    const [, repo] = sandboxAndFeature(t);
+    repo.git('branch', '-q', '--set-upstream-to=origin/main');
+    repo.git('config', 'push.default', 'upstream');
+    repo.git('push', '-q', 'origin', 'feature');
+    const remoteHeads = repo.git('ls-remote', '--heads', 'origin');
+    assert.match(remoteHeads, new RegExp(`^${repo.head()}\\trefs/heads/main$`, 'm'), remoteHeads);
+  });
+
+  for (const pushDefault of [null, 'simple', 'current']) {
+    test(`barePush_passesWithoutAnApproval_whenPushDefaultSendsTheBranchToItsOwnName: ${pushDefault ?? 'unset'}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.pushBundle(repo);
+      repo.git('branch', '-q', '--set-upstream-to=origin/main');
+      if (pushDefault !== null) repo.git('config', 'push.default', pushDefault);
+      assertPassed(sandbox, sandbox.push(repo, 'git push'));
+    });
+  }
+
+  for (const command of ['git push origin HEAD', 'git push']) {
+    test(`push_needsAnApproval_whenHeadIsDetached: ${command}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.pushBundle(repo);
+      repo.git('checkout', '-q', '--detach');
+      assertNeedsApproval(sandbox, repo, command);
+    });
+  }
+
+  test('push_needsAnApproval_whenTheDestinationIsARunTimeWord', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    assertNeedsApproval(sandbox, repo, 'git push origin "feature:$BRANCH"');
+  });
+
+  test('barePush_needsAnApproval_whenPushDefaultIsMatching', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    repo.git('config', 'push.default', 'matching');
+    assertNeedsApproval(sandbox, repo, 'git push origin');
+  });
+
+  for (const command of [PUSH_FEATURE, 'git push']) {
+    test(`pushWithoutADestination_needsAnApproval_whenTheRemoteMapsItsRefs: ${command}`, (t) => {
+      const [sandbox, repo] = sandboxAndFeature(t);
+      sandbox.pushBundle(repo);
+      repo.git('config', 'remote.origin.push', 'refs/heads/feature:refs/heads/main');
+      assertNeedsApproval(sandbox, repo, command);
+    });
+  }
+
+  test('pushWithoutADestination_needsAnApproval_whenTheNamedRemoteMapsItsRefs', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    repo.git('remote', 'add', 'mirror', repo.git('remote', 'get-url', 'origin').trim());
+    repo.git('config', 'remote.mirror.push', 'refs/heads/feature:refs/heads/main');
+    assertNeedsApproval(sandbox, repo, 'git push mirror feature');
+  });
+
+  test('pushOfATagOntoMain_needsAnApproval', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    repo.git('tag', 'v1');
+    assertNeedsApproval(sandbox, repo, 'git push origin v1:main');
+  });
+
+  test('pushOfAPatternRefspec_isDenied', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    assertDenied(sandbox.push(repo, "git push origin 'refs/heads/*:refs/heads/*'"), 'K1', 'refspec source refs/heads/* does not name a commit');
+  });
+
+  test('push_isDenied_whenAnEnvironmentConfigMayMapTheBranchToMain', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    repo.git('branch', '-q', '--set-upstream-to=origin/main');
+    const command = `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=upstream ${PUSH_FEATURE}`;
+    assertDenied(sandbox.push(repo, command), 'K1', '`GIT_CONFIG_COUNT=1` changes git config the gate reads from the clone');
+  });
+
+  test('pushOntoAnotherBranch_passesWithoutAnApproval', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t);
+    sandbox.pushBundle(repo);
+    assertPassed(sandbox, sandbox.push(repo, 'git push origin feature:release'));
+    assertPassed(sandbox, sandbox.push(repo, 'git push origin HEAD'));
+  });
+
+  test('pushOntoTheIntegrationBase_passesWithoutAnApproval_whenTheRegistryMergesThisRepo', (t) => {
+    const [sandbox, repo] = sandboxAndFeature(t, AUTO_MERGE_REGISTRY);
+    sandbox.pushBundle(repo);
+    assertPassed(sandbox, sandbox.push(repo, FEATURE_ONTO_MAIN));
   });
 });

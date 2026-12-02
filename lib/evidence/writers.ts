@@ -1,10 +1,12 @@
 import { join } from 'node:path';
 import { InvalidUtf8Error, expandHome, isFile, isSystemError, readUtf8, resolveLinks, splitLines } from '../../measure/lib/measurekit/files.ts';
 import { compareCodePoints, isJsonObject, parseJsonKeepingIntegers } from '../../measure/lib/measurekit/json.ts';
+import * as approver from './approver.ts';
 import { buildChains } from './chain.ts';
 import type { Chain } from './chain.ts';
 import * as codexReview from './codex_review.ts';
 import * as env from './env.ts';
+import { carriesFindings, logBlockingFindings } from './findings.ts';
 import * as gitcmd from './gitcmd.ts';
 import { isBlankEitherWay, isWhitespaceBothWays } from './text.ts';
 import * as registry from './registry.ts';
@@ -15,12 +17,16 @@ export type JsonObject = Record<string, any>;
 
 const REVIEW_CLAIM_KEYS = ['v', 'repo_root', 'review_base', 'head', 'snapshot_tree', 'since', 'run_id', 'root_run_id', 'review_kind'];
 export const NO_TEST_REASON = 'no_test_reason';
+export const FIX_DELTA = 'fix_delta';
+const LENS_REVIEW = 'lens-review';
+const NEEDS_FIXES = 'NEEDS_FIXES';
 const SOURCE_KEYS = ['session_id', 'agent_id', 'agent_type', 'transcript_path', 'agent_transcript_path', 'via'];
-const REVIEW_KINDS = ['lens-review', 'single-lens'];
-const VERDICTS = ['PASS', 'NEEDS_FIXES'];
+const REVIEW_KINDS = [LENS_REVIEW, 'single-lens'];
+const VERDICTS = ['PASS', NEEDS_FIXES];
 const VIAS = ['SubagentHandback', 'SubagentStop'];
 export const FORK_AGENT_TYPE = 'fork';
 const APPROVAL_SOURCE = 'cli';
+export const APPROVAL_KIND = 'approval';
 const REPO_KEY_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 export function isJsonRecord(value: unknown): value is JsonObject {
@@ -45,11 +51,15 @@ export function writeReview(request: JsonObject): JsonObject {
   const verdict = request['verdict'];
   if (!VERDICTS.includes(verdict)) throw new Usage(`verdict must be one of ${VERDICTS.join(', ')}`);
   const source = validatedSource(request['source']);
+  const report = validatedReport(request['report']);
   checkProvenance(source);
   const [repoRoot, repoKey] = repoOf(claim['repo_root']);
   checkObjects(repoRoot, claim);
   const reviewedTree = claim['head'] ? gitcmd.treeOfCommit(repoRoot, claim['head']) : claim['snapshot_tree'];
-  const [sinceId, sinceTree] = resolveSince(repoKey, claim);
+  const sinceReview = resolveSince(repoKey, claim);
+  checkDeltaBar(claim, sinceReview);
+  const sinceId = sinceReview?.evidence_id ?? null;
+  const sinceTree = sinceReview ? claim['since'] : null;
   const duplicate = sameReview(repoKey, claim['run_id'], reviewedTree);
   if (duplicate) return { evidence_id: duplicate.evidence_id, repo: repoKey, paths: duplicate.paths.length };
   const diffFrom = sinceTree || claim['review_base'];
@@ -63,7 +73,27 @@ export function writeReview(request: JsonObject): JsonObject {
     [NO_TEST_REASON]: claim[NO_TEST_REASON] ?? null,
   };
   const evidence = store.write('review', body, repoKey);
-  return { evidence_id: evidence.evidence_id, repo: repoKey, paths: paths.length };
+  const written = { evidence_id: evidence.evidence_id, repo: repoKey, paths: paths.length };
+  if (report === null || !carriesFindings(verdict)) return written;
+  return { ...written, ...findingsLogged(report, {
+    evidenceId: evidence.evidence_id, repo: repoKey, repoRoot, claimedRepoRoot: claim['repo_root'],
+    rootRunId: claim['root_run_id'], runId: claim['run_id'],
+  }) };
+}
+
+function validatedReport(report: unknown): string | null {
+  if (report === undefined) return null;
+  if (typeof report !== 'string') throw new Usage('report must be a string when present');
+  return report;
+}
+
+function findingsLogged(report: string, review: Parameters<typeof logBlockingFindings>[1]): JsonObject {
+  try {
+    return { findings: logBlockingFindings(report, review) };
+  } catch (error) {
+    if (!isSystemError(error)) throw error;
+    return { findings_error: `${error.name}: ${error.message}` };
+  }
 }
 
 export function checkProvenance(source: JsonObject): void {
@@ -88,7 +118,8 @@ export function writeSmoke(repoPath: string, runId: string | null): JsonObject {
 
 export function writeApproval(rootRunId: string, kind: string): JsonObject {
   if (!env.isRunId(rootRunId)) throw new Usage(`root_run_id must match ${env.RUN_ID_PATTERN}`);
-  const heads = chainHeads(rootRunId);
+  const chains = newestChains(rootRunId);
+  const heads = new Map([...chains].map(([key, chain]) => [key, chain.head]));
   if (heads.size === 0) throw new Refused('no review chain with root ' + rootRunId);
   const failing = [...heads].filter(([, head]) => head.verdict !== 'PASS').map(([key]) => key).sort(compareCodePoints);
   if (failing.length > 0) throw new Refused('chain head is not PASS for ' + failing.join(', '));
@@ -103,17 +134,31 @@ export function writeApproval(rootRunId: string, kind: string): JsonObject {
     const commit = gitcmd.commitSha(head.repo_root, 'HEAD');
     if (commit && gitcmd.treeOfCommit(head.repo_root, commit) === head.reviewed_tree) commits[key] = commit;
   }
-  const evidence = store.write(kind, {
-    root_run_id: rootRunId, heads: pinned, source: APPROVAL_SOURCE, session_id: null, commits,
-  });
+  const body = { root_run_id: rootRunId, heads: pinned, source: APPROVAL_SOURCE, session_id: null, commits };
+  const evidence = kind === APPROVAL_KIND
+    ? store.persist(sealed(store.compose(kind, { ...body, chains: chainDigestsByRepo(chains) })))
+    : store.write(kind, body);
   return { evidence_id: evidence.evidence_id, kind, root_run_id: rootRunId, heads: pinned };
+}
+
+function chainDigestsByRepo(chains: Map<string, Chain>): Record<string, approver.LinkDigest[]> {
+  return Object.fromEntries([...chains].map(([key, chain]) => [key, approver.chainDigests(chain)]));
+}
+
+function sealed(evidence: store.Evidence): store.Evidence {
+  try {
+    return approver.seal(evidence);
+  } catch (error) {
+    if (error instanceof approver.SigningFailed) throw new Refused(error.message);
+    throw error;
+  }
 }
 
 export function writePromoteApproval(repoKey: string, head: string): JsonObject {
   const key = REPO_KEY_RE.test(repoKey) ? registry.normalizeRepoKey(repoKey) : null;
   if (!key) throw new Usage('repo must be <owner>/<repo>');
   if (!env.isSha(head)) throw new Usage('the promoted sha must be 40 lowercase hex characters');
-  const evidence = store.write('promote', { repo: key, head, source: APPROVAL_SOURCE, session_id: null }, key);
+  const evidence = store.persist(sealed(store.compose('promote', { repo: key, head, source: APPROVAL_SOURCE, session_id: null })), key);
   return { evidence_id: evidence.evidence_id, kind: 'promote', repo: key, head };
 }
 
@@ -132,7 +177,7 @@ export function newestChains(rootRunId: string): Map<string, Chain> {
 
 function validatedClaim(claim: any): JsonObject {
   const isObject = isJsonRecord(claim);
-  const claimKeys = isObject ? Object.keys(claim).filter((key) => key !== NO_TEST_REASON) : [];
+  const claimKeys = isObject ? Object.keys(claim).filter((key) => key !== NO_TEST_REASON && key !== FIX_DELTA) : [];
   if (!isObject || claimKeys.length !== REVIEW_CLAIM_KEYS.length || !REVIEW_CLAIM_KEYS.every((key) => claimKeys.includes(key))) {
     throw new Usage(`keel_evidence must have exactly the keys ${REVIEW_CLAIM_KEYS.join(', ')} (plus optional ${NO_TEST_REASON})`);
   }
@@ -140,6 +185,7 @@ function validatedClaim(claim: any): JsonObject {
   if (reason !== undefined && reason !== null && !(typeof reason === 'string' && !isBlankEitherWay(reason))) {
     throw new Usage(`${NO_TEST_REASON} must be a non-empty string`);
   }
+  if (claim[FIX_DELTA] !== undefined && claim[FIX_DELTA] !== true) throw new Usage(`${FIX_DELTA} must be true when present`);
   if (claim['v'] !== 1) throw new Usage('keel_evidence.v must be 1');
   if ((claim['head'] === null) === (claim['snapshot_tree'] === null)) {
     throw new Usage('exactly one of head and snapshot_tree must be set');
@@ -154,6 +200,7 @@ function validatedClaim(claim: any): JsonObject {
   if (claim['since'] === null && claim['run_id'] !== claim['root_run_id']) {
     throw new Refused('a root review needs root_run_id == run_id');
   }
+  if (claim['since'] === null && claim[FIX_DELTA] === true) throw new Refused(`${FIX_DELTA} needs a since tree: a root review has no prior findings`);
   return claim;
 }
 
@@ -187,14 +234,23 @@ function checkObjects(repoRoot: string, claim: JsonObject): void {
   }
 }
 
-function resolveSince(repoKey: string, claim: JsonObject): [string | null, string | null] {
-  if (claim['since'] === null) return [null, null];
+function resolveSince(repoKey: string, claim: JsonObject): ReviewEvidence | null {
+  if (claim['since'] === null) return null;
   for (const review of store.loadReviews(repoKey).reverse()) {
-    if (review.root_run_id === claim['root_run_id'] && review.reviewed_tree === claim['since']) {
-      return [review.evidence_id, claim['since']];
-    }
+    if (review.root_run_id === claim['root_run_id'] && review.reviewed_tree === claim['since']) return review;
   }
   throw new Refused(`no review of root ${claim['root_run_id']} reviewed tree ${claim['since']}`);
+}
+
+function checkDeltaBar(claim: JsonObject, sinceReview: ReviewEvidence | null): void {
+  if (sinceReview === null) return;
+  const sinceNeedsFixes = sinceReview.verdict === NEEDS_FIXES;
+  if (claim[FIX_DELTA] === true && !sinceNeedsFixes) {
+    throw new Refused(`${FIX_DELTA} claims the high-only bar, but the review at since ${claim['since']} is ${sinceReview.verdict}, not ${NEEDS_FIXES}`);
+  }
+  if (claim[FIX_DELTA] !== true && sinceNeedsFixes && claim['review_kind'] === LENS_REVIEW) {
+    throw new Refused(`the review at since ${claim['since']} is ${NEEDS_FIXES}: a delta after it is a fix delta and must carry its prior findings (${FIX_DELTA})`);
+  }
 }
 
 export function sameReview(repoKey: string, runId: string, reviewedTree: string): ReviewEvidence | null {

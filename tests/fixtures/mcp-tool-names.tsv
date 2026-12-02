@@ -1,0 +1,45 @@
+tool	expect	note
+mcp__github__merge_pull_request	gate	github/github-mcp-server pull_requests
+mcp__github__update_pull_request_branch	gate	github/github-mcp-server pull_requests
+mcp__github__push_files	gate	github/github-mcp-server repos
+mcp__github__create_or_update_file	gate	github/github-mcp-server repos
+mcp__github__delete_file	gate	github/github-mcp-server repos
+mcp__github__create_branch	gate	github/github-mcp-server repos
+mcp__plugin_github_github__merge_pull_request	gate	a plugin-bundled server
+mcp__0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b__merge_pull_request	gate	a claude.ai connector id
+mcp__gh__github_merge_pull_request	gate	a server that prefixes its tool names
+mcp__gitlab__merge_merge_request	gate	a GitLab server
+mcp__gitea__pull_request_write	gate	gitea/gitea-mcp: merge and update_branch are methods; the hook passes the other methods
+mcp__gitea__branch_write	gate	gitea/gitea-mcp: create, delete or rename a branch
+mcp__gitea__tag_write	gate	gitea/gitea-mcp: create or delete a tag
+mcp__forge__delete_branch	gate	a server with one tool per ref action
+mcp__forge__create_tag	gate	a server with one tool per ref action
+mcp__forge__delete_tag	gate	a server with one tool per ref action
+mcp__git__git_push	gate	a git server that pushes
+mcp__forge__update_ref	gate	a raw ref write
+mcp__ccd_pr__set_auto_merge	gate	the desktop app turns on GitHub auto-merge
+mcp__terminal__run_in_terminal	gate	the desktop app types a shell command
+mcp__github__create_pull_request	pass	opens a PR from an existing head; the merge stays gated
+mcp__github__update_pull_request	pass	edits title, body, base or state; writes no commit
+mcp__github__issue_write	pass	an issue write
+mcp__github__add_issue_comment	pass	a comment write
+mcp__github__pull_request_review_write	pass	a review write
+mcp__github__get_file_contents	pass	a read
+mcp__github__list_branches	pass	a read
+mcp__ccd_pr__bind_pr	pass	binds a PR to the session
+mcp__ccd_pr__get_status	pass	a read
+mcp__terminal__read_terminal	pass	a read
+mcp__notion__notion-update-page	pass	the owner's Notion writes
+mcp__notion__notion-create-pages	pass	the owner's Notion writes
+mcp__notion__notion-delete-pages	pass	the owner's Notion writes
+mcp__notion__notion-move-pages	pass	the owner's Notion writes
+mcp__slack__slack_send_message	pass	the owner's Slack writes
+mcp__slack__slack_update_canvas	pass	the owner's Slack writes
+mcp__helpdesk__create_ticket_reply	pass	the owner's helpdesk writes
+mcp__helpdesk__create_ticket_note	pass	the owner's helpdesk writes
+mcp__gmail__send_message	pass	the owner's Gmail writes
+mcp__docs__update	pass	the owner's docs connector writes
+mcp__docs__delete	pass	the owner's docs connector writes
+mcp__calendar__delete_event	pass	the owner's calendar writes
+mcp__mysql__mysql_query	pass	the owner's database reads
+Bash	pass	a built-in tool, gated by its own registration

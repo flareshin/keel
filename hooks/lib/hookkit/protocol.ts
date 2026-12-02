@@ -1,7 +1,7 @@
-import { writeSync } from "node:fs";
 import { codePointLength, truncate } from "./text.ts";
 import { getField, isNonEmptyString, isRecord } from "./fields.ts";
 import { pythonJsonDumps } from "./jsonout.ts";
+import { printLine, writeStderr } from "./stdio.ts";
 
 export const EXIT_PASS = 0;
 export const EXIT_DENY = 2;
@@ -9,10 +9,8 @@ export const MESSAGE_LIMIT = 2000;
 export const LIST_LIMIT = 10;
 export const RUN_YOURSELF = "Run it yourself in your terminal: ";
 export const ASK_USER = "Stop and ask the user.";
+export const TERMINAL_TOOL = "mcp__terminal__run_in_terminal";
 export const FILE_EDIT_TOOLS: ReadonlySet<string> = new Set(["edit", "multiedit", "write", "notebookedit"]);
-
-const STDOUT = 1;
-const STDERR = 2;
 
 export type Payload = Record<string, unknown>;
 export type Bullet = readonly [ruleId: string, text: string];
@@ -20,6 +18,12 @@ export type Bullet = readonly [ruleId: string, text: string];
 export function toolName(payload: Payload): string {
   const name = getField(payload, "tool_name");
   return typeof name === "string" ? name.toLowerCase() : "";
+}
+
+export function asBashCall(payload: Payload): Payload {
+  if (getField(payload, "tool_name") !== TERMINAL_TOOL) return payload;
+  const cwd = getField(toolInput(payload), "cwd");
+  return { ...payload, tool_name: "Bash", ...(isNonEmptyString(cwd) ? { cwd } : {}) };
 }
 
 export function cwdOrProcessDirectory(payload: Payload): string {
@@ -66,7 +70,7 @@ export function listed(items: readonly string[]): string {
 }
 
 export function deny(message: string): number {
-  writeAll(STDERR, message + "\n");
+  writeStderr(message + "\n");
   return EXIT_DENY;
 }
 
@@ -80,26 +84,14 @@ export function blockStop(message: string): number {
   return EXIT_PASS;
 }
 
-export function rewriteInput(updatedInput: Payload, note: string): number {
-  printJson({
-    hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput },
-    systemMessage: note,
-  });
+export function rewriteInput(updatedInput: Payload, note: string, additionalContext: string | null = null): number {
+  const hookSpecificOutput = additionalContext === null
+    ? { hookEventName: "PreToolUse", updatedInput }
+    : { hookEventName: "PreToolUse", updatedInput, additionalContext };
+  printJson({ hookSpecificOutput, systemMessage: note });
   return EXIT_PASS;
 }
 
 function printJson(value: unknown): void {
-  writeAll(STDOUT, pythonJsonDumps(value) + "\n");
-}
-
-function writeAll(descriptor: number, text: string): void {
-  const bytes = Buffer.from(text, "utf8");
-  let written = 0;
-  while (written < bytes.length) {
-    try {
-      written += writeSync(descriptor, bytes, written);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
-    }
-  }
+  printLine(pythonJsonDumps(value));
 }

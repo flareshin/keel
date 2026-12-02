@@ -1,15 +1,17 @@
+import fs from "node:fs"
 import path from "node:path"
 
 import * as env from "./env.ts"
 import { readJsonl } from "./datafiles.ts"
 import { gitSucceeds } from "./gitutil.ts"
-import { EMPTY } from "./ledger.ts"
+import { EMPTY, enforcingSkill } from "./ledger.ts"
 import type { LedgerRow } from "./ledger.ts"
-import { expandHome, isExecutable, isFile, isSystemError } from "./files.ts"
+import { expandHome, isDir, isExecutable, isFile, isSystemError } from "./files.ts"
 import { FIRES_LOG, isSyntheticSession, PROCEDURAL_KIND } from "./fireslog.ts"
 import { isJsonObject, parseJson } from "./json.ts"
 import type { JsonObject, JsonValue } from "./json.ts"
 import { runProcess, runProcessAsync } from "./subprocess.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint } from "../../evals/lib/evalkit/liveconfig.ts"
 import { TimeoutExpired } from "./timeout.ts"
 import type { RunResult } from "./subprocess.ts"
 
@@ -19,6 +21,8 @@ export const GRACE = "GRACE"
 export const WARN = "WARN"
 export const DEFAULT_WINDOW_DAYS = 60
 const RUNNER_TIMEOUT_SECONDS = 120
+const DEFECT_RUNNER_PREFIX = "defects-"
+const RESULT_KEYS = new Set(["count", "items", "id", "metric", "status", "error"])
 export const MAX_CONCURRENT_RUNNERS = 6
 const ISO_DATE_LENGTH = 10
 const STDERR_EXCERPT_CHARS = 200
@@ -35,15 +39,15 @@ export interface MetricResult {
   error?: string
 }
 
-export type MetricItems = [number, JsonValue[]]
+export type MetricItems = [count: number, items: JsonValue[], extraKeys?: JsonObject]
 
 export type FinishedRunners = ReadonlyMap<string, RunResult | MetricError>
 
 export function evaluateMetric(row: LedgerRow, since: string, today: string, finished: FinishedRunners = new Map()): MetricResult {
   try {
-    const [count, items] = collectMetricItems(row.metric, since, finished)
+    const [count, items, extraKeys] = collectMetricItems(row.metric, since, finished, row.enforcedAt)
     const status = count > 0 ? PASS : row.isInGrace(today) ? GRACE : FAIL
-    return { id: row.id, metric: row.metric, count, items, status }
+    return { ...extraKeys, id: row.id, metric: row.metric, count, items, status }
   } catch (error) {
     if (!(error instanceof MetricError)) throw error
     return { id: row.id, metric: row.metric, count: 0, items: [], status: FAIL, error: error.message }
@@ -55,12 +59,12 @@ function splitMetric(metric: string): [kind: string, argument: string] {
   return colon < 0 ? [metric, ""] : [metric.slice(0, colon), metric.slice(colon + 1)]
 }
 
-export function collectMetricItems(metric: string, since: string, finished: FinishedRunners = new Map()): MetricItems {
+export function collectMetricItems(metric: string, since: string, finished: FinishedRunners = new Map(), enforcedAt: string = EMPTY): MetricItems {
   if (metric === EMPTY) throw new MetricError("row has no metric")
   const [kind, argument] = splitMetric(metric)
   switch (kind) {
     case "fires": return firesItems(argument, since)
-    case "evals": return evalItems(argument, since)
+    case "evals": return evalItems(argument, since, enforcedAt)
     case "run": return runnerItems(argument, since, finished)
     case "exists": return existenceItems(argument)
     default: throw new MetricError(`unknown metric kind ${JSON.stringify(kind)}`)
@@ -78,14 +82,40 @@ export function isCountedFire(record: JsonObject, since: string): boolean {
     && !isSyntheticSession(record["session"]) && isWithinWindow(record, since)
 }
 
-function evalItems(evalId: string, since: string): MetricItems {
+function evalItems(evalId: string, since: string, enforcedAt: string): MetricItems {
   const { records } = readJsonl(path.join(env.logsDir(), "keel-evals.jsonl"))
-  const items = records.filter((record) => record["eval_id"] === evalId && record["pass"] === true && isWithinWindow(record, since))
-  return [items.length, items]
+  const lines = records.filter((record) => record["eval_id"] === evalId)
+  const inWindow = lines.filter((line) => isWithinWindow(line, since))
+  const newest = inWindow.reduce<JsonObject | null>((latest, line) => latest === null || (line["ts"] as string) >= (latest["ts"] as string) ? line : latest, null)
+  if (newest?.["pass"] !== true) return [0, []]
+  if ("regraded_from" in newest && !isRegradeOfLatestRun(newest, lines, since)) return [0, []]
+  const skill = enforcingSkill(enforcedAt)
+  const stale = skill === null ? null : staleReason(evalId, newest, skill)
+  return stale === null ? [1, [newest]] : [0, [], { error: stale }]
+}
+
+function staleReason(evalId: string, newest: JsonObject, skill: string): string | null {
+  const current = configFingerprint(cliConfigDir(), env.keelHome(), skill)
+  const changed = CONFIG_FINGERPRINT_KEYS.filter((key) => newest[key] !== current[key])
+  if (changed.length === 0) return null
+  return `eval ${evalId}'s newest pass measured another config (${changed.join(", ")} changed since); `
+    + `rerun measure/evals/eval --model ${String(newest["model"])} ${evalId}`
+}
+
+function isRegradeOfLatestRun(regrade: JsonObject, lines: JsonObject[], since: string): boolean {
+  const runTs = regrade["run_ts"]
+  if (typeof runTs !== "string" || !isOnOrAfter(runTs, since)) return false
+  return !lines.some((line) => {
+    const runTime = line["run_ts"] ?? line["ts"]
+    return typeof runTime === "string" && runTime > runTs
+  })
 }
 
 export function isWithinWindow(record: JsonObject, since: string): boolean {
-  const timestamp = record["ts"]
+  return isOnOrAfter(record["ts"], since)
+}
+
+function isOnOrAfter(timestamp: JsonValue | undefined, since: string): boolean {
   return typeof timestamp === "string" && timestamp.slice(0, ISO_DATE_LENGTH) >= since
 }
 
@@ -98,7 +128,12 @@ function runnerItems(runner: string, since: string, finished: FinishedRunners): 
 }
 
 export async function runRunnersConcurrently(rows: LedgerRow[], since: string): Promise<FinishedRunners> {
-  const waiting = [...runnerPaths(rows)]
+  const runners = rows.map((row) => splitMetric(row.metric)).filter(([kind]) => kind === "run").map(([, runner]) => runner)
+  return runNamedRunnersConcurrently(runners, since)
+}
+
+export async function runNamedRunnersConcurrently(runners: string[], since: string): Promise<FinishedRunners> {
+  const waiting = [...runnerPaths(runners)]
   const finished = new Map<string, RunResult | MetricError>()
   const worker = async (): Promise<void> => {
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
@@ -110,11 +145,10 @@ export async function runRunnersConcurrently(rows: LedgerRow[], since: string): 
   return finished
 }
 
-function runnerPaths(rows: LedgerRow[]): Map<string, string> {
+function runnerPaths(runners: string[]): Map<string, string> {
   const paths = new Map<string, string>()
-  for (const row of rows) {
-    const [kind, runner] = splitMetric(row.metric)
-    const runnerPath = kind === "run" ? findRunner(runner) : null
+  for (const runner of runners) {
+    const runnerPath = findRunner(runner)
     if (runnerPath !== null) paths.set(runner, runnerPath)
   }
   return paths
@@ -154,12 +188,23 @@ function parseRunnerOutput(runner: string, completed: RunResult): MetricItems {
   const count = isJsonObject(payload) ? payload["count"] : undefined
   const items = isJsonObject(payload) ? payload["items"] : undefined
   if (!Number.isInteger(count) || !Array.isArray(items)) throw new MetricError(`runner ${runner} must print {"count": int, "items": [...]}`)
-  return [count as number, items]
+  const extraKeys = Object.fromEntries(Object.entries(payload as JsonObject).filter(([key]) => !RESULT_KEYS.has(key)))
+  return Object.keys(extraKeys).length === 0 ? [count as number, items] : [count as number, items, extraKeys]
+}
+
+export function defectRunnerNames(overlayDir: string): string[] {
+  const runnerDir = path.join(overlayDir, "measure", "metrics")
+  const names = isDir(runnerDir) ? fs.readdirSync(runnerDir).sort() : []
+  return names.filter((name) => name.startsWith(DEFECT_RUNNER_PREFIX) && isRunnerFile(path.join(runnerDir, name)))
 }
 
 export function findRunner(runner: string): string | null {
   const candidates = [env.keelHome(), env.overlayDir()].map((root) => path.join(root, "measure", "metrics", runner))
-  return candidates.find((path) => isFile(path) && isExecutable(path)) ?? null
+  return candidates.find(isRunnerFile) ?? null
+}
+
+function isRunnerFile(file: string): boolean {
+  return isFile(file) && isExecutable(file)
 }
 
 function existenceItems(argument: string): MetricItems {

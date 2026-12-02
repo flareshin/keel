@@ -38,9 +38,10 @@ export interface ClaudeRun {
   exitCode: number
   timedOut: boolean
   streamText: string
+  stderrText: string
 }
 
-export function claudeCommand(model: string, unlockedTools: string[] = [], maxTurns = DEFAULT_MAX_TURNS): string[] {
+export function claudeCommand(model: string, unlockedTools: string[] = [], maxTurns = DEFAULT_MAX_TURNS, sessionContext: string | null = null): string[] {
   const unlockedNames = unlockedTools.flatMap((tool) => DENIED_NAMES_OF_UNLOCKABLE_TOOL[tool] ?? [])
   const tools = [...ALLOWED_TOOLS, ...unlockedTools]
   const denied = DENIED_TOOLS.filter((tool) => !unlockedNames.includes(tool))
@@ -49,8 +50,12 @@ export function claudeCommand(model: string, unlockedTools: string[] = [], maxTu
     "--settings", '{"disableAllHooks":true}',
     "--tools", tools.join(","), "--disallowedTools", denied.join(","),
     "--permission-mode", "acceptEdits", "--strict-mcp-config",
-    "--max-turns", String(maxTurns), "--no-session-persistence", "--append-system-prompt", QUESTION_PROTOCOL,
+    "--max-turns", String(maxTurns), "--no-session-persistence", "--append-system-prompt", appendedSystemPrompt(sessionContext),
   ]
+}
+
+function appendedSystemPrompt(sessionContext: string | null): string {
+  return sessionContext === null ? QUESTION_PROTOCOL : sessionContext + "\n" + QUESTION_PROTOCOL
 }
 
 export function runOnce(prompt: string, fixture: string, command: string[], configDir: string, timeoutSeconds: number): RunRecord {
@@ -119,13 +124,13 @@ export function projectIdentity(project: string): Record<string, string> {
   return { GIT_AUTHOR_NAME: project, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: project, GIT_COMMITTER_EMAIL: email }
 }
 
-export function runClaude(command: string[], prompt: string, cwd: string, timeoutSeconds: number): ClaudeRun {
-  const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }
+export function runClaude(command: string[], prompt: string, cwd: string, timeoutSeconds: number, extraEnv: Record<string, string> = {}): ClaudeRun {
+  const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ...extraEnv }
   try {
     const completed = runProcess(command, { input: prompt + "\n", cwd, env, timeoutSeconds })
-    return { exitCode: completed.returncode, timedOut: false, streamText: completed.stdout }
+    return { exitCode: completed.returncode, timedOut: false, streamText: completed.stdout, stderrText: completed.stderr }
   } catch (error) {
-    if (error instanceof TimeoutExpired) return { exitCode: TIMEOUT_EXIT, timedOut: true, streamText: error.partialStdout }
+    if (error instanceof TimeoutExpired) return { exitCode: TIMEOUT_EXIT, timedOut: true, streamText: error.partialStdout, stderrText: error.partialStderr }
     throw error
   }
 }

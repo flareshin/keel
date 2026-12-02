@@ -5,12 +5,18 @@ import path from "node:path"
 import { isTestPath } from "../lib/evidence/risk.ts"
 import { EXIT_OK, noPositionals, parseCommandLine, printJson, runMain } from "./lib/measurekit/cli.ts"
 import type { CommandSpec } from "./lib/measurekit/cli.ts"
-import { isDir, isFile } from "./lib/measurekit/files.ts"
+import { isFile } from "./lib/measurekit/files.ts"
 import { runGitOrThrow } from "./lib/measurekit/gitutil.ts"
 import type { JsonValue } from "./lib/measurekit/json.ts"
-import { collectMetricItems, MetricError } from "./lib/measurekit/metrics.ts"
-import { buildExpiryProposals } from "./lib/measurekit/propose.ts"
+import { summarizeHarnessVersions } from "./lib/measurekit/harness_versions.ts"
+import { observedRuleIds } from "./lib/measurekit/ledger.ts"
+import { collectMetricItems, defectRunnerNames, MetricError } from "./lib/measurekit/metrics.ts"
+import { summarizeRecurringFindings } from "./lib/measurekit/recurring_findings.ts"
+import { summarizeReviewRounds } from "./lib/measurekit/review_rounds.ts"
+import { summarizeReviewTokens } from "./lib/measurekit/review_tokens.ts"
 import { SmokeContext } from "./lib/measurekit/smoke_context.ts"
+import { summarizeUngatedLandings } from "./lib/measurekit/ungated_landings.ts"
+import { summarizeWouldDeny } from "./lib/measurekit/would_deny.ts"
 
 const COMMAND: CommandSpec = {
   prog: "measure/weekly",
@@ -19,7 +25,6 @@ const COMMAND: CommandSpec = {
   argumentHelp: [],
   options: {},
 }
-const DEFECT_RUNNER_PREFIX = "defects-"
 const EXECUTABLE_MODE = "100755"
 const CODE_EXTENSIONS = new Set([".py", ".js", ".mjs", ".sh", ".ts"])
 const NEWLINE_BYTE = 0x0a
@@ -41,7 +46,12 @@ function buildWeeklyReport(ctx: SmokeContext): object {
     },
     core_size: measureCoreSize(ctx.keelHome),
     defects: collectDefects(ctx),
-    proposals: buildExpiryProposals(rows, ctx.metricWindowStart, ctx.today),
+    review_rounds: summarizeReviewRounds(),
+    review_tokens: summarizeReviewTokens(),
+    harness_versions: summarizeHarnessVersions(ctx.keelHome),
+    recurring_findings: summarizeRecurringFindings(),
+    ungated_landings: summarizeUngatedLandings([ctx.keelHome, ctx.overlayDir], ctx.metricWindowStart),
+    would_deny: summarizeWouldDeny(observedRuleIds(ctx.keelHome, ctx.overlayDir), ctx.metricWindowStart),
   }
 }
 
@@ -64,10 +74,8 @@ function countLines(file: string): number {
 }
 
 function collectDefects(ctx: SmokeContext): Record<string, JsonValue> {
-  const runnerDir = path.join(ctx.overlayDir, "measure", "metrics")
-  const names = isDir(runnerDir) ? fs.readdirSync(runnerDir).sort() : []
   const defects: Record<string, JsonValue> = {}
-  for (const name of names.filter((candidate) => candidate.startsWith(DEFECT_RUNNER_PREFIX))) {
+  for (const name of defectRunnerNames(ctx.overlayDir)) {
     try {
       const [count, items] = collectMetricItems("run:" + name, ctx.metricWindowStart)
       defects[name] = { count, items }

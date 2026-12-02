@@ -10,6 +10,8 @@ import { KEEL_HOME } from "./helpers.ts";
 import { FIRES_LOG_NAME } from "../recorded-sample.ts";
 import { sampleCorpus } from "./ship-gate-parity-sample.ts";
 import { frozenClockEnv } from "../frozen-clock.ts";
+import { APPROVER_KEY_VARIABLE } from "../approver-preload.ts";
+import { recordedApproverEnv, sealRecordedApprovals } from "../recorded-approvals.ts";
 
 export const FIXTURE_DIRECTORY = join(import.meta.dirname, "fixtures", "ship-gate-parity");
 export const SUITES = ["python-keel", "ts-keel", "message-contract", "extra"] as const;
@@ -22,7 +24,7 @@ const DECODE_DETAIL_MASKED = "JsonSyntaxError: <JSON syntax error message>";
 const EVIDENCE_DECODE_DETAIL = /(unreadable evidence \S+?\.json): [^\n]*/g;
 const EVIDENCE_DECODE_DETAIL_MASKED = "$1: <JSON syntax error message>";
 const CC_VERSION_FILE = ".cc-version";
-const CC_VERSION_FIELD = /cc_version=[^"\\]*/g;
+const CC_VERSION_FIELD = /cc_version=[^;"\\]*/g;
 const CC_VERSION_PLACEHOLDER = "<version>";
 const CHECKOUT_REPO_TOKEN = "{{KEEL_REPO}}";
 const RECORDED_CHECKOUT_REPO_KEY = "flareshin/keel";
@@ -147,9 +149,9 @@ function selectCases(cases: readonly RecordedCase[], suites: readonly Suite[], o
 function replay(testCase: RecordedCase, store: RecordedStore, root: string): Run {
   const execution = {
     command: [process.execPath, join(KEEL_HOME, testCase.script), ...testCase.args], stdin: restored(testCase.stdin, root),
-    env: { ...envFromTemplate(store.envs[testCase.env] as Record<string, string>, root), ...frozenClockEnv(RECORDED_AT) }, cwd: restored(testCase.cwd, root), timeoutMs: RUN_TIMEOUT_MS,
+    env: { ...envFromTemplate(store.envs[testCase.env] as Record<string, string>, root), ...frozenClockEnv(RECORDED_AT, recordedApproverEnv()["NODE_OPTIONS"]), [APPROVER_KEY_VARIABLE]: recordedApproverEnv()[APPROVER_KEY_VARIABLE]! }, cwd: restored(testCase.cwd, root), timeoutMs: RUN_TIMEOUT_MS,
   };
-  return runInSandbox(root, (target) => materialize(store, testCase.snapshot, target), execution, readTree);
+  return runInSandbox(root, (target) => { materialize(store, testCase.snapshot, target); sealRecordedApprovals(target); }, execution, readTree);
 }
 
 export function readTree(root: string): Map<string, string> {

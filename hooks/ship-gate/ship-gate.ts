@@ -15,8 +15,8 @@ import { parseJson } from "../lib/hookkit/json.ts";
 import { AttributeError, describeError, pythonTypeName, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
 import { readStdin, writeStderr } from "../lib/hookkit/stdio.ts";
 import {
-  attachedGhRepo, configKey, dashedGitSubcommand, GH_REPO_OPTIONS, ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush,
-  isConfigRead,
+  attachedGhRepo, configKey, configOverrides, dashedGitSubcommand, GH_REPO_OPTIONS, ghSubcommandArgv, gitDirectory, gitSubcommandIndex,
+  interpretPush, isConfigRead, nextWord, routesPushes,
 } from "../lib/hookkit/gitargs.ts";
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import type { SimpleCommand } from "../lib/hookkit/commands.ts";
@@ -24,18 +24,23 @@ import { SHELLS } from "../lib/hookkit/parser.ts";
 import { steps } from "../lib/hookkit/steps.ts";
 import type { Step } from "../lib/hookkit/steps.ts";
 import { appendRecord, dataDir, iso, stateDir, utcNow } from "../../lib/evidence/env.ts";
+import * as compileCache from "../../lib/evidence/compile-cache.ts";
 import * as gc from "../../lib/evidence/gc.ts";
 import * as gitcmd from "../../lib/evidence/gitcmd.ts";
+import * as pushDestination from "../../lib/evidence/push_destination.ts";
 import * as registry from "../../lib/evidence/registry.ts";
 import { EvidenceTooDeepError } from "../../lib/evidence/store.ts";
 import type { GatedRepo } from "../../lib/evidence/registry.ts";
 import { runCaptured } from "../../lib/evidence/subprocess.ts";
 import * as verify from "../../lib/evidence/verify.ts";
 import type { Decision, Reason } from "../../lib/evidence/verify.ts";
+import { judgeStop } from "./stop-turn.ts";
+import * as mcpWrites from "./mcp-writes.ts";
+import { parsePullRequestUrl } from "./pull-url.ts";
 
 const HOOK = "ship-gate";
 const FIRES_DETAIL_LIMIT = 200;
-const F_IRREVERSIBLE = "F-irreversible";
+const F_IRREVERSIBLE = verify.F_IRREVERSIBLE;
 const DECISION_HINT = new RegExp(`${WORD_BOUNDARY}(git|gh|push|merge)${WORD_BOUNDARY}`, "u");
 const PUSH_OR_MERGE_WORD = new RegExp(`${WORD_BOUNDARY}(push|merge)${WORD_BOUNDARY}`, "u");
 const PUSH_OR_MERGE_WORDS: ReadonlySet<string> = new Set(["push", "merge"]);
@@ -45,7 +50,6 @@ const PUSH_OR_MERGE_WITHOUT_THE_WORD = new RegExp(
 );
 const PUSHES_OUTSIDE_GIT_PUSH: ReadonlySet<string> = new Set(["send-pack", "http-push"]);
 const QUOTING = /['"\\]/g;
-const PULL_URL = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\p{Nd}+/u;
 const PULL_MERGE_ENDPOINT = /\/pulls\/[^/]+\/merge\/?(?=\n?$)/u;
 const BRANCH_MERGE_ENDPOINT = /\/merges\/?(?:\?|(?=\n?$))/u;
 const REF_ENDPOINT = /(?:^|\/)git\/refs(?:\/|\?|(?=\n?$))/u;
@@ -57,6 +61,39 @@ const GH_API_METHOD_OPTIONS: ReadonlySet<string> = new Set(["-X", "--method"]);
 const GH_API_FIELD_OPTIONS: readonly string[] = ["-f", "-F", "--field", "--raw-field"];
 const GH_API_BODY_OPTIONS: readonly string[] = [...GH_API_FIELD_OPTIONS, "--input"];
 const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+const GH_API_CALL = new RegExp(`${WORD_BOUNDARY}gh${WORD_BOUNDARY}.*${WORD_BOUNDARY}api${WORD_BOUNDARY}`, "u");
+const URL_ORIGIN = /^[a-z][a-z0-9+.-]*:\/\/[^/]*/iu;
+const QUERY_OR_FRAGMENT = /[?#][\s\S]*$/u;
+const ENTERPRISE_REST_PREFIX = ["api", "v3"];
+const GRAPHQL_ENDPOINTS: readonly string[][] = [["graphql"], ["api", "graphql"]];
+const REPO_SCOPE = "repos";
+const REPO_ID_SCOPE = "repositories";
+const OWNER_REPO_PLACEHOLDERS: readonly string[][] = [["{owner}", "{repo}"], [":owner", ":repo"]];
+const PLACEHOLDER_SIGN = /^:|[{}]/u;
+const UNREADABLE_SEGMENT = /^\.{1,2}$|%/u;
+const ANY_SEGMENT = "*";
+const DISCUSSION_ENDPOINTS: readonly string[][] = [
+  "issues", "issues/*", "issues/*/comments", "issues/comments/*", "issues/*/labels", "issues/*/labels/*",
+  "issues/*/assignees", "issues/*/reactions", "issues/*/reactions/*", "issues/comments/*/reactions",
+  "issues/comments/*/reactions/*", "labels", "labels/*", "pulls/*/comments", "pulls/*/comments/*/replies",
+  "pulls/comments/*", "pulls/comments/*/reactions", "pulls/comments/*/reactions/*",
+].map((pattern) => pattern.split("/"));
+const DISCUSSION_MUTATIONS: ReadonlySet<string> = new Set([
+  "addComment", "updateIssueComment", "deleteIssueComment", "addReaction", "removeReaction", "addLabelsToLabelable",
+  "removeLabelsFromLabelable", "clearLabelsFromLabelable", "addAssigneesToAssignable", "removeAssigneesFromAssignable",
+  "createIssue", "updateIssue", "closeIssue", "reopenIssue", "minimizeComment", "unminimizeComment",
+]);
+const GRAPHQL_QUERY_FIELD = "query";
+const TYPED_FIELD_OPTIONS: ReadonlySet<string> = new Set(["-F", "--field"]);
+const FILE_VALUE_SIGN = "@";
+const GRAPHQL_TOKEN = /"""(?:\\"""|[\s\S])*?"""|"(?:[^"\\]|\\.)*"|#[^\n\r]*|\.\.\.|[_A-Za-z][_0-9A-Za-z]*|[^\s,]/gu;
+const GRAPHQL_NAME = /^[_A-Za-z]/u;
+const GRAPHQL_OPERATION_KEYWORDS: ReadonlySet<string> = new Set(["query", "mutation", "subscription", "fragment"]);
+const GRAPHQL_MUTATION = "mutation";
+const GRAPHQL_SPREAD = "...";
+const GRAPHQL_DIRECTIVE = "@";
+const GRAPHQL_ALIAS = ":";
+const GRAPHQL_UNCLOSED_STRING = '"';
 const GH_API_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   ...GH_API_METHOD_OPTIONS, ...GH_API_BODY_OPTIONS, "-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview",
   "--cache",
@@ -66,7 +103,25 @@ const PROGRAMS_THAT_MAY_PUSH: ReadonlySet<string> = new Set(["git", "gh", ...SHE
 export const ARGV_FORWARDERS: ReadonlySet<string> = new Set([
   "xargs", "parallel", "env", "sudo", "exec", "nice", "nohup", "time", "timeout", "gtimeout", "command",
 ]);
-const PR_VIEW_FIELDS = "statusCheckRollup,baseRefName";
+const XARGS = "xargs";
+const XARGS_FLAGS: ReadonlySet<string> = new Set([
+  "-0", "-o", "-p", "-r", "-t", "-x", "--null", "--interactive", "--no-run-if-empty", "--verbose", "--exit", "--open-tty",
+  "--show-limits",
+]);
+const XARGS_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  "-a", "-d", "-E", "-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "--arg-file", "--delimiter", "--max-args", "--max-procs",
+  "--max-chars", "--process-slot-var",
+]);
+const XARGS_ATTACHED_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-e", "-i", "-l", "--eof", "--replace", "--max-lines"]);
+const XARGS_REPLACE_OPTIONS: ReadonlySet<string> = new Set(["-I", "-J"]);
+const XARGS_SHORT_REPLACE = "-i";
+const XARGS_REPLACE = "--replace";
+const XARGS_DEFAULT_REPLACE = "{}";
+const GIT_SUBCOMMANDS_THAT_ONLY_READ: ReadonlySet<string> = new Set([
+  "log", "show", "cat-file", "rev-parse", "rev-list", "diff", "diff-tree", "ls-files", "ls-tree", "blame", "merge-base",
+  "name-rev", "describe", "show-ref", "for-each-ref", "shortlog", "cherry", "status",
+]);
+const PR_VIEW_FIELDS ="statusCheckRollup,baseRefName";
 const FAILED_CHECKS: ReadonlySet<string> = new Set(["FAILURE", "CANCELLED", "TIMED_OUT", "ERROR", "STARTUP_FAILURE", "ACTION_REQUIRED"]);
 const PENDING_CHECKS: ReadonlySet<string> = new Set(["IN_PROGRESS", "QUEUED", "PENDING", "EXPECTED", "WAITING", "REQUESTED"]);
 export const GH_TIMEOUT_SECONDS = 12;
@@ -74,9 +129,8 @@ const GC_INTERVAL_SECONDS = 24 * 3600;
 const MERGE_VALUE_FLAGS: ReadonlySet<string> = new Set(["-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject"]);
 const REPOINTING_OPTIONS: ReadonlySet<string> = new Set(["--git-dir", "--work-tree"]);
 const REPOINTING_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE"];
-const CONFIG_OVERRIDE_OPTIONS: ReadonlySet<string> = new Set(["-c", "--config-env"]);
 const GH_DEFAULT_VIEW_OPTIONS: ReadonlySet<string> = new Set(["-v", "--view"]);
-const PUSH_ROUTING_SECTIONS: ReadonlySet<string> = new Set(["remote", "branch", "url", "push", "include", "includeif"]);
+const RECURSION_LEAVING_SUBMODULES_UNPUSHED: ReadonlySet<string> = new Set(["check", "no", "false", "off", "0"]);
 const CONFIG_VARIABLE_PREFIX = "GIT_CONFIG";
 const REMOTE_EDITS: ReadonlySet<string> = new Set(["set-url", "add", "rename"]);
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
@@ -84,10 +138,20 @@ const TAG_PREFIX = "refs/tags/";
 const HEAD = "HEAD";
 const K1 = verify.K1;
 const RISK = verify.RISK;
+const PLAIN_BRANCH_NAME = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
+const RUN_FROM_THE_CLONE = "run it from inside the clone it pushes or merges (`cd <clone>` or `git -C <clone>`), then retry";
 
 export class GateError extends Error {
   override name = "GateError";
+  readonly nextStep: string | null;
+
+  constructor(message: string, nextStep: string | null = null) {
+    super(message);
+    this.nextStep = nextStep;
+  }
 }
+
+class NotAClone extends GateError {}
 
 export class UnclearTarget extends Error {
   override name = "UnclearTarget";
@@ -110,10 +174,12 @@ export interface Push {
   words: string[];
   remote: string | null;
   refspecs: Refspec[];
+  deletedRefs: string[];
   deletesOnly: boolean;
   tagsOnly: boolean;
   wholeRepo: boolean;
   dryRun: boolean;
+  recurseSubmodules: string | null;
 }
 
 export interface Merge {
@@ -141,7 +207,20 @@ export interface PrCreate {
   words: string[];
 }
 
-export type Action = Push | Merge | Unattributable | PrCreate;
+export type GhApiTarget =
+  | { kind: "named"; key: string }
+  | { kind: "ghDefault"; ghRepoEnv: string | null }
+  | { kind: "unknown"; why: string };
+
+export interface GhApiWrite {
+  kind: "ghApiWrite";
+  workdir: string;
+  words: string[];
+  endpoint: string;
+  target: GhApiTarget;
+}
+
+export type Action = Push | Merge | Unattributable | PrCreate | GhApiWrite;
 type Environment = Map<string, string>;
 type Where = Record<string, unknown>;
 type Target = [repoRoot: string, repoKey: string | null, row: GatedRepo | null];
@@ -162,9 +241,9 @@ class Report {
     this.event = event;
   }
 
-  deny(reasons: readonly Reason[], summary: string, hint: string, where: Where = {}): void {
+  deny(reasons: readonly Reason[], summary: string, hint: string | null, where: Where = {}): void {
     this.logEach(reasons, "deny", where);
-    this.blocks.push(message(summary, reasons, hint));
+    this.blocks.push(denyMessage(summary, reasons, hint));
   }
 
   warn(reasons: readonly Reason[], summary: string, where: Where = {}): void {
@@ -180,8 +259,8 @@ class Report {
     this.fire(K1, "record", { detail, ...where });
   }
 
-  decide(decision: Decision, summary: string, hint: string, repo: string, head: string): void {
-    const where = { head, risk: decision.riskClass, root_run_id: decision.rootRunId, files: decision.files, lines: decision.lines };
+  decide(decision: Decision, summary: string, hint: string, repo: string, head: string, base: string): void {
+    const where = { head, base, risk: decision.riskClass, root_run_id: decision.rootRunId, files: decision.files, lines: decision.lines };
     if (decision.ok) {
       this.passed(repo, { detail: decision.k3Waiver ? "K3 waived: " + decision.k3Waiver : null, ...where });
       return;
@@ -193,10 +272,11 @@ class Report {
     this.fire(K1, contract.OUTCOME, { detail: contract.missDetail(payload, missing) });
   }
 
-  error(error: unknown, failClosed: boolean, hint: string, repo: string | null = null): void {
+  error(error: unknown, failClosed: boolean, hint: string | null, repo: string | null = null, nextStep: string | null = null): void {
     const detail = describeError(error);
     if (failClosed) {
-      this.blocks.push(message("internal error; failing closed for a gated repo", [{ ruleId: K1, text: detail }], hint));
+      const reasons = [...(nextStep === null ? [] : [{ ruleId: K1, text: "next step: " + nextStep }]), { ruleId: K1, text: detail }];
+      this.blocks.push(denyMessage("internal error; failing closed for a gated repo", reasons, hint));
     }
     this.fire(K1, "error", { repo, detail });
   }
@@ -242,9 +322,41 @@ function dispatch(payload: unknown): number {
   }
   const eventField = getField(payload, "hook_event_name");
   const event = typeof eventField === "string" ? eventField : "";
+  if (event === "Stop") return judgeStop(payload);
   const report = new Report(payload, event);
-  if (event === "PreToolUse" && getField(payload, "tool_name") === "Bash") guardBash(payload, report);
+  if (event === "PreToolUse") guardTool(payload, report);
   return report.emit();
+}
+
+function guardTool(payload: Payload, report: Report): void {
+  const toolName = getField(payload, "tool_name");
+  if (toolName === "Bash") guardBash(payload, report);
+  else if (toolName === protocol.TERMINAL_TOOL) guardBash(protocol.asBashCall(payload), report);
+  else if (toolName === mcpWrites.AUTO_MERGE_TOOL) guardAutoMerge(protocol.toolInput(payload), report);
+  else if (typeof toolName === "string" && mcpWrites.isGitHostingWrite(toolName) && mcpWrites.writesARef(toolName, protocol.toolInput(payload))) {
+    judgeMcpWrite(mcpWrites.gitHostingWrite(toolName, protocol.toolInput(payload)), report);
+  }
+}
+
+function guardAutoMerge(input: Payload, report: Report): void {
+  if (mcpWrites.enablesAutoMerge(input)) judgeMcpWrite(mcpWrites.autoMergeWrite(input), report);
+}
+
+function judgeMcpWrite(write: mcpWrites.McpWrite, report: Report): void {
+  let gated: boolean;
+  try {
+    gated = write.repoKey === null ? registry.gatesAnyRepo() : registry.isGated(registry.lookup(write.repoKey));
+  } catch (error) {
+    report.error(error, true, write.ownerCommand, write.repoKey);
+    return;
+  }
+  if (!gated) return;
+  const target = write.repoKey === null
+    ? `a repo the gate cannot name (no owner and repo, or project_id, in its input)`
+    : write.repoKey;
+  const text = `\`${write.tool}\` pushes, merges or moves a ref of ${target} through an MCP server, where ship-gate ` +
+    "cannot check review, tests and approval; change a branch through `git push` or `gh pr merge`";
+  report.deny([{ ruleId: F_IRREVERSIBLE, text }], `MCP write to ${write.repoKey ?? "an unnamed repo"} denied`, write.ownerCommand, { repo: write.repoKey });
 }
 
 export function isRecursionError(error: unknown): boolean {
@@ -261,7 +373,7 @@ function failClosedIfGuarded(raw: string, error: unknown): number {
     if (isRecursionError(inner)) return denyTooDeep(raw, inner);
     throw inner;
   }
-  if (!mayPushOrMerge(command)) {
+  if (!mayPushOrMerge(command) && !mcpWrites.spellsMcpWrite(raw)) {
     writeStderr(backslashReplaced(`ship-gate: internal error on a command that is not a push or merge: ${detail}\n`));
     return protocol.EXIT_PASS;
   }
@@ -281,7 +393,8 @@ function bashCommandOf(raw: string): string {
     throw error;
   }
   if (!isRecord(payload)) return "";
-  if (getField(payload, "hook_event_name") !== "PreToolUse" || getField(payload, "tool_name") !== "Bash") return "";
+  const toolName = getField(payload, "tool_name");
+  if (getField(payload, "hook_event_name") !== "PreToolUse" || (toolName !== "Bash" && toolName !== protocol.TERMINAL_TOOL)) return "";
   const command = getField(protocol.toolInput(payload), "command");
   if (command === null) return "";
   return typeof command === "string" ? command : raw;
@@ -305,7 +418,7 @@ function guardBash(payload: Payload, report: Report): void {
 export function mayPushOrMerge(call: string): boolean {
   const unquoted = unquote(call);
   const runtimeGitOrGh = DECISION_HINT.test(unquoted) && RUN_TIME_WORD_RE.test(unquoted);
-  return spellsPushOrMerge(call) || runtimeGitOrGh;
+  return spellsPushOrMerge(call) || runtimeGitOrGh || GH_API_CALL.test(unquoted);
 }
 
 function spellsPushOrMerge(call: string): boolean {
@@ -341,8 +454,9 @@ export function actionsOf(step: Step, call: string = "", callCwd: string = ""): 
   const workdir = step.directory;
   const first = words[0];
   if (first === undefined) return [];
-  if (hidesPushOrMerge(step, call)) {
-    return [resolvedAtRunTime(workdir, words, `\`${basename(step.command.argv[0] ?? "")}\` wraps it`, call, callCwd)];
+  const hidden = hiddenPushOrMerge(step, call);
+  if (hidden !== null) {
+    return [resolvedAtRunTime(workdir, words, `\`${basename(step.command.argv[0] ?? "")}\` wraps it${hidden}`, call, callCwd)];
   }
   const program = basename(first);
   if (program === "git") return gitActions(step, call, callCwd);
@@ -354,6 +468,9 @@ export function actionsOf(step: Step, call: string = "", callCwd: string = ""): 
 }
 
 function ghActions(words: string[], workdir: string, environment: Environment, call: string, callCwd: string): Action[] {
+  if (RUN_TIME_WORD_RE.test(words[1] ?? "") && (ghApiWrites(words.slice(2)) || spellsPushOrMerge(call))) {
+    return [resolvedAtRunTime(workdir, words, "the `gh` subcommand is resolved only at run time", call, callCwd)];
+  }
   if (arraysEqual(words.slice(1, 3), ["pr", "merge"])) {
     const merge = parseMerge(words, workdir, environment.get("GH_REPO") ?? null);
     const namesRepo = repoNamingSources(merge).some(([, name]) => name);
@@ -364,14 +481,101 @@ function ghActions(words: string[], workdir: string, environment: Environment, c
     return [merge];
   }
   if (arraysEqual(words.slice(1, 3), ["pr", "create"])) return [{ kind: "prCreate", workdir, words }];
-  const isApi = arraysEqual(words.slice(1, 2), ["api"]);
-  if (isApi && ghApiChangesABranch(words.slice(2))) {
+  if (!arraysEqual(words.slice(1, 2), ["api"])) return [];
+  const args = words.slice(2);
+  if (ghApiChangesABranch(args)) {
     return [unattributable(workdir, words, "`gh api` merges or moves a branch outside the gate")];
   }
-  if (isApi && ghApiHidesItsTarget(words.slice(2))) {
+  if (ghApiHidesItsTarget(args)) {
     return [resolvedAtRunTime(workdir, words, "`gh api` writes to an endpoint resolved at run time", call, callCwd)];
   }
-  return [];
+  const [options, operands] = readGhApi(args);
+  const endpoint = operands[0] ?? "";
+  const target = ghApiWriteTarget(endpointSegments(endpoint), options, args, environment);
+  const redirected = target?.kind === "ghDefault" ? ghDefaultChangeIn(call, callCwd) : null;
+  if (redirected) {
+    return [resolvedAtRunTime(workdir, words, `\`${redirected}\` changes the repo gh fills the placeholders from`, call, callCwd)];
+  }
+  return target ? [{ kind: "ghApiWrite", workdir, words, endpoint, target }] : [];
+}
+
+function endpointSegments(endpoint: string): string[] {
+  const path = endpoint.replace(URL_ORIGIN, "").replace(QUERY_OR_FRAGMENT, "");
+  const segments = path.split("/").filter((segment) => segment).map((segment) => segment.toLowerCase());
+  return arraysEqual(segments.slice(0, 2), ENTERPRISE_REST_PREFIX) ? segments.slice(2) : segments;
+}
+
+function ghApiWriteTarget(segments: string[], options: GhApiOption[], args: string[], environment: Environment): GhApiTarget | null {
+  if (GRAPHQL_ENDPOINTS.some((graphql) => arraysEqual(segments, graphql))) return graphqlWriteTarget(options);
+  if (!ghApiWrites(args)) return null;
+  if (segments.some((segment) => UNREADABLE_SEGMENT.test(segment))) {
+    return unknownTarget("its endpoint holds a dot or percent-encoded segment");
+  }
+  const [scope, owner, repo, ...path] = segments;
+  if (scope === REPO_ID_SCOPE) return isDiscussionEndpoint(segments.slice(2)) ? null : unknownTarget("it names the repo by id");
+  if (scope !== REPO_SCOPE || isDiscussionEndpoint(path)) return null;
+  if (owner === undefined || repo === undefined) return unknownTarget("it names no owner/repo");
+  if (OWNER_REPO_PLACEHOLDERS.some((placeholders) => arraysEqual([owner, repo], placeholders))) {
+    return { kind: "ghDefault", ghRepoEnv: environment.get("GH_REPO") ?? null };
+  }
+  if (PLACEHOLDER_SIGN.test(owner) || PLACEHOLDER_SIGN.test(repo)) return unknownTarget("only part of owner/repo is a placeholder");
+  return { kind: "named", key: `${owner}/${repo}` };
+}
+
+function isDiscussionEndpoint(path: string[]): boolean {
+  return DISCUSSION_ENDPOINTS.some((pattern) =>
+    pattern.length === path.length && pattern.every((segment, index) => segment === ANY_SEGMENT || segment === path[index]));
+}
+
+function unknownTarget(why: string): GhApiTarget {
+  return { kind: "unknown", why };
+}
+
+function graphqlWriteTarget(options: GhApiOption[]): GhApiTarget | null {
+  if (options.some(([option]) => option === "--input")) return unknownTarget("it reads the request body from a file");
+  const queries = options
+    .filter(([option, value]) => GH_API_FIELD_OPTIONS.includes(option) && partition(value, "=")[0] === GRAPHQL_QUERY_FIELD)
+    .map(([option, value]): [string, string] => [option, partition(value, "=")[2]]);
+  if (queries.some(([option, query]) => TYPED_FIELD_OPTIONS.has(option) && query.startsWith(FILE_VALUE_SIGN))) {
+    return unknownTarget("it reads the query from a file");
+  }
+  const fields: string[] = [];
+  for (const [, query] of queries) {
+    const mutationFields = topLevelMutationFields(query);
+    if (mutationFields === null) return unknownTarget("the gate cannot read every field of its mutation");
+    fields.push(...mutationFields);
+  }
+  return fields.every((field) => DISCUSSION_MUTATIONS.has(field)) ? null : unknownTarget("a GraphQL mutation names repos by node id");
+}
+
+function topLevelMutationFields(document: string): string[] | null {
+  const tokens = [...document.matchAll(GRAPHQL_TOKEN)].map((match) => match[0]).filter((token) => !token.startsWith("#"));
+  if (tokens.includes(GRAPHQL_UNCLOSED_STRING)) return null;
+  const fields: string[] = [];
+  let braces = 0;
+  let parens = 0;
+  let operation = "";
+  let inMutation = false;
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (token === "(") parens += 1;
+    else if (token === ")") parens -= 1;
+    else if (parens > 0) continue;
+    else if (token === "{") {
+      if (braces === 0) inMutation = operation === GRAPHQL_MUTATION;
+      braces += 1;
+    } else if (token === "}") {
+      braces -= 1;
+      if (braces === 0) operation = "";
+    } else if (braces === 0 && operation === "" && GRAPHQL_OPERATION_KEYWORDS.has(token)) {
+      operation = token;
+    } else if (braces === 1 && inMutation) {
+      if (token === GRAPHQL_SPREAD) return null;
+      if (token === GRAPHQL_DIRECTIVE) index += 1;
+      else if (GRAPHQL_NAME.test(token) && tokens[index + 1] !== GRAPHQL_ALIAS) fields.push(token);
+    }
+  }
+  return braces === 0 && parens === 0 ? fields : null;
 }
 
 function ghApiChangesABranch(args: string[]): boolean {
@@ -409,7 +613,7 @@ function readGhApi(args: string[]): [GhApiOption[], string[]] {
     if (word.startsWith("--")) {
       const [option, separator, value] = partition(word, "=");
       const takesNext = !separator && GH_API_VALUE_OPTIONS.has(option);
-      options.push([option, takesNext ? nextWord(words) : value]);
+      options.push([option, takesNext ? (nextWord(words) ?? "") : value]);
     } else if (word.startsWith("-")) {
       options.push(...readGhApiCluster(word.slice(1), words));
     } else {
@@ -426,7 +630,7 @@ function readGhApiCluster(letters: string, words: ArrayIterator<string>): GhApiO
     const option = "-" + rest[0];
     rest = rest.slice(1);
     if (GH_API_VALUE_OPTIONS.has(option)) {
-      options.push([option, rest.startsWith("=") ? rest.slice(1) : rest || nextWord(words)]);
+      options.push([option, rest.startsWith("=") ? rest.slice(1) : rest || (nextWord(words) ?? "")]);
       break;
     }
     options.push([option, ""]);
@@ -434,23 +638,97 @@ function readGhApiCluster(letters: string, words: ArrayIterator<string>): GhApiO
   return options;
 }
 
-function nextWord(words: ArrayIterator<string>): string {
-  const next = words.next();
-  return next.done ? "" : next.value;
-}
-
 function runtimeNameMayPushOrMerge(words: string[], call: string): boolean {
   const ghApiWrite = arraysEqual(words.slice(1, 2), ["api"]) && ghApiWrites(words.slice(2));
   return spellsPushOrMerge(call) || words.slice(1).some((word) => PUSH_OR_MERGE_WORDS.has(word)) || ghApiWrite;
 }
 
-function hidesPushOrMerge(step: Step, call: string): boolean {
+function hiddenPushOrMerge(step: Step, call: string): string | null {
   const keptForwarder = ARGV_FORWARDERS.has(basename(step.argv[0] ?? "")) && step.argv[0] !== "command";
-  if (!(keptForwarder || step.unattributableOptions.length > 0)) return false;
+  if (!(keptForwarder || step.unattributableOptions.length > 0)) return null;
   const forwarded = step.command.argv.slice(1);
-  const runsOpaque = forwarded.some((word) =>
-    PROGRAMS_THAT_MAY_PUSH.has(basename(word)) || dashedGitSubcommand(word) !== null || RUN_TIME_WORD_RE.test(word));
-  return runsOpaque && (spellsPushOrMerge(call) || forwarded.some((word) => PUSH_OR_MERGE_WORDS.has(word)));
+  const forwardsPushOrMerge = forwarded.some((word) => PUSH_OR_MERGE_WORDS.has(word)) || forwardsAGhApiWrite(forwarded, keptForwarder);
+  if (!(spellsPushOrMerge(call) || forwardsPushOrMerge)) return null;
+  const xargs = basename(step.argv[0] ?? "") === XARGS && step.unattributableOptions.length === 0 ? readXargs(step.argv.slice(1)) : null;
+  return xargs === null ? opaqueWordIn(forwarded) : xargsInputSlot(xargs);
+}
+
+function forwardsAGhApiWrite(words: string[], appendsArguments: boolean): boolean {
+  const gh = words.findIndex((word) => basename(word) === "gh");
+  return gh >= 0 && words[gh + 1] === "api" && (appendsArguments || ghApiWrites(words.slice(gh + 2)));
+}
+
+interface XargsCall {
+  command: string[];
+  replaceStrings: string[];
+}
+
+function readXargs(args: readonly string[]): XargsCall | null {
+  const replaceStrings: string[] = [];
+  const words = args.values();
+  for (const word of words) {
+    if (word === "--") return { command: [...words], replaceStrings };
+    if (!word.startsWith("-")) return { command: [word, ...words], replaceStrings };
+    const read = word.startsWith("--") ? readXargsLongOption(word, words) : readXargsCluster(word.slice(1), words);
+    if (read === null) return null;
+    replaceStrings.push(...read);
+  }
+  return { command: [], replaceStrings };
+}
+
+function readXargsLongOption(word: string, words: ArrayIterator<string>): string[] | null {
+  const [option, separator, attached] = partition(word, "=");
+  if (XARGS_FLAGS.has(option) && !separator) return [];
+  if (XARGS_ATTACHED_VALUE_OPTIONS.has(option)) return option === XARGS_REPLACE ? [separator ? attached : XARGS_DEFAULT_REPLACE] : [];
+  if (!XARGS_VALUE_OPTIONS.has(option)) return null;
+  if (!separator) nextWord(words);
+  return [];
+}
+
+function readXargsCluster(letters: string, words: ArrayIterator<string>): string[] | null {
+  const cluster = Array.from(letters);
+  for (const [index, letter] of cluster.entries()) {
+    const option = "-" + letter;
+    const attached = cluster.slice(index + 1).join("");
+    if (XARGS_ATTACHED_VALUE_OPTIONS.has(option)) return option === XARGS_SHORT_REPLACE ? [attached || XARGS_DEFAULT_REPLACE] : [];
+    if (XARGS_VALUE_OPTIONS.has(option)) {
+      const value = attached || (nextWord(words) ?? "");
+      return XARGS_REPLACE_OPTIONS.has(option) ? [value] : [];
+    }
+    if (!XARGS_FLAGS.has(option)) return null;
+  }
+  return [];
+}
+
+function xargsInputSlot({ command, replaceStrings }: XargsCall): string | null {
+  const fromInput = (word: string) => RUN_TIME_WORD_RE.test(word) || replaceStrings.some((replace) => word.includes(replace));
+  const program = command[0];
+  if (program === undefined) return null;
+  if (fromInput(program)) return `: the program \`${program}\` is resolved only at run time`;
+  if (ARGV_FORWARDERS.has(basename(program))) return opaqueWordIn(command) ?? `: its input may become the command \`${program}\` runs`;
+  if (basename(program) !== "git") {
+    const pusher = command.find(mayRunAPush);
+    return pusher === undefined ? null : `: it runs \`${pusher}\``;
+  }
+  const index = gitSubcommandIndex(command);
+  if (index === null) return ": its input becomes the git subcommand";
+  const globalOption = command.slice(1, index).find(fromInput);
+  if (globalOption !== undefined) return `: the git option word \`${globalOption}\` is resolved only at run time`;
+  const subcommand = command[index]!;
+  if (fromInput(subcommand)) return `: the git subcommand \`${subcommand}\` is resolved only at run time`;
+  return GIT_SUBCOMMANDS_THAT_ONLY_READ.has(subcommand) ? null : `: its input becomes arguments of \`git ${subcommand}\``;
+}
+
+function opaqueWordIn(words: readonly string[]): string | null {
+  for (const word of words) {
+    if (mayRunAPush(word)) return `: it runs \`${word}\``;
+    if (RUN_TIME_WORD_RE.test(word)) return `: \`${word}\` is resolved only at run time`;
+  }
+  return null;
+}
+
+function mayRunAPush(word: string): boolean {
+  return PROGRAMS_THAT_MAY_PUSH.has(basename(word)) || dashedGitSubcommand(word) !== null;
 }
 
 function gitActions(step: Step, call: string, callCwd: string): Action[] {
@@ -510,13 +788,8 @@ function repointing(args: string[], environment: Environment): string | null {
 }
 
 function configOverride(globalWords: string[], environment: Environment): string | null {
-  const words = globalWords.values();
-  for (const word of words) {
-    const [option, , attached] = partition(word, "=");
-    if (!CONFIG_OVERRIDE_OPTIONS.has(option)) continue;
-    const setting = attached || nextWord(words);
-    if (routesPushes(setting)) return `${option} ${setting}`;
-  }
+  const routing = configOverrides(globalWords).settings.find((setting) => routesPushes(setting.key));
+  if (routing !== undefined) return routing.spelling;
   const variable = [...environment.keys()].find((name) => name.startsWith(CONFIG_VARIABLE_PREFIX));
   return variable === undefined ? null : `${variable}=${environment.get(variable)}`;
 }
@@ -559,20 +832,18 @@ function writesPushRouting(configArgs: string[]): boolean {
   return key === null || routesPushes(key);
 }
 
-function routesPushes(key: string): boolean {
-  return PUSH_ROUTING_SECTIONS.has(partition(key, ".")[0].toLowerCase());
-}
-
 export function parsePush(words: string[], args: string[], workdir: string): Push {
-  const { options, refspecs: given, deletes } = interpretPush(args);
-  const refspecs = given.filter((spec) => !spec.deletesDestination)
+  const push = interpretPush(args);
+  const refspecs = push.refspecs.filter((spec) => !spec.deletesDestination)
     .map((spec): Refspec => ({ source: spec.source, destination: spec.destination }));
   return {
-    kind: "push", workdir, words, remote: options.remote, refspecs,
-    deletesOnly: deletes || (given.length > 0 && refspecs.length === 0),
-    tagsOnly: options.longOptions.includes("--tags") && given.length === 0,
-    wholeRepo: options.wholeRepo,
-    dryRun: options.longOptions.includes("--dry-run") || options.shortFlags.includes("n"),
+    kind: "push", workdir, words, remote: push.remote, refspecs,
+    deletedRefs: push.refspecs.filter((spec) => push.deletes || spec.deletesDestination).map((spec) => spec.destination ?? spec.source),
+    deletesOnly: push.deletes || (push.refspecs.length > 0 && refspecs.length === 0),
+    tagsOnly: push.tags && push.refspecs.length === 0,
+    wholeRepo: push.wholeRepo,
+    dryRun: push.dryRun,
+    recurseSubmodules: push.recurseSubmodules,
   };
 }
 
@@ -611,14 +882,22 @@ function nextOrNull(words: ArrayIterator<string>): string | null {
 function judgeAction(action: Action, report: Report): void {
   const hint = (action.kind === "unattributable" && action.userCommand) || userCommand(action.workdir, action.words);
   const irreversible = action.kind !== "prCreate";
+  if (action.kind === "ghApiWrite") {
+    judgeGhApiWrite(action, report, hint);
+    return;
+  }
   let target: Target;
   try {
     target = resolveTarget(action, report);
   } catch (error) {
-    if (error instanceof UnclearTarget) {
+    if (error instanceof NotAClone && action.kind === "push" && action.dryRun) {
+      report.passed(null);
+    } else if (error instanceof UnclearTarget) {
       denyUnclearTarget(action, error, report);
+    } else if (error instanceof NotAClone && action.kind === "unattributable" && registry.gatesAnyRepo()) {
+      denyUnattributable(action, null, report, hint);
     } else {
-      report.error(error, irreversible && registry.gatesAnyRepo(), hint);
+      report.error(error, irreversible && registry.gatesAnyRepo(), hint, null, error instanceof GateError ? error.nextStep : null);
     }
     return;
   }
@@ -630,8 +909,25 @@ function judgeAction(action: Action, report: Report): void {
     else if (action.kind === "unattributable") denyUnattributable(action, repoKey, report, hint);
     else earlyWarning(repoRoot, repoKey, row, report);
   } catch (error) {
-    report.error(error, irreversible && gated, hint, repoKey);
+    report.error(error, irreversible && gated, hint, repoKey, nextStepAfter(error, repoRoot, repoKey));
   }
+}
+
+function nextStepAfter(error: unknown, repoRoot: string, repoKey: string | null): string | null {
+  if (error instanceof gitcmd.MissingCommit) {
+    return fetchTheMissingCommit(repoRoot, repoKey, error.commit, "review the change again on a base this clone has");
+  }
+  return error instanceof GateError ? error.nextStep : null;
+}
+
+function fetchTheMissingCommit(repoRoot: string, repoKey: string | null, commit: string, ifOriginLacksIt: string): string {
+  return `fetch commit ${commit} into ${repoRoot} from ${repoKey ?? "its origin"} ` +
+    `(\`git -C ${shlexQuote(repoRoot)} fetch origin ${commit}\`), then retry; ` +
+    `if origin lacks it too, ${ifOriginLacksIt}`;
+}
+
+function readAsWritten(word: string): string {
+  return `the gate reads \`${word}\` as written and does not expand it`;
 }
 
 function userCommand(workdir: string, words: readonly string[]): string {
@@ -640,13 +936,18 @@ function userCommand(workdir: string, words: readonly string[]): string {
 
 function resolveTarget(action: Action, report: Report): Target {
   const repoRoot = gitcmd.toplevel(action.workdir);
-  if (repoRoot === null) throw new GateError("not a git repository: " + action.workdir);
+  if (repoRoot === null) throw new NotAClone("not a git repository: " + action.workdir, runFromTheClone(action.workdir));
   const repoKey = targetKey(action, repoRoot);
   if (!isFile(registry.registryPath())) {
     warnRegistryAbsentOnce(report);
     return [repoRoot, repoKey, null];
   }
   return [repoRoot, repoKey, registry.lookup(repoKey)];
+}
+
+function runFromTheClone(workdir: string): string {
+  if (RUN_TIME_WORD_RE.test(workdir)) return `${readAsWritten(workdir)}; name the clone's path in the command (\`git -C <clone>\`)`;
+  return RUN_FROM_THE_CLONE;
 }
 
 function targetKey(action: Action, repoRoot: string): string | null {
@@ -676,8 +977,8 @@ function judgedKey(keys: string[], ownKey: string | null): string {
 }
 
 function repoNamingSources(merge: Merge): Array<[source: string, name: string | null]> {
-  const pullUrl = PULL_URL.exec(merge.selector ?? "");
-  return [["--repo", merge.repoFlag], ["GH_REPO", merge.repoEnv], ["the PR URL", pullUrl && pullUrl[1]!]];
+  const pullUrl = parsePullRequestUrl(merge.selector ?? "");
+  return [["--repo", merge.repoFlag], ["GH_REPO", merge.repoEnv], ["the PR URL", pullUrl && pullUrl.repo]];
 }
 
 export function mergeTargetKey(merge: Merge): string | null {
@@ -729,6 +1030,23 @@ function warnRegistryAbsentOnce(report: Report): void {
 }
 
 function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: GatedRepo | null, report: Report, hint: string): void {
+  const gatedBySubmodulePush = push.dryRun ? [] : gatedReposASubmodulePushReaches(push, repoRoot, repoKey, row);
+  if (gatedBySubmodulePush.length > 0) {
+    report.deny(
+      [{
+        ruleId: F_IRREVERSIBLE,
+        text: "git push --recurse-submodules=on-demand/only pushes submodule commits the gate does not judge; "
+          + "push each submodule on its own first, then this repo with --recurse-submodules=check",
+      }],
+      `push into submodules of ${gatedBySubmodulePush.join(", ")} denied`, hint, { repo: gatedBySubmodulePush[0]! },
+    );
+    return;
+  }
+  const protectedDelete = registry.isGated(row) && !push.dryRun ? protectedBranchDeleted(push, row!) : null;
+  if (protectedDelete !== null) {
+    report.deny([protectedDelete.reason], `delete of ${protectedDelete.branch} in ${repoKey} denied`, hint, { repo: repoKey! });
+    return;
+  }
   if (!registry.isGated(row) || push.deletesOnly || push.tagsOnly || push.dryRun) {
     report.passed(repoKey, { head: gitcmd.commitSha(repoRoot, pushSources(push)[0] ?? HEAD) });
     return;
@@ -740,24 +1058,82 @@ function judgePush(push: Push, repoRoot: string, repoKey: string | null, row: Ga
     report.deny([foreign], `push to ${gatedKey} denied`, hint, { repo: gatedKey });
     return;
   }
-  if (push.wholeRepo) {
+  if (pushesEveryRef(push, repoRoot)) {
     report.deny(
       [{ ruleId: F_IRREVERSIBLE, text: "git push --all/--mirror cannot be attributed to one branch; push one branch" }],
       `push of every branch in ${gatedKey} denied`, hint, { repo: gatedKey },
     );
     return;
   }
-  for (const spec of push.refspecs.length > 0 ? push.refspecs : [{ source: HEAD, destination: null }]) {
+  for (const target of pushDestination.pushTargets(push.remote, push.refspecs)) {
+    const { spec } = target;
     const head = gitcmd.commitSha(repoRoot, spec.source);
-    if (head === null) throw new GateError(`refspec source ${spec.source} does not name a commit`);
+    if (head === null) {
+      throw new GateError(`refspec source ${spec.source} does not name a commit`, createTheSource(repoRoot, gatedKey, spec.source));
+    }
     if (pushesTag(repoRoot, spec)) {
       report.passed(gatedKey, { head });
       continue;
     }
+    const production = registry.productionBranch(gatedRow);
+    if (production !== null && pushDestination.mayLandOn(repoRoot, production, target)) {
+      report.deny([verify.productionPushReason(production)], `push of ${spec.source} onto ${production} in ${gatedKey} denied`, hint, { repo: gatedKey, head });
+      continue;
+    }
     const baseRef = resolveBase(repoRoot, gatedRow);
-    const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, registry.pushNeedsApproval(gatedRow), false);
-    report.decide(verify.judge(outgoing), `push of ${spec.source} in ${gatedKey} denied`, hint, gatedKey, head);
+    const needsApproval = registry.pushNeedsApproval(gatedRow) || pushDestination.mayLandOn(repoRoot, gatedRow.integrationBase, target);
+    const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, needsApproval, false);
+    report.decide(verify.judge(outgoing), `push of ${spec.source} in ${gatedKey} denied`, hint, gatedKey, head, outgoing.mergeBase);
   }
+}
+
+function protectedBranchDeleted(push: Push, row: GatedRepo): { branch: string; reason: Reason } | null {
+  const deletes = (branch: string) => push.deletedRefs.some((ref) => pushDestination.deletesBranch(ref, branch));
+  const production = registry.productionBranch(row);
+  if (production !== null && deletes(production)) return { branch: production, reason: verify.productionDeleteReason(production) };
+  if (deletes(row.integrationBase)) return { branch: row.integrationBase, reason: verify.baseDeleteReason(row.integrationBase) };
+  return null;
+}
+
+function createTheSource(repoRoot: string, repoKey: string, source: string): string {
+  const clone = shlexQuote(repoRoot);
+  if (RUN_TIME_WORD_RE.test(source)) return `${readAsWritten(source)}; name the branch in the command (\`git push origin <branch>\`)`;
+  if (gitcmd.isObjectId(source)) return fetchTheMissingCommit(repoRoot, repoKey, source, "push a commit that exists");
+  const tag = source.startsWith(TAG_PREFIX) ? source.slice(TAG_PREFIX.length) : null;
+  if (tag !== null && PLAIN_BRANCH_NAME.test(tag)) {
+    return `no tag ${tag} is in ${repoRoot}; create it first (\`git -C ${clone} tag ${shlexQuote(tag)}\`)`;
+  }
+  if (tag === null && source !== HEAD && PLAIN_BRANCH_NAME.test(source)) {
+    return `no branch, tag or commit named ${source} is in ${repoRoot}; ` +
+      `create the branch first (\`git -C ${clone} branch ${shlexQuote(source)}\`) or push one that exists`;
+  }
+  return `\`${source}\` names no commit in ${repoRoot}; push a branch, tag or commit that exists`;
+}
+
+function gatedReposASubmodulePushReaches(push: Push, repoRoot: string, repoKey: string | null, row: GatedRepo | null): string[] {
+  if (!pushRecursesIntoSubmodules(push, repoRoot)) return [];
+  const submoduleKeys = gitcmd.submoduleRoots(repoRoot).map((root) => registry.originKey(root));
+  if (submoduleKeys.length === 0) return [];
+  const gatedSubmodules = submoduleKeys.filter((key): key is string => key !== null && registry.isGated(registry.lookup(key)));
+  return registry.isGated(row) ? [repoKey!, ...gatedSubmodules] : gatedSubmodules;
+}
+
+function pushesEveryRef(push: Push, repoRoot: string): boolean {
+  if (push.wholeRepo) return true;
+  const mirror = gitcmd.pushRemoteMirror(repoRoot, push.remote || null);
+  if (mirror === "unreadable") throw new GateError(`git config cannot read whether remote ${push.remote || "of this push"} is a mirror`);
+  return mirror === "mirror";
+}
+
+function pushRecursesIntoSubmodules(push: Push, repoRoot: string): boolean {
+  if (push.recurseSubmodules !== null) return recursesIntoSubmodules(push.recurseSubmodules);
+  const stored = gitcmd.storedConfig(repoRoot, ["push.recurseSubmodules"]);
+  const submoduleRecurse = gitcmd.storedConfig(repoRoot, ["--type=bool", "submodule.recurse"]) === "true";
+  return (stored !== null && recursesIntoSubmodules(stored)) || submoduleRecurse;
+}
+
+function recursesIntoSubmodules(recursion: string): boolean {
+  return !RECURSION_LEAVING_SUBMODULES_UNPUSHED.has(recursion.toLowerCase());
 }
 
 function pushesTag(repoRoot: string, spec: Refspec): boolean {
@@ -794,11 +1170,11 @@ function judgeMerge(merge: Merge, repoRoot: string, repoKey: string | null, row:
     );
     return;
   }
-  const head = fetchedCommit(repoRoot, merge.matchHead);
+  const head = fetchedCommit(repoRoot, merge.matchHead, merge.selector);
   const baseRef = fetchedRemoteBranch(repoRoot, pullRequest["baseRefName"]);
   const promote = pullRequest["baseRefName"] !== gatedRow.integrationBase;
   const outgoing = outgoingOf(repoRoot, gatedKey, gatedRow, head, baseRef, true, promote);
-  report.decide(verify.judge(outgoing), summary, hint, gatedKey, head);
+  report.decide(verify.judge(outgoing), summary, hint, gatedKey, head, outgoing.mergeBase);
 }
 
 function foreignCloneReason(repoRoot: string, repoKey: string, command: string): Reason | null {
@@ -870,6 +1246,45 @@ function denyUnattributable(action: Unattributable, repoKey: string | null, repo
   );
 }
 
+function judgeGhApiWrite(write: GhApiWrite, report: Report, hint: string): void {
+  let repo: [key: string | null, why: string];
+  try {
+    repo = ghApiWriteRepo(write);
+  } catch (error) {
+    if (!(error instanceof UnclearTarget)) {
+      report.error(error, registry.gatesAnyRepo(), hint);
+      return;
+    }
+    repo = [null, "its placeholders could name several of this clone's remotes"];
+  }
+  const [key, why] = repo;
+  if (key === null) {
+    if (!registry.gatesAnyRepo()) return;
+    denyGhApiWrite(`\`gh api\` writes to a repo the gate cannot name (${why}): ${write.endpoint}`, "gh api write denied", hint, null, report);
+  } else if (registry.isGated(registry.lookup(key))) {
+    denyGhApiWrite(`\`gh api\` writes to ${key} outside the allow-list (issue, comment, label, assignee and reaction writes): ` +
+      `${write.endpoint}; change a branch through \`git push\` or \`gh pr merge\``, `gh api write to ${key} denied`, hint, key, report);
+  }
+}
+
+function ghApiWriteRepo(write: GhApiWrite): [key: string | null, why: string] {
+  const target = write.target;
+  if (target.kind === "unknown") return [null, target.why];
+  if (target.kind === "named") return [registry.normalizeRepoKey(target.key), "it names no owner/repo"];
+  if (target.ghRepoEnv !== null) {
+    const key = registry.normalizeRepoKey(target.ghRepoEnv);
+    if (key === null) throw new GateError(`GH_REPO ${target.ghRepoEnv} does not name owner/repo`);
+    return [key, ""];
+  }
+  const repoRoot = gitcmd.toplevel(write.workdir);
+  if (repoRoot === null) return [null, "its placeholders need a clone and it runs outside one"];
+  return [ghDefaultKey(repoRoot), "the clone has no remote that names a repo"];
+}
+
+function denyGhApiWrite(text: string, summary: string, hint: string, repoKey: string | null, report: Report): void {
+  report.deny([{ ruleId: F_IRREVERSIBLE, text }], summary, hint, { repo: repoKey });
+}
+
 function denyUnclearTarget(action: Action, unclear: UnclearTarget, report: Report): void {
   const words = [...action.words, ...unclear.addedWords];
   denyUnattributable(unattributable(action.workdir, words, unclear.message), null, report, userCommand(action.workdir, words));
@@ -889,11 +1304,17 @@ function outgoingOf(
   return { repoRoot, repoKey, row, head, mergeBase, needsApproval, promote };
 }
 
-function fetchedCommit(repoRoot: string, sha: string): string {
+function fetchedCommit(repoRoot: string, sha: string, selector: string | null): string {
   if (gitcmd.commitSha(repoRoot, sha) === null) gitcmd.fetch(repoRoot, ["origin"]);
   const head = gitcmd.commitSha(repoRoot, sha);
-  if (head === null) throw new GateError(`commit ${sha} is not in this clone even after fetching origin`);
+  if (head === null) throw new GateError(`commit ${sha} is not in this clone even after fetching origin`, passThePullRequestHead(repoRoot, sha, selector));
   return head;
+}
+
+function passThePullRequestHead(repoRoot: string, sha: string, selector: string | null): string {
+  const view = `\`gh pr view ${selector === null ? "" : shlexQuote(selector) + " "}--json headRefOid\``;
+  if (RUN_TIME_WORD_RE.test(sha)) return `${readAsWritten(sha)}; pass the head commit itself (${view})`;
+  return `commit ${sha} is not in ${repoRoot} or on its origin; pass the pull request's head commit (${view})`;
 }
 
 function fetchedRemoteBranch(repoRoot: string, name: unknown): string {
@@ -928,6 +1349,8 @@ function collectGarbageIfDue(report: Report): void {
     mkdirSync(pathDirname(stamp), { recursive: true });
     touch(stamp);
     report.record(`evidence gc deleted ${gc.collect()}`);
+    const removed = compileCache.trim();
+    if (removed.files > 0) report.record(`compile cache removed ${removed.files} files ${removed.bytes} bytes`);
   } catch (error) {
     report.error(error, false, "");
   }
@@ -940,9 +1363,17 @@ function touch(path: string): void {
 }
 
 function message(summary: string, reasons: readonly Reason[], userCommandText: string | null = null): string {
-  const bullets = reasons.map((reason): protocol.Bullet => [reason.ruleId, reason.text]);
-  if (userCommandText === null) return protocol.formatWarning(HOOK, summary, bullets);
-  return protocol.formatMessage(HOOK, summary, bullets, protocol.runYourself(userCommandText));
+  if (userCommandText === null) return protocol.formatWarning(HOOK, summary, bulletsOf(reasons));
+  return denyMessage(summary, reasons, userCommandText);
+}
+
+function denyMessage(summary: string, reasons: readonly Reason[], userCommandText: string | null): string {
+  const nextStep = userCommandText === null ? protocol.ASK_USER : protocol.runYourself(userCommandText);
+  return protocol.formatMessage(HOOK, summary, bulletsOf(reasons), nextStep);
+}
+
+function bulletsOf(reasons: readonly Reason[]): protocol.Bullet[] {
+  return reasons.map((reason): protocol.Bullet => [reason.ruleId, reason.text]);
 }
 
 if (import.meta.main) process.exitCode = main();

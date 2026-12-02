@@ -79,6 +79,15 @@ describe('MergeScenarioTest', () => {
     assert.ok(readText(sandbox.ghLog).includes('pr view 7 --json statusCheckRollup,baseRefName'));
   });
 
+  test('merge_recordsTheJudgedRangeBase_onThePassLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const [repo, head] = reviewedFeature(sandbox);
+    const base = repo.git('merge-base', 'origin/main', head).trim();
+    pullRequest(sandbox, head);
+    merge(sandbox, repo, head);
+    assert.equal(sandbox.fires('risk', 'pass').at(-1).base, base);
+  });
+
   test('merge_deniesK1_whenApprovalMissing', (t) => {
     const sandbox = new Sandbox(t);
     const [repo, head] = reviewedFeature(sandbox, LOGIC_WITH_TEST, false);
@@ -137,6 +146,33 @@ describe('MergeScenarioTest', () => {
     const run = sandbox.push(repo, `gh pr merge 7 --match-head-commit ${newer}`);
     assert.equal(run.rc, 2);
     assert.ok(run.stderr.includes('src/a.py (content or mode changed after review)'), run.stderr);
+  });
+
+  test('merge_namesThePullRequestHeadToPass_whenMatchHeadIsNotInTheClone', (t) => {
+    const sandbox = new Sandbox(t);
+    const [repo, head] = reviewedFeature(sandbox);
+    pullRequest(sandbox, head);
+    for (const [matchHead, nextStep] of [
+      [SHA_A, `commit ${SHA_A} is not in ${repo.path} or on its origin; pass the pull request's head commit ` +
+        '(`gh pr view 7 --json headRefOid`)'],
+      ['$H', 'the gate reads `$H` as written and does not expand it; pass the head commit itself (`gh pr view 7 --json headRefOid`)'],
+    ]) {
+      const run = sandbox.push(repo, `gh pr merge 7 --match-head-commit ${matchHead}`);
+      assert.equal(run.rc, 2, run.stderr + run.stdout);
+      assert.ok(run.stderr.includes('failing closed'), run.stderr);
+      assert.ok(run.stderr.includes(`- [K1] next step: ${nextStep}\n`), run.stderr);
+    }
+  });
+
+  test('merge_namesThePullRequestHeadToPassWithoutASelector_whenNoPullRequestIsNamed', (t) => {
+    const sandbox = new Sandbox(t);
+    const [repo, head] = reviewedFeature(sandbox);
+    pullRequest(sandbox, head);
+    const run = sandbox.push(repo, `gh pr merge --match-head-commit ${SHA_A}`);
+    assert.equal(run.rc, 2, run.stderr + run.stdout);
+    assert.ok(run.stderr.includes('failing closed'), run.stderr);
+    assert.ok(run.stderr.includes(`- [K1] next step: commit ${SHA_A} is not in ${repo.path} or on its origin; ` +
+      "pass the pull request's head commit (`gh pr view --json headRefOid`)\n"), run.stderr);
   });
 
   test('merge_failsClosed_whenGhCannotAnswer', (t) => {
@@ -216,6 +252,14 @@ describe('MergeScenarioTest', () => {
     const sandbox = new Sandbox(t, OFF_NOTES_REGISTRY);
     const notes = sandbox.clone('acme', 'notes');
     assertForeignMergeDenied(sandbox, notes, `gh pr merge https://github.com/acme/app/pull/7 --squash --match-head-commit ${SHA_A}`);
+  });
+
+  test('merge_denies_whenAnyPullUrlSpellingGhResolvesNamesGatedRepoFromOffClone', (t) => {
+    const sandbox = new Sandbox(t, OFF_NOTES_REGISTRY);
+    const notes = sandbox.clone('acme', 'notes');
+    for (const url of ['HTTPS://github.com/acme/app/pull/7', 'https://github.com/acme/%61pp/pull/7', 'https://github.com/acme%2Fapp/pull/7']) {
+      assertForeignMergeDenied(sandbox, notes, `gh pr merge ${url} --squash`);
+    }
   });
 
   test('merge_denies_whenGhRepoEnvNamesGatedRepoFromOffClone', (t) => {

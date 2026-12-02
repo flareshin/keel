@@ -4,6 +4,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { KEEL_ROOT, LinkSandbox, assertExit, problemKinds, readFile } from "./helpers.ts"
+import { MCP_WRITE_MATCHER } from "../../hooks/ship-gate/mcp-writes.ts"
 
 const LEDGER_HEADER =
   "id\tscope\ttype\tstatement\tlayer\tenforced_at\twhy_not_stronger\tjustification\t" +
@@ -141,6 +142,43 @@ describe("link gate on failure", () => {
     assert.ok(!problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
   })
 
+  it("check_reportsGateOnFailureMissing_whenTheMcpWriteRegistrationLacksOnFailure", () => {
+    writeCoreHook(MCP_WRITE_MATCHER, { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 60 })
+    assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+  })
+
+  for (const matcher of [
+    "mcp__github__merge_pull_request",
+    "mcp__ccd_pr__set_auto_merge",
+    "mcp__terminal__run_in_terminal",
+    "mcp__github__push_files",
+    "mcp__gitea__create_branch",
+    "Read|mcp__gitlab__merge_merge_request",
+    "^mcp__github__delete_ref$",
+    "^mcp__gitea__push_files$",
+    "^mcp__bitbucket__(push_files|create_branch)$",
+    "^mcp__gitea__.+$",
+    "^mcp__notion__.+$",
+    "^mcp__notion__(search|fetch)$",
+    "mcp__(",
+  ]) {
+    it(`check_reportsGateOnFailureMissing_whenShipGateOn_${matcher}_LacksOnFailure`, () => {
+      writeCoreHook(matcher, { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 60 })
+      assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+    })
+  }
+
+  it("check_reportsGateOnFailureMissing_whenGitGuardOnTheTerminalToolLacksOnFailure", () => {
+    writeCoreHook("mcp__terminal__run_in_terminal", without(GATE_HOOK, "onFailure"))
+    assert.ok(problemKinds(box.runLink("--check")).includes("gate-onfailure-missing"))
+  })
+
+  it("check_skipsGitGuardOnARegexMatcherThatCoversNoGatedTool", () => {
+    writeCoreHook("^mcp__notion__.+$", without(GATE_HOOK, "onFailure"))
+    assertExit(box.runLink("--write"), 0)
+    assertExit(box.runLink("--check"), 0)
+  })
+
   it("check_skipsGateHookOnAToolItDoesNotGate", () => {
     writeCoreHook("Skill", { type: "command", command: "node {{KEEL}}/hooks/ship-gate/ship-gate.ts", timeout: 30 })
     assertExit(box.runLink("--write"), 0)
@@ -217,23 +255,23 @@ describe("shipped settings", () => {
     assert.ok(details[0].startsWith("C-dispatch (keel ledger): hook model-assign"), details[0])
   })
 
-  it("shippedCore_blocksOnFailureOnlyOnShipGateBashAndGitGuard", () => {
+  it("shippedCore_blocksOnFailureOnlyOnShipGateAndGitGuard", () => {
     const blocking = shippedPreToolUse()
       .flatMap((entry: { matcher: string; hooks: { command: string; onFailure?: string }[] }) =>
         entry.hooks.filter((hook) => hook.onFailure === "block").map((hook) => [entry.matcher, hook.command.slice(hook.command.lastIndexOf("/") + 1)]),
       )
       .sort()
-    assert.deepEqual(blocking, [["Bash", "ship-gate.ts"], ["Bash|Edit|Write|NotebookEdit", "git-guard.ts"]])
+    assert.deepEqual(blocking, [["Bash", "ship-gate.ts"], ["Bash|Edit|Write|NotebookEdit|mcp__terminal__run_in_terminal", "git-guard.ts"], [MCP_WRITE_MATCHER, "ship-gate.ts"]].sort())
   })
 
-  it("shippedFragments_startEveryNodeHookWithTheCompileCache", () => {
+  it("shippedFragments_preloadTheCompileCacheInEveryNodeHook", () => {
     const commands = ["settings/core.json", "stacks/spring-maven/settings.json"].flatMap((relative) =>
       Object.values<{ hooks: { command: string }[] }[]>(JSON.parse(readFile(path.join(KEEL_ROOT, relative))).hooks).flatMap((entries) =>
         entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
       ),
     )
-    assert.equal(commands.length, 6)
-    const uncached = commands.filter((command) => !command.startsWith('NODE_COMPILE_CACHE="${KEEL_DATA_DIR:-$HOME/.claude}/state/keel/node-compile-cache" node '))
+    assert.equal(commands.length, 9)
+    const uncached = commands.filter((command) => !command.startsWith("node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/"))
     assert.deepEqual(uncached, [])
   })
 
@@ -247,11 +285,11 @@ describe("shipped settings", () => {
     assert.deepEqual(["git status", "npm test", "ls"].filter((command) => pattern.test(command)), [])
   })
 
-  it("shippedCore_registersShipGateOnlyOnPreToolUseBash", () => {
+  it("shippedCore_registersShipGateOnPreToolUseBashTheMcpWriteMatcherAndStopOnly", () => {
     const hooks: Record<string, { matcher?: string; hooks: { command?: string }[] }[]> = JSON.parse(readFile(path.join(KEEL_ROOT, "settings", "core.json"))).hooks
     const shipGate = Object.entries(hooks).flatMap(([event, entries]) =>
       entries.flatMap((entry) => entry.hooks.filter((hook) => (hook.command ?? "").includes("ship-gate")).map(() => [event, entry.matcher ?? ""])),
     )
-    assert.deepEqual(shipGate, [["PreToolUse", "Bash"]])
+    assert.deepEqual(shipGate, [["PreToolUse", "Bash"], ["PreToolUse", MCP_WRITE_MATCHER], ["Stop", ""]])
   })
 })

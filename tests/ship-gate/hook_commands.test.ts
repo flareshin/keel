@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { TestContext } from 'node:test';
 import * as gitcmd from '../../lib/evidence/gitcmd.ts';
 import {
@@ -16,6 +17,15 @@ const DECISION_MARGIN_SECONDS = 5;
 const NOT_GATED_REGISTRY = ['acme/app\toff\tmain\t-\tnone'];
 const NO_REVIEW = '- [K1] no review evidence';
 const UNATTRIBUTABLE = '- [K1] cannot attribute this push or merge';
+const MISSING_COMMIT = 'c'.repeat(40);
+
+const REMOVAL_DEADLINE_MS = 10_000;
+const POLL_MS = 20;
+
+async function waitUntil(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + REMOVAL_DEADLINE_MS;
+  while (!done() && Date.now() < deadline) await sleep(POLL_MS);
+}
 
 function actions(command: string, cwd = '/work'): Action[] {
   return callActions(command, cwd);
@@ -192,6 +202,46 @@ describe('CommandParsingTest', () => {
     }
     assertNoActions(['git log --format=%H | xargs echo push', "find . -name '*.orig' | xargs rm",
       'xargs grep -l merge < files.txt', 'ls .git/refs/heads | xargs -n1 git log -1']);
+  });
+
+  test('xargs_staysAttributable_whenItsInputLandsInArgumentsOfAGitReadOrOfAProgramThatCannotPush', () => {
+    assertNoActions(['git merge-base 74507119 6f1668e6 | xargs git log --oneline -1',
+      'git merge-base main HEAD | xargs -I{} git show {} --stat', 'git merge-base main HEAD | xargs -n 1 git cat-file -p',
+      'git merge-base main HEAD | xargs -0 -I % git -C /work rev-parse --short %',
+      "git diff --merge-base main --name-only | xargs grep -nE '(^|[^:\"`])//'",
+      "echo push | xargs -I{} printf '%s `x`\\n' {}"]);
+  });
+
+  test('xargs_isUnattributableAndNamesWhereItsInputLands_whenTheInputDecidesTheProgramOrTheGitSubcommand', () => {
+    for (const [command, why] of [
+      ['git merge-base main HEAD | xargs git', ': its input becomes the git subcommand'],
+      ['git merge-base main HEAD | xargs git -C /work', ': its input becomes the git subcommand'],
+      ['echo push | xargs -I{} git {} origin feature', ': the git subcommand `{}` is resolved only at run time'],
+      ['echo push | xargs -J % git % origin feature', ': the git subcommand `%` is resolved only at run time'],
+      ['echo git | xargs -i {} push origin feature', ': the program `{}` is resolved only at run time'],
+      ['echo git | xargs -iGP GP push origin feature', ': the program `GP` is resolved only at run time'],
+      ['echo git | xargs --replace {} push origin feature', ': the program `{}` is resolved only at run time'],
+      ['echo git | xargs --replace=Q Q push origin feature', ': the program `Q` is resolved only at run time'],
+      ["echo 'core.fsmonitor=git push origin feature' | xargs -I{} git -c {} status",
+        ': the git option word `{}` is resolved only at run time'],
+      ["echo x | xargs -I% git --git-dir=% log; echo push", ': the git option word `--git-dir=%` is resolved only at run time'],
+      ['echo x | xargs git -c $X status; echo push', ': the git option word `$X` is resolved only at run time'],
+      ['git merge-base main HEAD | xargs -I {} $GP origin {}', ': the program `$GP` is resolved only at run time'],
+      ['echo feature | xargs git push origin', ': its input becomes arguments of `git push`'],
+      ['echo remote.origin.url /x | xargs git config; git push origin feature', ': its input becomes arguments of `git config`'],
+      ['git merge-base main HEAD | xargs git grep -O', ': its input becomes arguments of `git grep`'],
+      ["git merge-base main HEAD | xargs -I{} sh -c 'git log {}'", ': it runs `sh`'],
+      ['git merge-base main HEAD | xargs env $GIT log', ': `$GIT` is resolved only at run time'],
+      ['git merge-base main HEAD | xargs find . -exec git push origin {} \\;',': it runs `git`'],
+      ['git merge-base main HEAD | xargs --no-such-option git log', ': it runs `git`'],
+      ['echo git push origin feature | xargs env', ': its input may become the command `env` runs'],
+      ['echo git push origin feature | xargs timeout 60', ': its input may become the command `timeout` runs'],
+      ['echo git | xargs -I{} sudo {} push origin feature', ': its input may become the command `sudo` runs'],
+    ]) {
+      const unattributable = actions(command!).filter((action): action is Unattributable => action.kind === 'unattributable');
+      assert.equal(unattributable.length, 1, command);
+      assert.equal(unattributable[0]!.why, '`xargs` wraps it' + why, command);
+    }
   });
 
   test('everyArgvForwarder_isUnattributable_whenItCarriesAnOptionTheParserDoesNotRead', () => {
@@ -505,6 +555,8 @@ describe('HookBehaviorTest', () => {
     const run = sandbox.push(repo, 'git -C $NO_SUCH_VARIABLE/app push origin main');
     assert.equal(run.rc, 2, run.stderr + run.stdout);
     assert.ok(run.stderr.includes('failing closed'), run.stderr);
+    assert.ok(run.stderr.includes(`- [K1] next step: the gate reads \`${repo.path}/$NO_SUCH_VARIABLE/app\` ` +
+      'as written and does not expand it; name the clone\'s path in the command (`git -C <clone>`)\n'), run.stderr);
   });
 
   test('push_passesTagsDeletesAndDryRuns_butGatesATagPushedAsABranch', (t) => {
@@ -626,12 +678,156 @@ describe('HookBehaviorTest', () => {
     assert.equal(sandbox.fires('K1', 'error')[0].repo, 'acme/app');
   });
 
-  test('push_failsClosed_whenWorkdirIsNotARepo', (t) => {
+  test('push_namesWhatToCreate_whenRefspecSourceNamesNoCommit', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const clone = shlexQuote(repo.path);
+    for (const [source, nextStep] of [
+      ['no-such-branch', `no branch, tag or commit named no-such-branch is in ${repo.path}; ` +
+        `create the branch first (\`git -C ${clone} branch no-such-branch\`) or push one that exists`],
+      ['refs/tags/v9', `no tag v9 is in ${repo.path}; create it first (\`git -C ${clone} tag v9\`)`],
+      ['$B', 'the gate reads `$B` as written and does not expand it; name the branch in the command (`git push origin <branch>`)'],
+      ['HEAD~9', `\`HEAD~9\` names no commit in ${repo.path}; push a branch, tag or commit that exists`],
+      ['refs/tags/v*', `\`refs/tags/v*\` names no commit in ${repo.path}; push a branch, tag or commit that exists`],
+      [`${MISSING_COMMIT}:refs/heads/main`, `fetch commit ${MISSING_COMMIT} into ${repo.path} from acme/app ` +
+        `(\`git -C ${clone} fetch origin ${MISSING_COMMIT}\`), then retry; ` +
+        'if origin lacks it too, push a commit that exists'],
+    ]) {
+      const run = sandbox.push(repo, `git push origin ${source}`);
+      assert.equal(run.rc, 2, run.stderr + run.stdout);
+      assert.ok(run.stderr.includes('failing closed'), run.stderr);
+      assert.ok(run.stderr.includes(`- [K1] next step: ${nextStep}\n`), run.stderr);
+    }
+  });
+
+  test('push_keepsTheNextStepAndTheCommandToRun_whenTheFailClosedMessageIsCutToTheLimit', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const branch = 'x'.repeat(450);
+    const run = sandbox.push(repo, `git push origin ${branch}`);
+    assert.equal(run.rc, 2, run.stderr + run.stdout);
+    assert.ok(run.stderr.includes('…\n'), run.stderr);
+    assert.ok(run.stderr.includes(`- [K1] next step: no branch, tag or commit named ${branch} is in ${repo.path}; ` +
+      `create the branch first (\`git -C ${shlexQuote(repo.path)} branch ${branch}\`) or push one that exists\n`), run.stderr);
+    assert.equal(lastLine(run.stderr), `Run it yourself in your terminal: cd ${shlexQuote(repo.path)} && git push origin ${branch}`);
+  });
+
+  test('push_namesTheCommitToFetch_whenTheReviewBaseIsNotInTheClone', (t) => {
+    const { sandbox, repo } = featureRepo(t, LOGIC_WITH_TEST);
+    repo.git('switch', '-q', '-c', 'rewritten', 'main');
+    const missing = repo.commit({ 'notes.md': 'rewritten later\n' });
+    repo.git('switch', '-q', 'feature');
+    sandbox.review(repo, { reviewBase: missing });
+    sandbox.testsEvidence(repo);
+    repo.git('branch', '-q', '-D', 'rewritten');
+    repo.git('reflog', 'expire', '--expire=now', '--all');
+    repo.git('gc', '-q', '--prune=now');
+    assert.equal(gitcmd.commitSha(repo.path, missing), null);
+    const run = sandbox.push(repo, 'git push origin feature');
+    assert.equal(run.rc, 2, run.stderr + run.stdout);
+    assert.ok(run.stderr.includes('failing closed'), run.stderr);
+    assert.ok(run.stderr.includes(`GitError: merge-base --is-ancestor ${missing} `), run.stderr);
+    assert.ok(run.stderr.includes(`- [K1] next step: fetch commit ${missing} into ${repo.path} from acme/app ` +
+      `(\`git -C ${shlexQuote(repo.path)} fetch origin ${missing}\`), then retry; ` +
+      'if origin lacks it too, review the change again on a base this clone has\n'), run.stderr);
+  });
+
+  test('push_failsClosedNamingWhereToRunIt_whenWorkdirIsNotARepo', (t) => {
     const sandbox = new Sandbox(t);
     const repo = sandbox.clone('acme', 'app');
     const run = sandbox.push(repo, 'cd /nonexistent-dir && git push origin feature');
     assert.equal(run.rc, 2);
     assert.ok(run.stderr.includes('GateError: not a git repository'), run.stderr);
+    assert.ok(run.stderr.includes('- [K1] next step: run it from inside the clone it pushes or merges ' +
+      '(`cd <clone>` or `git -C <clone>`), then retry\n'), run.stderr);
+  });
+
+  test('push_isJudgedInTheCloneCdDashReturnsTo', (t) => {
+    const sandbox = new Sandbox(t);
+    const app = sandbox.clone('acme', 'app');
+    const tool = sandbox.clone('acme', 'tool');
+    for (const repo of [app, tool]) {
+      repo.branch('feature');
+      repo.commit(LOGIC_WITH_TEST);
+    }
+    const intoApp = sandbox.push(app, `cd ${shlexQuote(tool.path)} && cd - && git push origin feature`);
+    assert.equal(intoApp.rc, 2, intoApp.stderr + intoApp.stdout);
+    assert.ok(intoApp.stderr.includes('acme/app'), intoApp.stderr);
+    const intoTool = sandbox.push(tool, `cd ${shlexQuote(app.path)} && cd - && git push origin feature`);
+    assert.equal(intoTool.rc, 0, intoTool.stderr + intoTool.stdout);
+  });
+
+  test('push_failsClosed_whenCdDashMayNotReturnToTheDirectoryTheWalkerTracked', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    repo.branch('feature');
+    repo.commit(LOGIC_WITH_TEST);
+    const tool = sandbox.clone('acme', 'tool');
+    for (const command of ['cd - && git push origin feature',
+      `cd /tmp; OLDPWD=${shlexQuote(tool.path)}; cd -; git push origin feature`,
+      `bash -c ${shlexQuote(`cd /tmp && OLDPWD=${tool.path} cd - && git push origin feature`)}`,
+      `cd ${shlexQuote(tool.path)}; cd /tmp; OLDPWD+=/; cd -; git push origin feature`,
+      `cd ${shlexQuote(tool.path)}; cd /tmp; eval 'true'; cd -; git push origin feature`,
+      `cd ${shlexQuote(tool.path)}; cd /tmp; x=OLD; declare \${x}PWD=/tmp; cd -; git push origin feature`]) {
+      const run = sandbox.push(repo, command);
+      assert.equal(run.rc, 2, command + run.stderr + run.stdout);
+      assert.ok(run.stderr.includes('GateError: not a git repository'), run.stderr);
+    }
+  });
+
+  test('dryRunPush_passes_whenItsDirectoryIsResolvedOnlyAtRunTime', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    for (const command of ['cd "$X" && git push --dry-run origin feature', 'cd "$X" && git push -n origin feature',
+      'cd - && git push --dry-run origin feature']) {
+      const passes = sandbox.fires('risk', 'pass').length;
+      const run = sandbox.push(repo, command);
+      assert.equal(run.rc, 0, command + run.stderr + run.stdout);
+      assert.equal(sandbox.fires('risk', 'pass').length, passes + 1, command);
+      assert.equal(sandbox.fires('risk', 'pass').at(-1).repo, undefined, command);
+    }
+    for (const command of ['cd "$X" && git push --dry-run --no-dry-run origin feature', 'cd "$X" && git push origin feature']) {
+      const run = sandbox.push(repo, command);
+      assert.equal(run.rc, 2, command + run.stderr + run.stdout);
+      assert.ok(run.stderr.includes('GateError: not a git repository'), run.stderr);
+      assert.ok(run.stderr.includes('- [K1] next step: the gate reads `'), run.stderr);
+    }
+    const unclear = sandbox.push(repo, 'git push --dry-run nowhere feature');
+    assert.equal(unclear.rc, 2, unclear.stderr + unclear.stdout);
+    assert.ok(unclear.stderr.includes('the push target `nowhere` resolves to no URL or existing path'), unclear.stderr);
+  });
+
+  test('unattributable_isDeniedAsUnattributableNotAsAnInternalError_whenWorkdirIsNotARepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const run = sandbox.push(repo, 'cd /nonexistent-dir && $g push origin feature');
+    assert.equal(run.rc, 2, run.stderr + run.stdout);
+    assert.ok(run.stderr.includes(UNATTRIBUTABLE), run.stderr);
+    assert.ok(run.stderr.includes('`$g`'), run.stderr);
+    assert.ok(!run.stderr.includes('internal error'), run.stderr);
+    assert.equal(sandbox.fires('K1', 'deny').length, 1);
+  });
+
+  test('prCreate_passes_whenWorkdirIsNotARepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const run = sandbox.push(repo, 'cd /nonexistent-dir && gh pr create --fill');
+    assert.equal(run.rc, 0, run.stderr + run.stdout);
+  });
+
+  test('ghApiWrite_isDeniedAsAWriteNotAsAnInternalError_whenWorkdirIsNotARepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    for (const [command, expected] of [
+      ['gh api -X PUT repos/{owner}/{repo}/contents/a.py -f branch=main',
+        '`gh api` writes to a repo the gate cannot name (its placeholders need a clone and it runs outside one): repos/{owner}/{repo}/contents/a.py'],
+      ['gh api -X PUT repos/acme/app/contents/a.py -f branch=main', '`gh api` writes to acme/app outside the allow-list'],
+    ] as const) {
+      const run = sandbox.push(repo, `cd /nonexistent-dir && ${command}`);
+      assert.equal(run.rc, 2, command + run.stderr + run.stdout);
+      assert.ok(run.stderr.includes(expected), run.stderr);
+      assert.ok(!run.stderr.includes('internal error'), run.stderr);
+    }
   });
 
   test('push_failsClosed_whenFiresLogIsUnwritableInGatedRepo', (t) => {
@@ -796,6 +992,50 @@ describe('HookBehaviorTest', () => {
     sandbox.push(repo, 'git push origin main');
     assert.equal(sandbox.fires('K1', 'record').filter((line) => line.detail.includes('gc')).length, 1);
     assert.ok(existsSync(join(sandbox.data, 'state', 'keel', 'gc.stamp')));
+  });
+
+  test('gc_removesStaleCompileCache_whenAPushIsJudged', async (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const cache = join(sandbox.data, 'state', 'keel', 'node-compile-cache');
+    const current = `${process.version}-${process.arch}-310b2ce3-399993245`;
+    mkdirSync(join(cache, 'v20.11.0-arm64-0a1b2c3d-11223344'), { recursive: true });
+    mkdirSync(join(cache, current));
+    writeFileSync(join(cache, 'v20.11.0-arm64-0a1b2c3d-11223344', 'old'), '12345');
+    writeFileSync(join(cache, 'v20.11.0-arm64-0a1b2c3d-11223344', 'older'), '123');
+    writeFileSync(join(cache, current, 'live'), '1');
+    sandbox.push(repo, 'git push origin main');
+    await waitUntil(() => readdirSync(cache).length === 1);
+    assert.deepEqual(readdirSync(cache), [current]);
+    assert.deepEqual(readdirSync(join(cache, current)), ['live']);
+    const recorded = sandbox.fires('K1', 'record').map((line) => line.detail);
+    assert.ok(recorded.includes('compile cache removed 2 files 8 bytes'), recorded.join(' | '));
+  });
+
+  test('gc_recordsAnErrorAndLetsThePushThrough_whenTheCompileCacheCannotBeRead', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const unreadable = join(sandbox.data, 'state', 'keel', 'node-compile-cache', 'v20.11.0-arm64-0a1b2c3d-11223344');
+    mkdirSync(unreadable, { recursive: true });
+    chmodSync(unreadable, 0o000);
+    try {
+      const run = sandbox.push(repo, 'git push origin main');
+      assert.equal(run.rc, 0, run.stderr + run.stdout);
+      const errors = sandbox.fires('K1', 'error');
+      assert.equal(errors.length, 1, JSON.stringify(errors));
+      assert.ok(errors[0].detail.includes('EACCES'), errors[0].detail);
+      assert.equal(sandbox.fires('risk', 'pass').length, 1);
+    } finally {
+      chmodSync(unreadable, 0o755);
+    }
+  });
+
+  test('gc_recordsNoCompileCacheLine_whenNothingWasRemoved', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    sandbox.push(repo, 'git push origin main');
+    const recorded = sandbox.fires('K1', 'record').map((line) => line.detail);
+    assert.equal(recorded.filter((detail) => detail.includes('compile cache')).length, 0, recorded.join(' | '));
   });
 });
 

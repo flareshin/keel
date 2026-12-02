@@ -3,6 +3,7 @@ import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, r
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, sep } from 'node:path';
 import type { TestContext } from 'node:test';
+import { testApproverEnv, useTestApproverKey, writeTestApproverKey } from '../approver-preload.ts';
 
 export const TESTS_DIR = import.meta.dirname;
 export const KEEL_HOME = dirname(dirname(TESTS_DIR));
@@ -12,9 +13,10 @@ const SETTINGS_PATH = join(KEEL_HOME, 'settings', 'core.json');
 export const DEFAULT_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired'];
 export const PUSH_APPROVAL_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired\ttrue'];
 export const AUTO_MERGE_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired\ttrue\ttrue'];
+export const PRODUCTION_REGISTRY = ['acme/app\tcode\tmain\tacme\trequired\ttrue\ttrue\tproduction'];
 const REGISTRY_HEADER = 'origin\tgate\tintegration_base\trisk_rules\ttests';
-const REGISTRY_OPTIONAL_COLUMNS = ['push_approval', 'auto_merge'];
-export const DEFAULT_RULES = ['acme\tsrc/*/billing/*\theavy', 'acme\tdocs/*\tlight', 'acme\t*.md\tlight',
+const REGISTRY_OPTIONAL_COLUMNS: Array<[column: string, absent: string]> = [['push_approval', 'false'], ['auto_merge', 'false'], ['production', '-']];
+export const DEFAULT_RULES = ['acme\tsrc/*/billing/*\theavy',
   'overlay\tsettings/*\tsmoke-only', 'overlay\tledger.tsv\tsmoke-only'];
 export const LOGIC_WITH_TEST = { 'src/a.py': 'print(1)\n', 'tests/test_a.py': 'def test_a():\n    assert True\n' };
 const GH_STUB = `#!/bin/bash
@@ -44,8 +46,8 @@ export function expireEvidence(path: string): void {
 export function shipGateTimeout(): number {
   const registered: number[] = readJson(SETTINGS_PATH).hooks.PreToolUse.flatMap((entry: any) => entry.hooks)
     .filter((registration: any) => registration.command.includes('ship-gate.')).map((registration: any) => registration.timeout);
-  if (registered.length !== 1) throw new Error(`expected one ship-gate registration, found ${registered.length}`);
-  return registered[0]!;
+  if (registered.length === 0) throw new Error('expected a ship-gate registration, found none');
+  return Math.min(...registered);
 }
 
 export class Run {
@@ -141,6 +143,7 @@ export interface ReviewOptions {
   session?: string;
   baseBranch?: string;
   noTestReason?: string | null;
+  fixDelta?: boolean;
   agentType?: string;
 }
 
@@ -154,6 +157,7 @@ export class Sandbox {
   runner: string[] = ['node', KEEL];
   ghLog: string;
   ghResponse: string;
+  approverKey: string;
   private lockedDirectories: string[] = [];
 
   constructor(t: TestContext, registry: string[] = DEFAULT_REGISTRY, rules: string[] = DEFAULT_RULES) {
@@ -181,11 +185,14 @@ export class Sandbox {
       KEEL_TEST_GH_LOG: this.ghLog, KEEL_TEST_GH_RESPONSE: this.ghResponse,
     };
     if (!this.env['KEEL_DATA_DIR']!.startsWith(this.root + sep)) throw new Error('KEEL_DATA_DIR must be inside the temp dir');
+    this.approverKey = writeTestApproverKey(join(this.root, 'approver-key.pem'));
+    Object.assign(this.env, testApproverEnv(this.approverKey));
     this.writeRegistry(registry);
     this.riskRules(rules);
   }
 
   patchProcessEnv(t: TestContext, extra: Record<string, string> = {}): void {
+    useTestApproverKey(this.approverKey);
     for (const [key, value] of Object.entries({ ...this.env, ...extra })) {
       const previous = process.env[key];
       process.env[key] = value;
@@ -199,8 +206,9 @@ export class Sandbox {
   writeRegistry(rows: string[]): void {
     const required = REGISTRY_HEADER.split('\t').length;
     const optional = Math.max(...rows.map((row) => row.split('\t').length - required), 0);
-    const header = [REGISTRY_HEADER, ...REGISTRY_OPTIONAL_COLUMNS.slice(0, optional)].join('\t');
-    const lines = rows.map((row) => [row, ...Array(required + optional - row.split('\t').length).fill('false')].join('\t'));
+    const columns = REGISTRY_OPTIONAL_COLUMNS.slice(0, optional);
+    const header = [REGISTRY_HEADER, ...columns.map(([column]) => column)].join('\t');
+    const lines = rows.map((row) => [row, ...columns.slice(row.split('\t').length - required).map(([, absent]) => absent)].join('\t'));
     this.writeTsv('gated-repos.tsv', header, lines);
   }
 
@@ -363,6 +371,7 @@ export class Sandbox {
       root_run_id: options.rootRunId ?? runId, review_kind: options.kind ?? 'lens-review',
     };
     if (options.noTestReason !== undefined && options.noTestReason !== null) keelEvidence['no_test_reason'] = options.noTestReason;
+    if (options.fixDelta) keelEvidence['fix_delta'] = true;
     return {
       keel_evidence: keelEvidence,
       verdict: options.verdict ?? 'PASS',

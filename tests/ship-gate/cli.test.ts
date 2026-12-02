@@ -1,17 +1,27 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import * as gitcmd from '../../lib/evidence/gitcmd.ts';
 import { KEEL, KEEL_HOME, Sandbox, expireEvidence, readJson } from './helpers.ts';
-import type { Repo, Run } from './helpers.ts';
+import type { Repo, ReviewOptions, Run } from './helpers.ts';
+import { loadScaledMs } from '../load.ts';
 
 function summaryOf(run: Run): any {
   const lastLine = run.stderr.trim().split('\n').at(-1)!;
   return JSON.parse(lastLine.slice(lastLine.indexOf(' ') + 1));
+}
+
+function failsOnceThenPasses(marker: string): string[] {
+  return ['bash', '-c', `if [ -e '${marker}' ]; then echo 'Ran 2 tests'; else touch '${marker}'; echo 'Ran 2 tests'; echo 'FAILED (failures=1)'; exit 1; fi`];
+}
+
+function testLogRecords(sandbox: Sandbox): any[] {
+  const log = readFileSync(join(sandbox.data, 'logs', 'keel-tests.jsonl'), 'utf8');
+  return log.trim().split('\n').map((line) => JSON.parse(line));
 }
 
 describe('KeelTestCommandTest', () => {
@@ -47,11 +57,129 @@ describe('KeelTestCommandTest', () => {
     assert.deepEqual(sandbox.evidenceFiles('tests'), []);
   });
 
+  test('keelTest_exits6WithoutEvidence_whenAPipeHidesTheFailingExitOfTheTests', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "{ printf '\u2139 pass 7\\n\u2139 fail 3\\n'; exit 1; } | cat"], { cwd: repo.path });
+    assert.equal(run.rc, 6, run.stderr);
+    assert.deepEqual(sandbox.evidenceFiles('tests'), []);
+    assert.match(run.stderr, /the output reports 3 failing tests or test files although the command exited 0; no evidence written/);
+    assert.deepEqual(summaryOf(run), { run_id: summaryOf(run).run_id, count: 7, exit: 0, evidence_id: null, submodule_evidence: {} });
+  });
+
+  test('keelTest_exits6NotFour_whenAGreenExitReportsOnlyFailingTests', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo '===== 3 failed in 0.20s ====='"], { cwd: repo.path });
+    assert.equal(run.rc, 6, run.stderr);
+    assert.deepEqual([summaryOf(run).count, summaryOf(run).evidence_id], [0, null]);
+  });
+
+  test('keelTest_writesEvidence_whenAGreenSurefireRunLogsAnApplicationLineEndingInNFailed', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const output = [
+      '13:32:04.186 WARN  [main] c.b.h.service.MaintenanceInvoiceFiling   : [invoice-store] record 15 failed',
+      '[INFO] Tests run: 277, Failures: 0, Errors: 0, Skipped: 0',
+      '[INFO] BUILD SUCCESS',
+    ].join('\\n');
+    const run = sandbox.keel(['test', '--', 'bash', '-c', `printf '${output}\\n'`], { cwd: repo.path });
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(summaryOf(run).count, 277);
+    assert.equal(sandbox.evidenceFiles('tests').length, 1);
+  });
+
+  test('keelTest_writesEvidence_whenTheSummaryReportsZeroFailures', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "printf '\u2139 pass 5\\n\u2139 fail 0\\n'"], { cwd: repo.path });
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(sandbox.evidenceFiles('tests').length, 1);
+  });
+
+  test('keelTest_keepsTheCommandsExitCode_whenItFailsAndReportsFailures', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo '1 failed, 2 passed in 0.10s'; exit 1"], { cwd: repo.path });
+    assert.equal(run.rc, 1);
+    assert.doesNotMatch(run.stderr, /failing test/);
+    assert.deepEqual(sandbox.evidenceFiles('tests'), []);
+  });
+
+  test('keelTest_warnsAndNamesTheFailedRun_whenTheSameCommandPassesOnTheTreeItFailedOn', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const command = failsOnceThenPasses(join(sandbox.data, 'ran-once'));
+    const failed = sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    const passed = sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    assert.equal(failed.rc, 1, failed.stderr);
+    assert.equal(passed.rc, 0, passed.stderr);
+    assert.match(passed.stderr, new RegExp(`\\[K3\\] warn: run ${summaryOf(failed).run_id} of this command failed on this same tree`));
+    assert.equal(sandbox.evidenceFiles('tests').length, 1);
+    assert.equal(testLogRecords(sandbox).at(-1).passed_after_failure, summaryOf(failed).run_id);
+  });
+
+  test('keelTest_doesNotWarn_whenTheTreeChangedBetweenTheFailureAndThePass', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const command = failsOnceThenPasses(join(sandbox.data, 'ran-once'));
+    sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    writeFileSync(join(repo.path, 'fix.txt'), 'fixed\n');
+    const passed = sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    assert.equal(passed.rc, 0, passed.stderr);
+    assert.doesNotMatch(passed.stderr, /\[K3\] warn/);
+    assert.equal('passed_after_failure' in testLogRecords(sandbox).at(-1), false);
+  });
+
+  test('keelTest_doesNotWarn_whenTheEarlierFailureRecognizedNoTests', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const marker = join(sandbox.data, 'ran-once');
+    const command = ['bash', '-c', `if [ -e '${marker}' ]; then echo 'Ran 2 tests'; else touch '${marker}'; echo 'no JDK'; exit 1; fi`];
+    sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    const passed = sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    assert.equal(passed.rc, 0, passed.stderr);
+    assert.doesNotMatch(passed.stderr, /\[K3\] warn/);
+  });
+
+  test('keelTest_doesNotWarn_whenTheSameCommandPassedEarlierOnTheSameTree', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const command = ['bash', '-c', "echo 'Ran 2 tests'"];
+    sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    const passed = sandbox.keel(['test', '--', ...command], { cwd: repo.path });
+    assert.equal(passed.rc, 0, passed.stderr);
+    assert.doesNotMatch(passed.stderr, /\[K3\] warn/);
+    assert.equal('passed_after_failure' in testLogRecords(sandbox).at(-1), false);
+  });
+
+  test('keelTest_doesNotWarn_whenADifferentCommandFailedOnTheSameTree', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    const failed = sandbox.keel(['test', '--', 'bash', '-c', "echo 'Ran 2 tests'; echo 'FAILED (failures=1)'; exit 1"], { cwd: repo.path });
+    const passed = sandbox.keel(['test', '--', 'bash', '-c', "echo 'Ran 2 tests'"], { cwd: repo.path });
+    assert.equal(failed.rc, 1, failed.stderr);
+    assert.equal(passed.rc, 0, passed.stderr);
+    assert.doesNotMatch(passed.stderr, /\[K3\] warn/);
+  });
+
+  test('keelTest_writesEvidenceAndTheLogRecord_whenTheTestsLogHasMalformedLines', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    mkdirSync(join(sandbox.data, 'logs'), { recursive: true });
+    writeFileSync(join(sandbox.data, 'logs', 'keel-tests.jsonl'), '{"run_id":"tr-x","cmd":["bash"\nnull\n');
+    const passed = sandbox.keel(['test', '--', 'bash', '-c', "echo 'Ran 2 tests'"], { cwd: repo.path });
+    assert.equal(passed.rc, 0, passed.stderr);
+    assert.match(summaryOf(passed).evidence_id, /^tests-/);
+    const lastLine = readFileSync(join(sandbox.data, 'logs', 'keel-tests.jsonl'), 'utf8').trim().split('\n').at(-1) as string;
+    assert.equal(JSON.parse(lastLine).run_id, summaryOf(passed).run_id);
+  });
+
   test('keelTest_writesNoEvidence_whenCommandChangesTheTree', (t) => {
     const sandbox = new Sandbox(t);
     const repo = sandbox.clone('acme', 'app');
-    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo changed > generated.txt; echo '4 passed'"], { cwd: repo.path });
-    assert.equal(run.rc, 0);
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo changed > generated.txt; echo '4 passed in 0.10s'"], { cwd: repo.path });
+    assert.equal(run.rc, 7);
     assert.deepEqual(sandbox.evidenceFiles('tests'), []);
   });
 
@@ -73,7 +201,7 @@ describe('KeelTestCommandTest', () => {
   test('keelTest_writesNoSubmoduleEvidence_whenCommandChangesTheSubmodule', (t) => {
     const sandbox = new Sandbox(t);
     const [parent] = sandbox.cloneWithSubmodule();
-    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo changed > lib/generated.txt; echo '4 passed'"], { cwd: parent.path });
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo changed > lib/generated.txt; echo '4 passed in 0.10s'"], { cwd: parent.path });
     assert.equal(run.rc, 0, run.stderr);
     assert.deepEqual(sandbox.evidenceFiles('tests').map((path) => readJson(path).repo), ['acme/platform']);
   });
@@ -157,10 +285,45 @@ describe('KeelTestCommandTest', () => {
   test('keelTest_countsTheSummary_whenTheCommandExitsSoonAfterALargeBurst', (t) => {
     const sandbox = new Sandbox(t);
     const repo = sandbox.clone('acme', 'app');
-    const burstThenExit = "process.stdout.write('x'.repeat(1000000) + '\\nRan 1 test\\n'); setTimeout(() => process.exit(0), 200);";
+    const burstThenExit = "process.stdout.write('x'.repeat(1000000) + '\\nRan 1 test\\n', () => process.exit(0));";
     const run = sandbox.keel(['test', '--', process.execPath, '-e', burstThenExit], { cwd: repo.path });
     assert.equal(run.rc, 0, run.stderr);
     assert.equal(summaryOf(run).count, 1);
+  });
+
+  test('keelTest_failsWithoutEvidence_whenTheOutputStaysOpenAndSilentAfterTheCommandExits', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    sandbox.env['KEEL_TEST_OUTPUT_IDLE_MS'] = '500';
+    const started = Date.now();
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo 'Ran 3 tests'; sleep 20 & exit 0"], { cwd: repo.path });
+    assert.ok(Date.now() - started < loadScaledMs(10000, 20000), `took ${Date.now() - started} ms`);
+    assert.equal(run.rc, 8, run.stderr);
+    assert.match(run.stderr, /keel test: the command exited but its output stayed open and silent for 500 ms; no evidence written\n/);
+    assert.equal(run.stdout, 'Ran 3 tests\n');
+    assert.deepEqual(sandbox.evidenceFiles('tests'), []);
+  });
+
+  test('keelTest_keepsReading_whenABackgroundWriterSpeaksWithinTheIdleLimit', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    sandbox.env['KEEL_TEST_OUTPUT_IDLE_MS'] = '1500';
+    const script = "(for i in 1 2 3; do sleep 1; echo tick; done; echo 'Ran 3 tests') & exit 0";
+    const run = sandbox.keel(['test', '--', 'bash', '-c', script], { cwd: repo.path });
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.stdout, 'tick\ntick\ntick\nRan 3 tests\n');
+    assert.equal(summaryOf(run).count, 3);
+  });
+
+  test('keelTest_usesTheDefaultIdleLimit_whenTheConfiguredOneIsNotAPositiveTimerSizedInteger', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    for (const invalid of ['0', '-1', '1.5', 'abc', '2147483648']) {
+      sandbox.env['KEEL_TEST_OUTPUT_IDLE_MS'] = invalid;
+      const run = sandbox.keel(['test', '--', 'bash', '-c', "(sleep 1; echo 'Ran 3 tests') & exit 0"], { cwd: repo.path });
+      assert.equal(run.rc, 0, `${invalid}: ${run.stderr}`);
+      assert.equal(run.stdout, 'Ran 3 tests\n', invalid);
+    }
   });
 
   test('keelTest_recognizesSurefireTotals_whenPerClassLinesPrecede', (t) => {
@@ -267,6 +430,97 @@ describe('WriteReviewTest', () => {
     assert.equal(sandbox.evidenceFiles('review').length, 1);
   });
 
+  function deltaAfter(t: TestContext, rootVerdict: string, delta: ReviewOptions): { sandbox: Sandbox; run: Run } {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const rootTree = sandbox.keel(['snapshot', repo.path]).json.tree;
+    sandbox.review(repo, { verdict: rootVerdict });
+    repo.write('src/a.py', 'print(2)\n');
+    const request = sandbox.reviewRequest(repo, { runId: 'rv-delta-0002', rootRunId: 'rv-root-0001', since: rootTree, ...delta });
+    return { sandbox, run: sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(request) }) };
+  }
+
+  test('writeReview_refuses_whenSinceIsATreeThisRootNeverReviewed', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    sandbox.review(repo);
+    repo.commit({ 'src/b.py': 'b\n' });
+    const unreviewedTree = sandbox.keel(['snapshot', repo.path]).json.tree;
+    repo.commit({ 'src/c.py': 'c\n' });
+    const request = sandbox.reviewRequest(repo, { runId: 'rv-delta-0002', rootRunId: 'rv-root-0001', since: unreviewedTree });
+    const run = sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(request) });
+    assert.equal(run.rc, 3, run.stderr);
+    assert.match(run.stderr, /no review of root rv-root-0001 reviewed tree/);
+  });
+
+  test('writeReview_refuses_whenSinceIsATreeOnlyAnotherRootReviewed', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    sandbox.review(repo);
+    repo.commit({ 'src/b.py': 'b\n' });
+    const otherRootTree = sandbox.keel(['snapshot', repo.path]).json.tree;
+    sandbox.review(repo, { runId: 'rv-other-0009' });
+    repo.commit({ 'src/c.py': 'c\n' });
+    const request = sandbox.reviewRequest(repo, { runId: 'rv-delta-0002', rootRunId: 'rv-root-0001', since: otherRootTree });
+    const run = sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(request) });
+    assert.equal(run.rc, 3, run.stderr);
+    assert.match(run.stderr, /no review of root rv-root-0001 reviewed tree/);
+  });
+
+  test('writeReview_writesAFixDelta_whenTheReviewAtSinceIsNeedsFixes', (t) => {
+    const { sandbox, run } = deltaAfter(t, 'NEEDS_FIXES', { fixDelta: true });
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(sandbox.evidenceFiles('review').length, 2);
+  });
+
+  test('writeReview_refusesAFixDelta_whenTheReviewAtSinceIsPass', (t) => {
+    const { sandbox, run } = deltaAfter(t, 'PASS', { fixDelta: true });
+    assert.equal(run.rc, 3, run.stderr);
+    assert.match(run.stderr, /fix_delta claims the high-only bar, but the review at since [0-9a-f]{40} is PASS, not NEEDS_FIXES/);
+    assert.equal(sandbox.evidenceFiles('review').length, 1);
+  });
+
+  test('writeReview_refusesAPlainDelta_whenTheReviewAtSinceIsNeedsFixes', (t) => {
+    const { sandbox, run } = deltaAfter(t, 'NEEDS_FIXES', {});
+    assert.equal(run.rc, 3, run.stderr);
+    assert.match(run.stderr, /is NEEDS_FIXES: a delta after it is a fix delta and must carry its prior findings \(fix_delta\)/);
+    assert.equal(sandbox.evidenceFiles('review').length, 1);
+  });
+
+  test('writeReview_writesAPlainDelta_whenTheReviewAtSinceIsPass', (t) => {
+    const { sandbox, run } = deltaAfter(t, 'PASS', {});
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(sandbox.evidenceFiles('review').length, 2);
+  });
+
+  test('writeReview_writesASingleLensDeltaWithoutTheFlag_afterNeedsFixes', (t) => {
+    const { sandbox, run } = deltaAfter(t, 'NEEDS_FIXES', { kind: 'single-lens' });
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(sandbox.evidenceFiles('review').length, 2);
+  });
+
+  test('writeReview_refusesFixDeltaOnARootReview', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(sandbox.reviewRequest(repo, { fixDelta: true })) });
+    assert.equal(run.rc, 3, run.stderr);
+    assert.match(run.stderr, /fix_delta needs a since tree/);
+    assert.deepEqual(sandbox.evidenceFiles('review'), []);
+  });
+
+  test('writeReview_isUsageError_whenFixDeltaIsNotTrue', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    for (const value of [false, 'true', 1, null]) {
+      const request = sandbox.reviewRequest(repo);
+      request.keel_evidence.fix_delta = value;
+      const run = sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(request) });
+      assert.equal(run.rc, 2, `${JSON.stringify(value)}: ${run.stderr}`);
+      assert.match(run.stderr, /fix_delta must be true when present/);
+    }
+    assert.deepEqual(sandbox.evidenceFiles('review'), []);
+  });
+
   test('writeReview_refuses_whenRootRunIdDiffersForRootReview', (t) => {
     const sandbox = new Sandbox(t);
     const repo = feature(sandbox);
@@ -357,6 +611,177 @@ describe('WriteReviewTest', () => {
     const request = sandbox.reviewRequest(repo);
     request.source.agent_transcript_path = sandbox.agentTranscript('s1', 'ag1', 'wf-1');
     assert.equal(sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(request) }).rc, 0);
+  });
+});
+
+function blockingItem(impact: string, lensAndId: string, summary: string, at: string | null): string {
+  const location = at === null ? [] : [`  At: ${at} - x.py:1 quoted line`];
+  return [`- [${impact}] ${lensAndId}: ${summary}`, ...location, '  Repro: ran it', '  Fix: change it'].join('\n');
+}
+
+function blockingReport(items: string[], evidenceRoots: string[]): string {
+  const evidence = evidenceRoots.map((root) => `KEEL-EVIDENCE: ${JSON.stringify({ v: 1, repo_root: root })}`);
+  return ['VERDICT: NEEDS_FIXES', '', `Merge-blocking (${items.length}):`, ...items, 'Non-blocking: none', ...evidence].join('\n');
+}
+
+function findingsLog(sandbox: Sandbox): any[] {
+  const path = join(sandbox.data, 'logs', 'keel-findings.jsonl');
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+}
+
+function writeWithReport(sandbox: Sandbox, repo: Repo, verdict: string, report: unknown): Run {
+  const request = { ...sandbox.reviewRequest(repo, { verdict }), report };
+  return sandbox.keel(['evidence', 'write-review'], { stdin: JSON.stringify(request) });
+}
+
+describe('FindingsLogTest', () => {
+  test('writeReview_logsEachBlockingFinding_withARepoRelativePath_whenVerdictIsNeedsFixes', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = blockingReport([
+      blockingItem('medium', 'contract/C1', 'caller breaks', `${repo.path}/src/a.py`),
+      blockingItem('high, ADJUSTED', 'tests/T1', 'no test pins it', `${repo.path}/tests/test_a.py`),
+    ], [repo.path]);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.findings, 2);
+    const logged = findingsLog(sandbox).map((r) => [r.repo, r.root_run_id, r.run_id, r.lens, r.finding_id, r.impact, r.path, r.summary]);
+    assert.deepEqual(logged, [
+      ['acme/app', 'rv-root-0001', 'rv-root-0001', 'contract', 'C1', 'medium', 'src/a.py', 'caller breaks'],
+      ['acme/app', 'rv-root-0001', 'rv-root-0001', 'tests', 'T1', 'high', 'tests/test_a.py', 'no test pins it'],
+    ]);
+    assert.equal(findingsLog(sandbox)[0].evidence_id, run.json.evidence_id);
+  });
+
+  test('writeReview_logsNothing_whenVerdictIsPass', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = writeWithReport(sandbox, repo, 'PASS', 'VERDICT: PASS\n\nMerge-blocking: none');
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal('findings' in run.json, false);
+    assert.deepEqual(findingsLog(sandbox), []);
+  });
+
+  test('writeReview_logsOnce_whenTheSameReviewIsWrittenTwice', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = blockingReport([blockingItem('medium', 'contract/C1', 'caller breaks', `${repo.path}/src/a.py`)], [repo.path]);
+    assert.equal(writeWithReport(sandbox, repo, 'NEEDS_FIXES', report).rc, 0);
+    const again = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(again.rc, 0, again.stderr);
+    assert.equal(findingsLog(sandbox).length, 1);
+  });
+
+  test('writeReview_logsAnUnparsedMarker_whenANeedsFixesReportListsNoBlockingFinding', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', 'VERDICT: NEEDS_FIXES\n\nsomething went wrong');
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.findings, 0);
+    const logged = findingsLog(sandbox);
+    assert.deepEqual(logged.map((r) => [r.unparsed, r.evidence_id, r.lens]), [[true, run.json.evidence_id, undefined]]);
+  });
+
+  test('writeReview_logsAnUnparsedMarker_whenTheMergeBlockingBlockHoldsNoItemOfTheFindingShape', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', blockingReport(['- caller breaks, see contract notes'], [repo.path]));
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.findings, 0);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.unparsed, r.finding_id]), [[true, undefined]]);
+  });
+
+  test('writeReview_keepsARelativeAtPathAsWritten_whenTheReportCoversOneRepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = blockingReport([blockingItem('medium', 'contract/C1', 'caller breaks', 'src/a.py')], [repo.path]);
+    assert.equal(writeWithReport(sandbox, repo, 'NEEDS_FIXES', report).rc, 0);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['C1', 'src/a.py']]);
+  });
+
+  test('writeReview_logsOnlyThisRepoFindings_whenTheReportCoversANestedRepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const nested = `${repo.path}/vendor/lib`;
+    const report = blockingReport([
+      blockingItem('medium', 'contract/C1', 'outer finding', `${repo.path}/src/a.py`),
+      blockingItem('medium', 'contract/C2', 'nested finding', `${nested}/b.py`),
+      blockingItem('medium', 'contract/C3', 'finding with no location', null),
+    ], [repo.path, nested]);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['C1', 'src/a.py']]);
+  });
+
+  test('writeReview_keepsAPathlessFinding_whenTheReportCoversOneRepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = blockingReport([blockingItem('high', 'tests/T1', 'nothing pins it', null)], [repo.path]);
+    assert.equal(writeWithReport(sandbox, repo, 'NEEDS_FIXES', report).rc, 0);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['T1', null]]);
+  });
+
+  test('writeReview_logsANullPath_whenTheFindingIsAtNA', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = blockingReport([blockingItem('high', 'tests/T1', 'nothing pins it', 'N/A')], [repo.path]);
+    assert.equal(writeWithReport(sandbox, repo, 'NEEDS_FIXES', report).rc, 0);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['T1', null]]);
+  });
+
+  test('writeReview_keepsAnAbsoluteAtPathOutsideEveryRootAsWritten_whenTheReportCoversOneRepo', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const outside = join(sandbox.data, 'outside', 'b.py');
+    const report = blockingReport([blockingItem('medium', 'contract/C1', 'caller breaks', outside)], [repo.path]);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.findings, 1);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['C1', outside]]);
+  });
+
+  test('writeReview_ignoresAMalformedEvidenceLine_whenCountingTheReportedRepos', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = [
+      blockingReport([blockingItem('medium', 'contract/C1', 'caller breaks', 'src/a.py')], [repo.path]),
+      'KEEL-EVIDENCE: {not json}',
+      'KEEL-EVIDENCE: {"v": 1}',
+    ].join('\n');
+    assert.equal(writeWithReport(sandbox, repo, 'NEEDS_FIXES', report).rc, 0);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['C1', 'src/a.py']]);
+  });
+
+  test('writeReview_countsOnlyTheEvidenceLinesReportGateReads_whenCountingTheReportedRepos', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = [
+      blockingReport([blockingItem('medium', 'contract/C1', 'caller breaks', 'src/a.py')], [repo.path]),
+      `\ufeffKEEL-EVIDENCE: ${JSON.stringify({ v: 1, repo_root: `${repo.path}/vendor/lib` })}`,
+    ].join('\n');
+    assert.equal(writeWithReport(sandbox, repo, 'NEEDS_FIXES', report).rc, 0);
+    assert.deepEqual(findingsLog(sandbox).map((r) => [r.finding_id, r.path]), [['C1', 'src/a.py']]);
+  });
+
+  test('writeReview_stillWritesEvidence_whenTheFindingsLogCannotBeWritten', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    writeFileSync(join(sandbox.data, 'logs'), 'not a directory');
+    const report = blockingReport([blockingItem('medium', 'contract/C1', 'caller breaks', `${repo.path}/src/a.py`)], [repo.path]);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.match(run.json.findings_error, /EEXIST|ENOTDIR/);
+    assert.equal(sandbox.evidenceFiles('review').length, 1);
+  });
+
+  test('writeReview_isUsageError_whenReportIsNotAString', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', ['VERDICT: NEEDS_FIXES']);
+    assert.equal(run.rc, 2);
+    assert.match(run.stderr, /report must be a string when present/);
+    assert.equal(sandbox.evidenceFiles('review').length, 0);
   });
 });
 

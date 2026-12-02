@@ -9,6 +9,7 @@ import { buildSkillLinks, main as runLink } from "../lib/install.ts";
 import { planSkills } from "../lib/skill_registry.ts";
 import { main as runHook, runGuard } from "../hooks/pre-tool-use.ts";
 import type { GuardRunner } from "../hooks/pre-tool-use.ts";
+import { ISOLATED_GIT_ENV } from "./git-env.ts";
 
 export const LINE_BREAKS = ["\r", "\v", "\f", "\u001c", "\u001d", "\u001e", "\u0085", " ", " "];
 export const UNICODE_SPACES = [
@@ -44,6 +45,7 @@ const CLI_ARGUMENTS: Record<string, string[]> = {
   "abbreviated file": ["--fil", "x"], "abbreviated profile with equals": ["--pro=x", "--file=y"], "write check and help": ["--write", "--check", "-h"],
   "file without value": ["--file"], "file missing": ["--file", "{sandbox}/absent.toml"], "file and profile": ["--file", "{sandbox}/absent.toml", "--profile", "{sandbox}"],
   "profile only": ["--profile", "{sandbox}"], "file equals": ["--file={sandbox}/absent.toml"], "file empty": ["--file", ""],
+  "allow worktree alone": ["--allow-worktree"], "allow worktree equals value": ["--allow-worktree=1"],
 };
 
 export interface Probe {
@@ -92,8 +94,7 @@ function makeSandbox(): Sandbox {
 function environmentOf(sandbox: Sandbox): Record<string, string | null> {
   return {
     HOME: sandbox.home, KEEL_CODEX_HOME: sandbox.profile, KEEL_AGENTS_HOME: sandbox.agents, KEEL_DATA_DIR: join(sandbox.root, "data"),
-    KEEL_OVERLAY_DIR: join(sandbox.root, "overlay"), CODEX_HOME: null, PYTHONUTF8: null, PYTHONIOENCODING: null, PYTHONCOERCECLOCALE: null,
-    LANG: null, LC_ALL: null, LC_CTYPE: null,
+    KEEL_OVERLAY_DIR: join(sandbox.root, "overlay"), CODEX_HOME: null, LANG: null, ...ISOLATED_GIT_ENV, LC_ALL: null, LC_CTYPE: null,
   };
 }
 
@@ -404,7 +405,7 @@ function commandLineProbes(sandbox: Sandbox): Probe[] {
       }
     };
     return [
-      { label: `link ${label}`, observe: observe((args) => runLink(args.includes("--write") || args.includes("--check") || args.includes("--unlink") ? ["--home", join(sandbox.root, "dry"), ...args] : args)) },
+      { label: `link ${label}`, observe: observe((args) => runLink(args.includes("--write") || args.includes("--check") || args.includes("--unlink") ? ["--home", join(sandbox.root, "dry"), "--allow-worktree", ...args] : args)) },
       { label: `config ${label}`, observe: observe(runConfig) },
     ];
   });

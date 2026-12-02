@@ -6,6 +6,7 @@ import { describe, it } from "node:test"
 
 import { runProcess, runProcessAsync } from "../../measure/lib/measurekit/subprocess.ts"
 import { TimeoutExpired } from "../../measure/lib/measurekit/timeout.ts"
+import { loadScaledMs } from "../load.ts"
 
 describe("runProcess", () => {
   it("runProcess_returnsOutputAsPrinted_andKeepsPartialOutputOnATimeout", () => {
@@ -29,23 +30,29 @@ describe("runProcessAsync", () => {
   })
 
   it("runProcessAsync_throwsWhatRunProcessThrows_onATimeout", async () => {
-    const command = ["sh", "-c", "printf 'x\\r\\n'; sleep 5"]
-    let syncMessage = ""
+    const command = ["sh", "-c", "printf 'x\\r\\n'; printf 'e\\n' >&2; sleep 5"]
+    let syncError: TimeoutExpired | undefined
     try {
       runProcess(command, { timeoutSeconds: 1 })
     } catch (error) {
-      syncMessage = (error as Error).message
+      syncError = error as TimeoutExpired
     }
-    await assert.rejects(
-      runProcessAsync(command, { timeoutSeconds: 1 }),
-      (error) => error instanceof TimeoutExpired && error.partialStdout === "x\r\n" && error.message === syncMessage,
-    )
+    assert.ok(syncError instanceof TimeoutExpired)
+    assert.equal(syncError.partialStderr, "e\n")
+    await assert.rejects(runProcessAsync(command, { timeoutSeconds: 1 }), (error) => {
+      assert.ok(error instanceof TimeoutExpired)
+      assert.deepEqual(
+        { partialStdout: error.partialStdout, partialStderr: error.partialStderr, message: error.message },
+        { partialStdout: "x\r\n", partialStderr: "e\n", message: syncError.message },
+      )
+      return true
+    })
   })
 
   it("runProcessAsync_settlesNearTheTimeout_evenWhenAGrandchildKeepsTheOutputPipeOpen", async () => {
     const started = Date.now()
     await assert.rejects(runProcessAsync(["sh", "-c", "printf 'x\\r\\n'; sleep 5"], { timeoutSeconds: 1 }), TimeoutExpired)
-    assert.ok(Date.now() - started < 3000, `settled after ${Date.now() - started} ms`)
+    assert.ok(Date.now() - started < loadScaledMs(3000, 5000), `settled after ${Date.now() - started} ms`)
   })
 
   it("runProcessAsync_failsWithTheErrorCodeRunProcessFailsWith_forAMissingAndANonExecutableProgram", async () => {

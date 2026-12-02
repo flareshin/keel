@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { afterEach, beforeEach, describe, it } from "node:test"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -94,12 +95,79 @@ describe("measure run", () => {
     assert.deepEqual([completed.status, result.status], [1, "FAIL"])
   })
 
-  it("run_countsOnlyPassingEvals_forEvalsMetric", () => {
+  it("run_countsNothing_forEvalsMetric_whenTheNewestLineFailsAfterAnOlderPass", () => {
     givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo" }))
-    box.appendLog("keel-evals.jsonl", { ts: NOW_TS, eval_id: "demo", rule_id: "C-demo", case: "a", pass: true, model: "m" })
-    box.appendLog("keel-evals.jsonl", { ts: NOW_TS, eval_id: "demo", rule_id: "C-demo", case: "b", pass: false, model: "m" })
-    const [, result] = box.runJson("run", ["C-demo"])
-    assert.deepEqual([result.count, result.status], [1, "PASS"])
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-02T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "b", pass: false, model: "m" })
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-01T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "a", pass: true, model: "m" })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+  })
+
+  it("run_countsOneItem_forEvalsMetric_whenTheNewestOfManyLinesPasses", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo" }))
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-03T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "c", pass: true, model: "m" })
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-01T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "a", pass: true, model: "m" })
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-02T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "b", pass: false, model: "m" })
+    const [, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([result.count, result.items.map((item: { case: string }) => item.case), result.status], [1, ["c"], "PASS"])
+  })
+
+  it("run_countsNothing_forEvalsMetric_whenALaterLineInTheFileSharesTheNewestTsAndFails", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo" }))
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-02T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "a", pass: true, model: "m" })
+    box.appendLog("keel-evals.jsonl", { ts: "2026-11-02T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "b", pass: false, model: "m" })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+  })
+
+  it("run_countsNothing_forEvalsMetric_whenTheOnlyPassingLineIsBeforeSince", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo", grace_until: PAST }))
+    box.appendLog("keel-evals.jsonl", { ts: "2026-09-01T10:00:00Z", eval_id: "demo", rule_id: "C-demo", case: "a", pass: true, model: "m" })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+  })
+
+  const givenEvalLine = (fields: Record<string, unknown>) =>
+    box.appendLog("keel-evals.jsonl", { eval_id: "demo", rule_id: "C-demo", case: "suite", model: "m", ...fields })
+  const regradeOf = (runTs: string | null) => ({ regraded_from: "keel-eval-demo-old", grader: "g", run_ts: runTs })
+
+  it("run_countsNothing_forEvalsMetric_whenAPassingRegradeIsOfARunOlderThanAFailingRun", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo" }))
+    givenEvalLine({ ts: "2026-11-01T10:20:00Z", run_ts: "2026-11-01T10:00:00Z", pass: true })
+    givenEvalLine({ ts: "2026-11-02T10:20:00Z", pass: false })
+    givenEvalLine({ ts: "2026-11-03T10:00:00Z", pass: true, ...regradeOf("2026-11-01T10:00:00Z") })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+  })
+
+  it("run_countsNothing_forEvalsMetric_whenAPassingRegradesRunStartedBeforeSince", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo", grace_until: PAST }))
+    givenEvalLine({ ts: "2026-11-03T10:00:00Z", pass: true, ...regradeOf("2026-09-01T10:00:00Z") })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+  })
+
+  it("run_countsNothing_forEvalsMetric_whenAPassingRegradeHasNoRunTime", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo", grace_until: PAST }))
+    givenEvalLine({ ts: "2026-11-03T10:00:00Z", pass: true, ...regradeOf(null) })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+  })
+
+  it("run_countsOneItem_forEvalsMetric_whenAPassingRegradeIsOfTheNewestRun", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo" }))
+    givenEvalLine({ ts: "2026-11-02T10:20:00Z", run_ts: "2026-11-02T10:00:00Z", pass: false })
+    givenEvalLine({ ts: "2026-11-03T10:00:00Z", pass: true, ...regradeOf("2026-11-02T10:00:00Z") })
+    const [, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([result.count, result.items.map((item: { ts: string }) => item.ts), result.status], [1, ["2026-11-03T10:00:00Z"], "PASS"])
+  })
+
+  it("run_countsNothing_forEvalsMetric_whenTheNewestLineIsAFailingRegrade", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "evals:demo" }))
+    givenEvalLine({ ts: "2026-11-02T10:20:00Z", run_ts: "2026-11-02T10:00:00Z", pass: true })
+    givenEvalLine({ ts: "2026-11-03T10:00:00Z", pass: false, ...regradeOf("2026-11-02T10:00:00Z") })
+    const [completed, result] = box.runJson("run", ["C-demo", "--since", "2026-10-01"])
+    assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
   })
 
   it("run_usesOverlayRunner_whenKeelHasNone", () => {
@@ -107,6 +175,14 @@ describe("measure run", () => {
     box.write("overlay/measure/metrics/demo-runner", '#!/bin/bash\necho \'{"count": 2, "items": ["a", "b"]}\'\n', true)
     const [, result] = box.runJson("run", ["C-demo"])
     assert.deepEqual([result.count, result.items, result.status], [2, ["a", "b"], "PASS"])
+  })
+
+  it("run_carriesARunnersExtraKeys_butNeverLetsThemReplaceOrFakeTheResultFields", () => {
+    givenKeelRows(ledgerRow("C-demo", { metric: "run:extras" }))
+    box.write("overlay/measure/metrics/extras", '#!/bin/bash\necho \'{"count": 1, "items": ["a"], "id": "other", "metric": "other", "status": "FAIL", "error": "boom", "note": "kept"}\'\n', true)
+    const [completed, result] = box.runJson("run", ["C-demo"])
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(result, { id: "C-demo", metric: "run:extras", count: 1, items: ["a"], status: "PASS", note: "kept" })
   })
 
   it("run_failsWithError_whenTheRunnerCountIsABoolean", () => {
@@ -167,6 +243,72 @@ describe("measure run", () => {
     box.fire("O-demo")
     const [, result] = box.runJson("run", ["O-demo"])
     assert.deepEqual([result.id, result.status], ["O-demo", "PASS"])
+  })
+
+  describe("evals metric on a skill-enforced row", () => {
+    const SKILL_FILE = "keel/skills/demo-skill/SKILL.md"
+    const PRINCIPLES_FILE = "keel/PRINCIPLES.md"
+    const sha = (content: string) => createHash("sha256").update(content).digest("hex")
+    const fingerprintOf = (skill: string, principles: string) =>
+      ({ link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha(principles), skill_md_sha256: sha(skill), session_context_sha256: sha(principles) })
+
+    beforeEach(() => {
+      box.env["CLAUDE_CONFIG_DIR"] = box.data
+      box.write("data/state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
+      box.write("data/settings.json", JSON.stringify({ enabledPlugins: { "keel@keel": true } }))
+      box.write(PRINCIPLES_FILE, "# Principles\n")
+      givenKeelRows(ledgerRow("C-demo", { layer: "skill", enforced_at: "skill:demo-skill", metric: "evals:demo", grace_until: PAST }))
+    })
+
+    it("run_countsThePass_whenTheNewestLineMeasuredTheSkillAsItIsNow", () => {
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v2\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [0, 1, "PASS"], completed.stderr)
+    })
+
+    it("run_failsWithARerunHint_whenTheSkillChangedAfterTheNewestPass", () => {
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v1\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /skill_md_sha256/)
+      assert.match(result.error, /measure\/evals\/eval --model m demo/)
+    })
+
+    it("run_failsAsStale_whenThePrinciplesChangedAfterTheNewestPass", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Old principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.status], [1, "FAIL"])
+      assert.match(result.error, /principles_md_sha256/)
+    })
+
+    it("run_reportsGraceWithTheStaleReason_whenTheRowIsStillInGrace", () => {
+      givenKeelRows(ledgerRow("C-demo", { layer: "skill", enforced_at: "skill:demo-skill", metric: "evals:demo", grace_until: FUTURE }))
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v1\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [0, 0, "GRACE"])
+      assert.match(result.error, /skill_md_sha256/)
+    })
+
+    it("run_failsAsStaleOnTheSessionContextAlone_whenTheNewestPassPredatesItsFingerprint", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      const { session_context_sha256: _, ...withoutSessionContext } = fingerprintOf("# skill\n", "# Principles\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...withoutSessionContext })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /\(session_context_sha256 changed since\)/)
+    })
+
+    it("run_failsAsStale_whenTheNewestPassPredatesConfigFingerprints", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /skill_md_sha256/)
+    })
   })
 
   it("run_expandsTilde_whenDataAndOverlayDirsStartWithTilde", () => {

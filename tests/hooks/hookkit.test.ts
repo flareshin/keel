@@ -3,13 +3,14 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import * as contract from "../../hooks/lib/hookkit/contract.ts";
+import { FireLog } from "../../hooks/lib/hookkit/fires.ts";
 import * as knownvalues from "../../hooks/lib/hookkit/knownvalues.ts";
 import { OverlayDataError, readTsv } from "../../hooks/lib/hookkit/overlay.ts";
 import * as protocol from "../../hooks/lib/hookkit/protocol.ts";
 import { normalizeRepoKey } from "../../hooks/lib/hookkit/repo.ts";
 import { unwrap } from "../../hooks/lib/hookkit/commands.ts";
 import {
-  configKey, ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush, isConfigRead, readPushArguments,
+  configKey, ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush, isConfigRead,
 } from "../../hooks/lib/hookkit/gitargs.ts";
 import { parseCommands } from "../../hooks/lib/hookkit/parser.ts";
 import { steps } from "../../hooks/lib/hookkit/steps.ts";
@@ -43,6 +44,79 @@ describe("StepsTest", () => {
   it("steps_keepOuterDirectory_afterANestedCd", () => {
     const views = stepViews("bash -c 'cd /elsewhere'; git status");
     assert.equal(directoriesOf(views, ["git", "status"])[0], "/work");
+  });
+
+  it("steps_followCdDashToTheDirectoryTheCallLeft", () => {
+    for (const [command, expected] of [
+      ["cd /a; cd /b; cd -; git status", "/a"],
+      ["cd /a; cd -; git status", "/work"],
+      ["cd /a; cd -; cd -; git status", "/a"],
+      ["pushd /b; cd -; git status", "/work"],
+      ["cd /a; pushd /b; popd; cd -; git status", "/b"],
+      ["cd /a; OLDPWD=/x; cd /b; cd -; git status", "/a"],
+      ["cd /a; cd; cd -; git status", "/a"],
+      ["cd /a; bash -c 'cd /b; cd -; git status'", "/a"],
+      ["cd /a; x=$(cd /c); cd /b; cd -; git status", "/a"],
+    ] as const) {
+      assert.equal(directoriesOf(stepViews(command), ["git", "status"])[0], expected, command);
+    }
+  });
+
+  it("steps_leaveCdDashUnresolved_whenTheCallHasNotChangedDirectoryOrMayHaveSetOldpwd", () => {
+    for (const [command, expected] of [
+      ["cd -; git status", "/work/$OLDPWD"],
+      ["cd /a; bash -c 'cd -; git status'", "/a/$OLDPWD"],
+      ["cd /a; OLDPWD=/x; cd -; git status", "/a/$OLDPWD"],
+      ["cd /a; OLDPWD=/x cd -; git status", "/a/$OLDPWD"],
+      ["cd /a; export OLDPWD=/x; cd -; git status", "/a/$OLDPWD"],
+      ["cd /a; unset OLDPWD; cd -; git status", "/a/$OLDPWD"],
+      ["cd /a; cd /b; OLDPWD+=/x; cd -; git status", "/b/$OLDPWD"],
+      ["cd /a; cd /b; declare -n r=OLDPWD; r=/x; cd -; git status", "/b/$OLDPWD"],
+      ["cd /a; cd /b; eval 'true; OLDPWD=/x'; cd -; git status", "/b/$OLDPWD"],
+      ["cd /a; cd /b; x=OLD; eval \"${x}PWD=/x\"; cd -; git status", "/b/$OLDPWD"],
+      ["cd /a; cd /b; source ./env.sh; cd -; git status", "/b/$OLDPWD"],
+      ["cd /a; cd /b; . ./env.sh; cd -; git status", "/b/$OLDPWD"],
+    ] as const) {
+      assert.equal(directoriesOf(stepViews(command), ["git", "status"])[0], expected, command);
+    }
+  });
+
+  it("steps_leaveCdDashUnresolved_afterAnyCommandOtherThanAModeledDirectoryMove", () => {
+    for (const command of [
+      "cd /a; cd /b; git fetch; cd -; git status",
+      "cd /a; cd /b; x=OLD; declare ${x}PWD=/t; cd -; git status",
+      "f() { cd /c; }; cd /a; cd /b; f; cd -; git status",
+      "cd /a; cd /b; $g; cd -; git status",
+      "cd /a; CDPATH=/x cd b; cd -; git status",
+      "cd /a; builtin cd /b; cd -; git status",
+      "cd /a; pushd /b; pushd; cd -; git status",
+      "cd /a; pushd -n /x; cd -; git status",
+      "cd /a; pushd /b; pushd +1; cd -; git status",
+      "cd /a; pushd /b; pushd -1; cd -; git status",
+      "cd /a; pushd /b; popd -n; cd -; git status",
+      "cd /a; cd /b; cd -P /c; cd -; git status",
+      "cd /a; cd /b; cd -L; cd -; git status",
+      "cd /a; cd /b /c; cd -; git status",
+      "cd /a; cd /b; eval 'cd /c'; cd /d; cd -; git status",
+      "f() { cd /c; }; cd /a; cd /b; f; cd /d; cd -; git status",
+      "cd /a; cd /b; $g; cd /d; cd -; git status",
+      "cd /a; git fetch; cd /d; cd /e; cd -; git status",
+      "cd /a; cd /b; eval 'cd /c'; x=1; cd /d; cd -; git status",
+      "cd /a; cd /b; eval 'cd /c'; cd d; cd /e; cd -; git status",
+      "cd /a; pushd /b; eval 'pushd /q'; popd; cd /e; cd -; git status",
+      "cd /a; cd /b; f; bash -c 'cd d; cd /e; cd -; git status'",
+      "cd /a; CDPATH=/x; cd b; cd /e; cd -; git status",
+      "cd /a; HOME=/q; cd; cd /e; cd -; git status",
+      "cd /a; PWD=/x; cd /b; cd -; git status",
+      "cd /a; env cd /b; cd -; git status",
+      "cd /a; nohup cd /b; cd -; git status",
+      "cd /a; cd /b; true | cd /c; cd -; git status",
+      "cd /a; cd /b | cat; cd -; git status",
+      "cd /a; cd /b | cd /c; cd -; git status",
+    ]) {
+      const directory = directoriesOf(stepViews(command), ["git", "status"])[0] ?? "";
+      assert.ok(directory.endsWith("/$OLDPWD"), `${command} => ${directory}`);
+    }
   });
 
   it("steps_expandWithTheLastAssignment_whetherPlainOrExported", () => {
@@ -154,45 +228,46 @@ describe("GhSubcommandArgvTest", () => {
 });
 
 describe("ReadPushArgumentsTest", () => {
-  it("readPushArguments_splitsRemoteRefspecsAndOptions", () => {
-    const pushed = readPushArguments(["-u", "--force-with-lease=main", "-o", "ci.skip", "upstream", "+a:b", "--", "-odd"]);
-    assert.deepEqual([pushed.remote, pushed.refspecs], ["upstream", ["+a:b", "-odd"]]);
-    assert.deepEqual([pushed.longOptions, pushed.shortFlags], [["--force-with-lease=main"], "u"]);
-    assert.equal(pushed.wholeRepo, false);
+  function sources(push: ReturnType<typeof interpretPush>): string[] {
+    return push.refspecs.map((spec) => (spec.forced ? "+" : "") + spec.source + (spec.destination ? ":" + spec.destination : ""));
+  }
+
+  it("interpretPush_splitsRemoteRefspecsAndOptions", () => {
+    const pushed = interpretPush(["-u", "--force-with-lease=main", "-o", "ci.skip", "upstream", "+a:b", "--", "-odd"]);
+    assert.deepEqual([pushed.remote, sources(pushed)], ["upstream", ["+a:b", "-odd"]]);
+    assert.deepEqual([pushed.forceWithLease, pushed.force, pushed.wholeRepo], [true, false, false]);
   });
 
-  it("readPushArguments_hasNoRemote_whenOnlyOptionsAreGiven", () => {
-    const pushed = readPushArguments(["-u", "--dry-run"]);
+  it("interpretPush_hasNoRemote_whenOnlyOptionsAreGiven", () => {
+    const pushed = interpretPush(["-u", "--dry-run"]);
     assert.deepEqual([pushed.remote, pushed.refspecs], [null, []]);
   });
 
-  it("readPushArguments_takesTheRepoOption_asTheRemote_whenNoRemoteWordFollows", () => {
+  it("interpretPush_takesTheRepoOption_asTheRemote_whenNoRemoteWordFollows", () => {
     for (const args of [["--repo=upstream"], ["--repo", "upstream"]]) {
-      const pushed = readPushArguments(args);
-      assert.deepEqual([pushed.remote, pushed.refspecs, pushed.longOptions], ["upstream", [], []], args.join(" "));
+      const pushed = interpretPush(args);
+      assert.deepEqual([pushed.remote, pushed.refspecs], ["upstream", []], args.join(" "));
     }
   });
 
-  it("readPushArguments_takesTheRemoteWord_overTheRepoOption", () => {
+  it("interpretPush_takesTheRemoteWord_overTheRepoOption", () => {
     for (const args of [["--repo=upstream", "origin", "feature"], ["--repo", "upstream", "origin", "feature"]]) {
-      const pushed = readPushArguments(args);
-      assert.deepEqual([pushed.remote, pushed.refspecs], ["origin", ["feature"]], args.join(" "));
+      const pushed = interpretPush(args);
+      assert.deepEqual([pushed.remote, sources(pushed)], ["origin", ["feature"]], args.join(" "));
     }
   });
 
-  it("readPushArguments_readsAnAttachedPushOptionValue_asTheValueNotAsFlags", () => {
-    const cases: Array<[string[], string]> = [
-      [["-odeploy", "origin", "feature"], ""], [["-uodeploy", "origin", "feature"], "u"], [["-uo", "deploy", "origin", "feature"], "u"],
-    ];
-    for (const [args, flags] of cases) {
-      const pushed = readPushArguments(args);
-      assert.deepEqual([pushed.remote, pushed.refspecs, pushed.shortFlags], ["origin", ["feature"], flags], args.join(" "));
+  it("interpretPush_readsAnAttachedPushOptionValue_asTheValueNotAsFlags", () => {
+    for (const args of [["-odeploy", "origin", "feature"], ["-uodeploy", "origin", "feature"], ["-uo", "deploy", "origin", "feature"],
+      ["-ofd", "origin", "feature"]]) {
+      const pushed = interpretPush(args);
+      assert.deepEqual([pushed.remote, sources(pushed), pushed.force, pushed.deletes], ["origin", ["feature"], false, false], args.join(" "));
     }
   });
 
-  it("readPushArguments_marksWholeRepo_forAllBranchesAndMirror", () => {
+  it("interpretPush_marksWholeRepo_forAllBranchesAndMirror", () => {
     for (const option of ["--all", "--branches", "--mirror"]) {
-      assert.equal(readPushArguments([option, "origin"]).wholeRepo, true, option);
+      assert.equal(interpretPush([option, "origin"]).wholeRepo, true, option);
     }
   });
 });
@@ -207,7 +282,8 @@ describe("InterpretPushTest", () => {
       ["++a", { source: "a", destination: null, forced: true, deletesDestination: false }],
       [":old", { source: "", destination: "old", forced: false, deletesDestination: true }],
       ["+:old", { source: "", destination: "old", forced: true, deletesDestination: true }],
-      [":", { source: "", destination: null, forced: false, deletesDestination: true }],
+      [":", { source: "", destination: null, forced: false, deletesDestination: false }],
+      ["+:", { source: "", destination: null, forced: true, deletesDestination: false }],
       ["", { source: "", destination: null, forced: false, deletesDestination: false }],
     ];
     for (const [word, expected] of cases) {
@@ -215,13 +291,75 @@ describe("InterpretPushTest", () => {
     }
   });
 
-  it("interpretPush_keepsTheRawArguments_andReadsTheDeleteOption", () => {
+  it("interpretPush_readsTheDeleteOption", () => {
     for (const args of [["--delete", "origin", "old"], ["-d", "origin", "old"], ["-fd", "origin", "old"]]) {
-      const push = interpretPush(args);
-      assert.equal(push.deletes, true, args.join(" "));
-      assert.deepEqual(push.options, readPushArguments(args), args.join(" "));
+      assert.equal(interpretPush(args).deletes, true, args.join(" "));
     }
     assert.equal(interpretPush(["-u", "origin", "old"]).deletes, false);
+  });
+
+  it("interpretPush_readsTheMatchingRefspec_asAWholeRepoPush", () => {
+    for (const spec of [":", "+:"]) assert.equal(interpretPush(["origin", spec]).wholeRepo, true, spec);
+    for (const spec of [":old", "topic"]) assert.equal(interpretPush(["origin", spec]).wholeRepo, false, spec);
+    assert.equal(interpretPush(["--all", "origin"]).wholeRepo, true);
+  });
+});
+
+describe("PushOptionReaderTest", () => {
+  function read(line: string) {
+    return interpretPush(line.split(" "));
+  }
+
+  it("aLaterNegation_undoesAnEarlierOption_andTheLastSpellingWins", () => {
+    const cases: Array<[line: string, field: "dryRun" | "deletes" | "tags" | "wholeRepo" | "force" | "skipsHooks", expected: boolean]> = [
+      ["-n --no-dry-run origin feature", "dryRun", false],
+      ["--no-dry-run -n origin feature", "dryRun", true],
+      ["--dry-run --no-dry origin feature", "dryRun", false],
+      ["-d --no-delete origin feature", "deletes", false],
+      ["--delete --no-delete origin feature", "deletes", false],
+      ["--tags --no-tags origin", "tags", false],
+      ["--all --no-all origin", "wholeRepo", false],
+      ["--mirror --no-mirror origin", "wholeRepo", false],
+      ["-f --no-force origin feature", "force", false],
+      ["--no-verify --verify origin feature", "skipsHooks", false],
+      ["--no-verify --verif origin feature", "skipsHooks", false],
+    ];
+    for (const [line, field, expected] of cases) assert.equal(read(line)[field], expected, line);
+  });
+
+  it("aUniquePrefix_readsAsTheOptionItAbbreviates", () => {
+    assert.equal(read("--dry origin feature").dryRun, true);
+    assert.equal(read("--de origin feature").deletes, true);
+    assert.equal(read("--ta origin").tags, true);
+    for (const line of ["--al origin", "--mirro origin", "--branc origin"]) assert.equal(read(line).wholeRepo, true, line);
+    assert.equal(read("--no-verif origin feature").skipsHooks, true);
+    assert.equal(read("--force-w origin feature").forceWithLease, true);
+    assert.equal(read("--recu=on-demand origin feature").recurseSubmodules, "on-demand");
+    assert.equal(read("--no-recurse origin feature").recurseSubmodules, "no");
+  });
+
+  it("aValueOption_takesTheNextWord_whenSpelledInFullOrAbbreviated", () => {
+    for (const line of ["--recurse-submodules on-demand origin feature", "--recurse-sub on-demand origin feature"]) {
+      const push = read(line);
+      assert.deepEqual([push.remote, push.refspecs.map((spec) => spec.source), push.recurseSubmodules], ["origin", ["feature"], "on-demand"], line);
+    }
+    for (const line of ["--push-o ci.skip origin feature", "--rep upstream origin feature", "--exe x origin feature"]) {
+      const push = read(line);
+      assert.deepEqual([push.remote, push.refspecs.map((spec) => spec.source)], ["origin", ["feature"]], line);
+    }
+    assert.equal(read("--rep upstream").remote, "upstream");
+  });
+
+  it("mirror_forcesEveryRef", () => {
+    for (const line of ["--mirror origin", "--mirro origin"]) assert.equal(read(line).force, true, line);
+  });
+
+  it("anAmbiguousOrUnknownSpelling_countsForEveryDenyingReading_andForNoPassingOne", () => {
+    assert.equal(read("--forc origin feature").force, true);
+    const ambiguous = read("--d origin feature");
+    assert.deepEqual([ambiguous.deletes, ambiguous.dryRun], [false, false]);
+    assert.equal(read("-n --no-such-option origin feature").dryRun, false);
+    assert.equal(read("-n -Z origin feature").dryRun, false);
   });
 });
 
@@ -269,6 +407,11 @@ describe("ParseCommandsTest", () => {
   it("parseCommands_splitsChainsAndPipelines_whenSeparatorsUsed", () => {
     assert.deepEqual(argvs("cd /x && git push; echo a || echo b | tail -1"),
                      [["cd", "/x"], ["git", "push"], ["echo", "a"], ["echo", "b"], ["tail", "-1"]]);
+  });
+
+  it("parseCommands_marksOnlyTheCommandsEndedByAnd", () => {
+    assert.deepEqual(parseCommands("a && b; c || d | e\nf & g && h").map((command) => command.andsToNext),
+                     [true, false, false, false, false, false, true, false]);
   });
 
   it("parseCommands_keepsQuotedSeparators_whenInsideQuotes", () => {
@@ -614,10 +757,28 @@ describe("ContractTest", () => {
     const path = sandbox.stubClaude("1.2.3");
     withEnv({ PATH: path, KEEL_DATA_DIR: sandbox.data }, () => {
       const detail = contract.missDetail({ session_id: "s1", cwd: "/x" }, ["prompt"]);
-      assert.equal(detail, "contract-miss: missing prompt; keys=cwd,session_id; cc_version=1.2.3");
+      assert.equal(detail, "contract-miss: cc_version=1.2.3; missing prompt; keys=cwd,session_id");
       unlinkSync(join(sandbox.root, "stubs", "claude"));
       assert.match(contract.missDetail({ session_id: "s1" }, ["prompt"]), /cc_version=1\.2\.3/);
     });
+  });
+
+  it("missDetail_keepsTheVersionInTheLoggedDetail_whenTheContextAndKeysRunPastTheDetailLimit", () => {
+    const path = sandbox.stubClaude("1.2.3");
+    const subagentStopKeys = [
+      "agent_id", "agent_transcript_path", "agent_type", "background_tasks", "cwd", "effort", "hook_event_name",
+      "permission_mode", "prompt_id", "scratchpad_dir", "session_crons", "session_id", "stop_hook_active", "transcript_path",
+    ];
+    const payload = Object.fromEntries(subagentStopKeys.map((key) => [key, "s1"]));
+    const longToolName = "mcp__1e974420-7e39-45e2-b98b-a4f913126142__notion-query-multiple-data-sources";
+    const context = ["agent_id=a454ca5bb3193c53e", "agent_type=keel:auditor", `last_tool=${longToolName}`];
+    withEnv({ PATH: path, KEEL_DATA_DIR: sandbox.data }, () => {
+      new FireLog("report-gate", "s1").append("K2", contract.OUTCOME, {
+        detail: contract.missDetail(payload, ["last_assistant_message"], context),
+      });
+    });
+    const fire = JSON.parse(readFileSync(join(sandbox.data, "logs", "keel-fires.jsonl"), "utf8")) as { detail: string };
+    assert.ok(fire.detail.includes("cc_version=1.2.3"), fire.detail);
   });
 
   it("ccVersion_returnsTheVersion_whenTheCacheCannotBeWritten", () => {

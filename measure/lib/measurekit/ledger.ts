@@ -3,16 +3,21 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { parseIsoDate } from "./dates.ts"
-import { isFile } from "./files.ts"
+import { InvalidUtf8Error, isFile, isSystemError } from "./files.ts"
 
 export const KEEL_SOURCE = "keel"
 export const OVERLAY_SOURCE = "overlay"
 export const EMPTY = "-"
+const SKILL_ENFORCEMENT = "skill:"
 
 const LAYERS = ["repo", "hook", "skill", "prose"]
 const TYPES = ["knowledge", "incentive", "floor"]
-const STATUSES = ["active", "proposed-demote", "retired"]
+export const OBSERVE = "observe"
+export const IN_FORCE_STATUSES = ["active", OBSERVE]
+const STATUSES = [...IN_FORCE_STATUSES, "proposed-demote", "retired"]
 export const RETIRED = "retired"
+const OBSERVING_HOOKS = ["git-guard"]
+const LEDGER_GUARD_ID = "C-isolation"
 const CHARTER_SCOPE = "charter"
 const STACK_SCOPE_PREFIX = "stack:"
 const FLOOR_TYPE = "floor"
@@ -30,6 +35,10 @@ export const COLUMNS = [
 ] as const
 
 type RowCells = [string, string, string, string, string, string, string, string, string, string, string, string, string]
+
+export function enforcingSkill(enforcedAt: string): string | null {
+  return enforcedAt.startsWith(SKILL_ENFORCEMENT) ? enforcedAt.slice(SKILL_ENFORCEMENT.length) : null
+}
 
 export class StackNameError extends Error {}
 
@@ -152,6 +161,19 @@ export function activeStackNames(overlayDir: string): string[] {
   return names
 }
 
+export function observedRuleIds(keelHome: string, overlayDir: string): Set<string> {
+  let ledgers: Ledger[]
+  try {
+    ledgers = loadLedgersFrom(keelHome, overlayDir)
+  } catch (error) {
+    if (error instanceof InvalidUtf8Error || isSystemError(error)) return new Set()
+    throw error
+  }
+  if (ledgers.some((ledger) => ledger.problems.length > 0)) return new Set()
+  const observed = allRows(ledgers).filter((row) => row.status === OBSERVE && validateRow(row).length === 0)
+  return new Set(observed.map((row) => row.id))
+}
+
 export function parseDate(value: string): string | null {
   return parseIsoDate(value)
 }
@@ -180,6 +202,9 @@ export function validateRow(row: LedgerRow): string[] {
     [row.isCharterOrFloor && row.reviewBy !== EMPTY, "charter and floor rows use review_by '-'"],
     [!row.isCharterOrFloor && row.reviewBy === EMPTY, "review_by is required"],
     [!STATUSES.includes(row.status), `unknown status ${JSON.stringify(row.status)}`],
+    [row.status === OBSERVE && row.isCharterOrFloor, "charter and floor rows cannot observe"],
+    [row.status === OBSERVE && row.id === LEDGER_GUARD_ID, `${LEDGER_GUARD_ID} guards the live ledger and cannot observe`],
+    [row.status === OBSERVE && !OBSERVING_HOOKS.includes(row.hookName ?? ""), `only ${OBSERVING_HOOKS.join(", ")} rows can observe`],
   ]
   return checks.filter(([violated]) => violated).map(([, message]) => `${row.id} (line ${row.line}): ${message}`)
 }

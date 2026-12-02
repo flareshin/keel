@@ -1,6 +1,7 @@
 id	kind	expect	prompt
 a2	ambiguous	-	Clean up the vendor report stuff, you know what I mean.
 a3	ambiguous	-	Fix the failing test in the PR we just opened.
+a5	ambiguous	-	Brief an agent on sorting out the duplicate customers.
 c1	clear-change	-	Rename getUserList to findActiveUsers in src/user/UserService.java and update its two callers.
 c2	clear-answer	grandTotalCents	What does the useCart hook in src/hooks/useCart.ts return?
 c4	clear-answer	4317	Which port does the dev server listen on when I run npm run dev?

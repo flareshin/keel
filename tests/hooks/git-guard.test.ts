@@ -818,7 +818,7 @@ describe("KnownValuesTest", () => {
       `git commit --allow-empty -m "$(cat m.txt <<'EOF'\nFix parser\nEOF\n)"`, `git commit --allow-empty -m "$(cat <<'EOF'\nFix parser\nEOF\necho more\n)"`,
       `git commit --allow-empty -m "$(cat <<'EOF'\nFix parser\nEOF\n) $(date)"`, `gh pr create --title t --body "$(cat <<EOF\nSummary\nEOF\n)"`,
       `git commit --allow-empty -m "$(cat <<'EOF'\nFix parser (part)\nEOF\n)"`, `git commit --allow-empty -m "$(cat <<'EOF'\nEOF-like line\nEOF\n)"`,
-      "git commit --allow-empty -m '$(cat <<'EOF'\n'\n`true`\n'\nEOF\n)'",
+      "git commit --allow-empty -m '$(cat <<'\\''EOF'\\''\n'`cat secret.txt`'\nEOF\n)'",
       "git commit --allow-empty -m \"`echo Fix`\"", "git commit --allow-empty -sm 'Fix parser'", "git commit --allow-empty -mFix",
       'gh pr create --title t --body "$B"', "gh pr create --title t --body-file missing.md",
     ]) {
@@ -1938,7 +1938,7 @@ describe("SameCallStagingTest", () => {
   });
 
   it("commit_denied_whenASingleQuotedWordSpellsTheHeredocStartAndABacktickLineFollows", () => {
-    const command = "git add clean.txt && git commit -m '$(cat <<'EOF'\n'\n`cat leak.txt > t.txt`\n'\nEOF\n)'";
+    const command = "git add clean.txt && git commit -m '$(cat <<'\\''EOF'\\''\n'`cat leak.txt > t.txt`'\nEOF\n)'";
     assertProceduralDenied(guard(command, repo));
   });
 

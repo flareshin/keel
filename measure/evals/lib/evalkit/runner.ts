@@ -79,15 +79,15 @@ export function runOnce(prompt: string, fixture: string, command: string[], conf
 function leftoverProjectDir(work: string, configDir: string): string | null {
   const projectDir = projectDirFor(work, configDir)
   if (!isDir(projectDir)) return null
-  if (!holdsOnlySubagentMetaFiles(projectDir)) return projectDir
+  if (!holdsNoSessionRecord(projectDir)) return projectDir
   fs.rmSync(projectDir, { recursive: true, force: true })
   return null
 }
 
-function holdsOnlySubagentMetaFiles(projectDir: string): boolean {
+function holdsNoSessionRecord(projectDir: string): boolean {
   const entries = fs.readdirSync(projectDir, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isDirectory())
   const relativePaths = entries.map((entry) => path.relative(projectDir, path.join(entry.parentPath, entry.name)))
-  return relativePaths.length > 0 && relativePaths.every((relativePath) => SUBAGENT_META_FILE.test(relativePath))
+  return relativePaths.every((relativePath) => SUBAGENT_META_FILE.test(relativePath))
 }
 
 export function findOnPath(command: string): string | null {

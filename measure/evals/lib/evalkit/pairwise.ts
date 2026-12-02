@@ -93,7 +93,7 @@ export function parsePick(text: string): Pick | null {
 export function judgeCommand(model: string): string[] {
   return [
     CLAUDE_BINARY, "-p", "--model", model, "--output-format", "stream-json", "--verbose",
-    "--settings", '{"disableAllHooks":true}', "--tools", "Read", "--strict-mcp-config",
+    "--settings", '{"disableAllHooks":true}', "--tools", "Read", "--disallowedTools", "Bash,Edit,Write", "--strict-mcp-config",
     "--max-turns", String(JUDGE_MAX_TURNS), "--no-session-persistence",
   ]
 }

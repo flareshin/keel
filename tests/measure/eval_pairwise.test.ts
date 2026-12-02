@@ -261,6 +261,12 @@ describe("pairwise runs the judge with only the Read tool", () => {
     assert.equal(command[command.indexOf("--settings") + 1], '{"disableAllHooks":true}')
   })
 
+  it("disallows Bash, Edit and Write, so a hooks-off judge can never change a file", () => {
+    const command = judgeCommand("claude-fable-5-2")
+    const disallowed = command[command.indexOf("--disallowedTools") + 1]?.split(",") ?? []
+    for (const tool of ["Bash", "Edit", "Write"]) assert.ok(disallowed.includes(tool), `${tool} in ${JSON.stringify(command)}`)
+  })
+
   it("defaults the judge to Fable", () => {
     assert.equal(DEFAULT_JUDGE_MODEL, "claude-fable-5-2")
   })

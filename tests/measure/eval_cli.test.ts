@@ -416,13 +416,21 @@ describe("eval cli", () => {
   })
 
   it("fault_whenTheSessionLeavesAProjectDirectoryUnderTheConfigDir", () => {
-    const leaves = box.scenario("leaves", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], leaveProjectDir: true })
+    const leaves = box.scenario("leaves", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], leaveSessionFiles: ["s1.jsonl"] })
     box.seedSuite(leaves, box.editScenario())
     const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE, "--case", "a1")
     assert.equal(completed.status, 1, completed.stderr)
     const reason = report.faults[0].reason as string
     assert.ok(reason.includes("project directory"))
     assert.ok(reason.includes(path.join(box.data, "projects", "-")), "the slug of an absolute realpath starts with '-'")
+  })
+
+  it("noFault_andTheProjectDirIsRemoved_whenTheSessionLeavesAnEmptyProjectDir", () => {
+    const empty = box.scenario("empty-dir", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], leaveProjectDir: true })
+    box.seedSuite(empty, box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE, "--case", "a1")
+    assert.deepEqual([completed.status, report.faults], [0, []], completed.stderr)
+    assert.deepEqual(fs.readdirSync(path.join(box.data, "projects")), [])
   })
 
   it("noFault_andTheProjectDirIsRemoved_whenTheSessionLeavesOnlySubagentMetaFiles", () => {

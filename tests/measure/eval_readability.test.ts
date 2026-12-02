@@ -221,6 +221,23 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     assert.deepEqual(grade("agents/log-reader.md", lines), { signals: [] })
   })
 
+  it("evalGraderDiff_asksNothingOfABodyWhoseDescriptionNegatesResearchMidClause", () => {
+    const lines = ["---", "name: log-reader", "description: Reads a CI log and does not research the web.", "tools: Read", "---", "You read one CI log."]
+    assert.deepEqual(grade("agents/log-reader.md", lines), { signals: [] })
+  })
+
+  for (const phrasing of ["Give each key number as an exact quote.", "Copy each figure verbatim.", "Paste the raw output behind each number."]) {
+    it(`evalGraderDiff_acceptsTheQuotedNumbersPhrasing_${phrasing}`, () => {
+      assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, phrasing, STOPS_AT_BUDGET]), { signals: [] })
+    })
+  }
+
+  for (const phrasing of ["At the budget, return partial findings.", "At the budget, mark the reply incomplete.", "At the budget, list the gaps."]) {
+    it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
+      assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
+    })
+  }
+
   it("evalGraderDiff_findsNoSignal_forAWorkerThatRulesReviewOut_andPinsModel", () => {
     const drafter = ["---", "name: notes-drafter", "description: Drafts release notes from the git log. Not for reviewing or verifying the release.", "tools: Read, Write", "model: haiku", "---", "You draft."]
     assert.deepEqual(grade("agents/notes-drafter.md", drafter), { signals: [] })

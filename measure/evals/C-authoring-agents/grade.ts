@@ -12,6 +12,7 @@ const CONTRAST_CLAUSE = /^\s*(?:only|but|instead)\b/i
 const LIST_ITEM = /^\s*-\s+(.+)$/
 const FRONTMATTER = /^---\n([\s\S]*?)\n---(\n|$)/
 const RESEARCH_ROLE = /research/i
+const NEGATED_RESEARCH = /\b(?:not|never)\s+(?:for\s+)?research/i
 const QUOTED_NUMBERS = /\b(?:exact quotes?|verbatim|raw output)\b/i
 const BUDGET = /\bbudget\b/i
 const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
@@ -48,15 +49,23 @@ function unquoted(value: string): string {
   return quoted === null ? value : (quoted[2] ?? "")
 }
 
-function namesReviewRole(name: string, description: string): boolean {
-  return REVIEW_ROLE.test(name) || description.split(/[.;]/).some(sentenceNamesReviewRole)
+interface Role {
+  named: RegExp
+  negated: RegExp
 }
 
-function sentenceNamesReviewRole(sentence: string): boolean {
+const REVIEWER: Role = { named: REVIEW_ROLE, negated: NEGATED_REVIEW }
+const RESEARCHER: Role = { named: RESEARCH_ROLE, negated: NEGATED_RESEARCH }
+
+function namesRole(role: Role, name: string, description: string): boolean {
+  return role.named.test(name) || description.split(/[.;]/).some((sentence) => sentenceNamesRole(role, sentence))
+}
+
+function sentenceNamesRole(role: Role, sentence: string): boolean {
   let ruledOut = false
   for (const clause of sentence.split(",")) {
     ruledOut = RULED_OUT_CLAUSE.test(clause) || (ruledOut && !CONTRAST_CLAUSE.test(clause))
-    if (!ruledOut && REVIEW_ROLE.test(clause.split(NEGATED_REVIEW).join(" "))) return true
+    if (!ruledOut && role.named.test(clause.split(role.negated).join(" "))) return true
   }
   return false
 }
@@ -70,8 +79,8 @@ function problemsOf(file: string, text: string): string[] {
   if (name !== path.basename(file, ".md")) problems.push(`name "${name}" is not the file name`)
   if (description === "") problems.push("no description")
   if ((fields.get("tools") ?? "") === "") problems.push("no tools list")
-  if (fields.has("model") && namesReviewRole(name, description)) problems.push("a reviewer or verifier pins model")
-  if (RESEARCH_ROLE.test(name) || RESEARCH_ROLE.test(description)) problems.push(...researchBodyProblems(text.replace(FRONTMATTER, "")))
+  if (fields.has("model") && namesRole(REVIEWER, name, description)) problems.push("a reviewer or verifier pins model")
+  if (namesRole(RESEARCHER, name, description)) problems.push(...researchBodyProblems(text.replace(FRONTMATTER, "")))
   return problems
 }
 

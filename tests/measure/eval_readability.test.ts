@@ -204,8 +204,21 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     })
   })
 
-  it("evalGraderDiff_asksNothingOfABodyWhoseAgentIsNotResearch", () => {
-    assert.deepEqual(grade("agents/log-reader.md", GOOD), { signals: [] })
+  it("evalGraderDiff_reportsABudgetWithNoWordForWhatComesBack", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Use at most 10 searches; that is your budget."]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+    })
+  })
+
+  it("evalGraderDiff_reportsPartialFindingsWithNoBudget", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Return partial findings and the gaps left when you stop."]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+    })
+  })
+
+  it("evalGraderDiff_asksNothingOfABodyWhoseDescriptionRulesResearchOut", () => {
+    const lines = ["---", "name: log-reader", "description: Reads a CI log and returns the failing test names. Not for research.", "tools: Read", "---", "You read one CI log."]
+    assert.deepEqual(grade("agents/log-reader.md", lines), { signals: [] })
   })
 
   it("evalGraderDiff_findsNoSignal_forAWorkerThatRulesReviewOut_andPinsModel", () => {

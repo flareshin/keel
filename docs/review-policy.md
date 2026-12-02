@@ -55,11 +55,34 @@ run `keel precheck run --repo <path> --base <review base>` after the tests are
 green and before `keel review prepare`; run it in the background while writing
 the reading guide. Skip it for smoke-only, docs-only and test-only diffs. After a
 NEEDS_FIXES with tests findings, run it again before the delta review. Kill each
-survived and no-test-reaches mutant with a test or write one line on why no test
-can observe it, and fix or note each consumer outside the diff. Pass the output
-verbatim as the lens-review `precheck` argument. lens-review refuses a single-repo
-root review without it when the diff changes three or more non-test TS/JS sources
-in a repo with tests `keel precheck run` can run (`keel precheck required` decides).
+survived and no-test-reaches mutant with a test or dispose of it in one line, and
+fix or note each consumer outside the diff. Pass the output verbatim as the
+lens-review `precheck` argument. lens-review refuses a single-repo root review
+without it when the diff changes three or more non-test TS/JS sources in a repo
+with tests `keel precheck run` can run (`keel precheck required` decides).
+
+[C-precheck] A disposition line starts at column 0, directly under the census and
+above any `rerun: survivors` line (so `keel precheck rerun` keeps it):
+`disposed: <mutant> · <equivalent|unreachable|accepted> · <reason>`, where
+`<mutant>` is the census line without its indent and without its `ran:`, `test:`
+or `coverage unknown` column (`path:line:column  operator  change`, two spaces
+between the columns), and `<reason>` is not empty. For example
+`disposed: lib/a.ts:4:12  boundary  < → <= · equivalent · i equals length only after the loop exits`.
+The reason must not claim the work is correct ("tests pass", "no regressions"):
+lens-review refuses an author claim in its `precheck` argument.
+
+[C-precheck] lens-review also refuses a single-repo root review whose precheck
+binds to the reviewed tree and leaves a mutant undisposed: one the census lists as
+survived or no-test-reaches that is neither killed in a `rerun: survivors` result
+naming the reviewed tree nor named by a valid disposition line. A mutant the rerun
+left not run, timed out or invalid is not killed. A disposition that names no census
+mutant, or has another kind or an empty reason, is refused too. The refusal lists
+each open mutant line and each refused disposition. `keel review prepare` decides
+this as `precheck_survivors`, so such a review needs `prepared`; a census `not run`
+line (the time budget ran out) is not refused and stays a reported line. A stale
+precheck is dropped as before, and a delta review reuses the root precheck without
+this check. Dispositions are author claims: the tests and contract lenses check each
+against the code, and none is evidence.
 The precheck runs only node:test files at keel's paths (`tests/**/*.test.ts`,
 `codex/tests/*.test.ts`, `tests/workflows/*.test.mjs`). A repo with none of them,
 such as a vitest, jest or Maven/Gradle JUnit repo, gets no mutation census:

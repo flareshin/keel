@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process"
 import { chmodSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { after, describe, it } from "node:test"
-import { bindPrecheck, DELETED_BLOB, precheckRequirement, precheckTreeOf } from "../../lib/precheck/binding.ts"
+import { bindPrecheck, DELETED_BLOB, precheckRequirement, precheckTreeOf, undisposedSurvivors } from "../../lib/precheck/binding.ts"
 import { committedRepo, writeFiles } from "./fixture.ts"
 
 const KEEL = join(import.meta.dirname, "..", "..", "bin", "keel")
@@ -192,5 +192,81 @@ describe("precheckTreeOf", () => {
     assert.equal(precheckTreeOf(`note\nprecheck tree ${TREE}`), null)
     assert.equal(precheckTreeOf(`precheck tree ${TREE.slice(1)}`), null)
     assert.equal(precheckTreeOf(`precheck tree ${TREE}0`), null)
+  })
+})
+
+describe("undisposedSurvivors", () => {
+  const REVIEWED = "c".repeat(40)
+  const OTHER = "d".repeat(40)
+  const SURVIVOR = "lib/a.ts:4:12  boundary  < → <="
+  const UNREACHED = "lib/a.ts:9:3  drop-term  a || b → a"
+  const TIMED_OUT = "lib/b.ts:2:1  negate  ok → !ok"
+  const BUDGET = "lib/b.ts:7:5  boundary  > → >="
+  const census = (...tail: string[]): string => [
+    `precheck tree ${TREE} · base origin/main · 3 paths (2 source, 1 test) · partial check: 4 of 5 candidates ran`,
+    `blobs     lib/a.ts ${"1".repeat(40)} · lib/b.ts ${"2".repeat(40)}`,
+    "mutants   candidates 5 · killed 1 · survived 1 · no test reaches 1 · invalid 0 · timeout 1 · not run 1 · 9s",
+    "survived",
+    `  ${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`,
+    "timeout",
+    `  ${TIMED_OUT}  test: tests/a.test.ts`,
+    "no test reaches",
+    `  ${UNREACHED}`,
+    "not run",
+    `  ${BUDGET}`,
+    "consumers 1 changed names · 0 consumers outside the diff",
+    ...tail,
+  ].join("\n")
+  const rerun = (tree: string, ...sections: string[]): string => [`rerun: survivors · 1 killed · 0 survived · 0 no test reaches · 0 invalid · 0 timeout · tree ${tree} · ran tests/b.test.ts`, ...sections].join("\n")
+
+  it("undisposedSurvivors_listsEachSurvivedAndUnreachedMutant_butNotTheBudgetNotRunOrTimeoutOnes", () => {
+    assert.deepEqual(undisposedSurvivors(census(), REVIEWED), { open: [`${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`, UNREACHED], refused_dispositions: [] })
+  })
+
+  it("undisposedSurvivors_disposesTheMutantsARerunOfTheReviewedTreeKilled_andKeepsEveryOneItListsOrLeftNotRun", () => {
+    const killedAll = census(rerun(REVIEWED))
+    const stillOpen = census(rerun(REVIEWED, "still no test reaches", `  ${UNREACHED}`))
+    const leftNotRun = census(rerun(REVIEWED, "not run", `  ${SURVIVOR}`))
+    const timedOut = census(rerun(REVIEWED, "timeout", `  ${SURVIVOR}  test: tests/b.test.ts`, "invalid", `  ${UNREACHED}`))
+
+    assert.deepEqual(undisposedSurvivors(killedAll, REVIEWED).open, [])
+    assert.deepEqual(undisposedSurvivors(stillOpen, REVIEWED).open, [UNREACHED])
+    assert.deepEqual(undisposedSurvivors(leftNotRun, REVIEWED).open, [`${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`])
+    assert.deepEqual(undisposedSurvivors(timedOut, REVIEWED).open, [`${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`, UNREACHED])
+  })
+
+  it("undisposedSurvivors_keepsEverySurvivorOpen_whenTheRerunNamesAnotherTree", () => {
+    assert.equal(undisposedSurvivors(census(rerun(OTHER)), REVIEWED).open.length, 2)
+  })
+
+  it("undisposedSurvivors_disposesAMutantByItsCensusKey_forEachDispositionKind", () => {
+    for (const kind of ["equivalent", "unreachable", "accepted"]) {
+      const disposed = census(`disposed: ${SURVIVOR} · ${kind} · i equals length only after the loop exits`, `disposed: ${UNREACHED} · ${kind} · b is always false here`)
+
+      assert.deepEqual(undisposedSurvivors(disposed, REVIEWED), { open: [], refused_dispositions: [] }, kind)
+    }
+  })
+
+  it("undisposedSurvivors_refusesADisposition_withAnUnknownKindOrAnEmptyReason_andKeepsItsMutantOpen", () => {
+    const unknownKind = `disposed: ${SURVIVOR} · harmless · the loop exits first`
+    const noReason = `disposed: ${UNREACHED} · equivalent ·  `
+
+    assert.deepEqual(undisposedSurvivors(census(unknownKind, noReason), REVIEWED), {
+      open: [`${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`, UNREACHED],
+      refused_dispositions: [unknownKind, noReason],
+    })
+  })
+
+  it("undisposedSurvivors_refusesADispositionNamingAMutantAbsentFromTheCensus_butAcceptsOneOnAListedNonSurvivor", () => {
+    const absent = "disposed: lib/a.ts:5:1  boundary  < → <= · equivalent · same as line 4"
+    const timedOut = `disposed: ${TIMED_OUT} · accepted · the hang is the guard`
+
+    assert.deepEqual(undisposedSurvivors(census(absent, timedOut), REVIEWED).refused_dispositions, [absent])
+  })
+
+  it("undisposedSurvivors_readsADispositionThatAKeelPrecheckRerunKeptAboveItsResult", () => {
+    const text = census(`disposed: ${UNREACHED} · unreachable · b is always false here`, rerun(REVIEWED, "still survived", `  ${SURVIVOR}  ran: tests/b.test.ts`))
+
+    assert.deepEqual(undisposedSurvivors(text, REVIEWED).open, [`${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`])
   })
 })

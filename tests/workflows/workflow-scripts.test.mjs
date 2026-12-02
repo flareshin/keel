@@ -321,13 +321,20 @@ function precheckRepo(box) {
   return { repo, precheckTree, precheck }
 }
 
-test('lensReview_bindsAPrecheckThroughThePrepareCommand_whenOnlyTestsGrewAfterIt', async () => {
+function cliPrepared(box, request) {
+  return JSON.parse(execFileSync(join(KEEL_HOME, 'bin', 'keel'), ['review', 'prepare'], { env: box.env, input: JSON.stringify(request), encoding: 'utf8' }))
+}
+
+test('lensReview_bindsAPrecheckThroughThePrepareCommand_butRefusesTheRootReviewUntilItIsCliPrepared', async () => {
   const box = createSandbox()
   const { repo, precheckTree, precheck } = precheckRepo(box)
-  const rt = createRuntime({ respond: shellResponder(box) })
+  const request = { diffs: [{ repo, base: 'main' }], precheck }
 
-  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [{ repo, base: 'main' }], precheck })
+  const fallback = await createRuntime({ respond: shellResponder(box) }).run('lens-review', { ...request, auditMode: 'split' })
+  const result = await createRuntime({ respond: shellResponder(box) }).run('lens-review', { ...request, auditMode: 'split', prepared: cliPrepared(box, request) })
 
+  assert.equal(fallback.verdict, 'ERROR')
+  assert.match(fallback.error, /^a root review with a precheck needs args\.prepared/)
   assert.equal(result.verdict, 'PASS')
   assert.deepEqual(result.precheck, { status: 'bound', tree: precheckTree, reason: null, survivors: 'as-listed', rerunNotRun: 0 })
   writeFileSync(join(repo, 'src', 'cart.ts'), 'export const a = 3\n')
@@ -370,15 +377,23 @@ function censusRepo(box, changedPick) {
   return { repo, census }
 }
 
-test('lensReview_bindsTheCensusThatKeelPrecheckRunPrinted_andKeepsItsSurvivorsOpenOnceTestsGrow', NEEDS_TYPESCRIPT, async () => {
+test('lensReview_refusesTheCensusThatKeelPrecheckRunPrinted_untilEachSurvivorIsDisposed_andThenKeepsTheRestOpenOnceTestsGrow', NEEDS_TYPESCRIPT, async () => {
   const box = createSandbox()
   const { repo, census } = censusRepo(box, 'export function pick(flag: boolean): number {\n  if (flag) return 1\n  return 2\n}\n')
   writeFileSync(join(repo, 'tests', 'pick.test.ts'), PICK_TEST + "it('picks the other', () => assert.equal(pick(false), 2))\n")
+  const review = (precheck) => createRuntime({ respond: shellResponder(box) }).run('lens-review', { diffs: [{ repo, base: 'main' }], precheck, auditMode: 'split', prepared: cliPrepared(box, { diffs: [{ repo, base: 'main' }], precheck }) })
+  const open = cliPrepared(box, { diffs: [{ repo, base: 'main' }], precheck: census })
+  const openLines = JSON.parse(open.diff_outputs[0]).precheck_survivors.open
+  const dispositions = openLines.map((line) => `disposed: ${line.replace(/  (?:ran|coverage|test)\b.*$/, '')} · accepted · the added pick(false) test is meant to observe it`)
 
-  const result = await createRuntime({ respond: shellResponder(box) }).run('lens-review', { auditMode: 'split', diffs: [{ repo, base: 'main' }], precheck: census })
+  const refused = await review(census)
+  const result = await review(`${census.trimEnd()}\n${dispositions.join('\n')}`)
 
   assert.match(census, /\nsurvived|\nno test reaches/)
-  assert.equal(result.verdict, 'PASS')
+  assert.ok(openLines.length > 0)
+  assert.equal(refused.verdict, 'ERROR')
+  for (const line of openLines) assert.ok(refused.error.includes(`\n  ${line}`), refused.error)
+  assert.equal(result.verdict, 'PASS', result.error)
   assert.equal(result.precheck.status, 'bound', result.precheck.reason)
   assert.equal(result.precheck.survivors, 'no-rerun')
 })

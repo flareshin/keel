@@ -60,6 +60,34 @@ describe('PrepareTest', () => {
     assert.ok('precheck_binding' in prechecked);
   });
 
+  test('prepareCli_listsTheUndisposedSurvivors_ofAPrecheckGivenWithASingleRootDiffOnly', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('tests/a.test.ts', 'export {}\n');
+    for (const name of ['a', 'b', 'c']) repo.write(`lib/${name}.ts`, `export const ${name} = 1\n`);
+    const root = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }]).diff_outputs[0]);
+    const survivor = 'lib/a.ts:1:24  boundary  1 → 0';
+    const census = `precheck tree ${root.snapshot_tree}\nblobs     none\nsurvived\n  ${survivor}  ran: tests/a.test.ts`;
+    const disposed = `${census}\ndisposed: ${survivor} · accepted · the constant is a placeholder`;
+
+    const open = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }], { precheck: census }).diff_outputs[0]);
+    const closed = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }], { precheck: disposed }).diff_outputs[0]);
+    const delta = JSON.parse(preparedByCli(box, [{ repo: repo.path, base, since: root.snapshot_tree }], { precheck: census }).diff_outputs[0]);
+
+    assert.deepEqual(open.precheck_survivors, { open: [`${survivor}  ran: tests/a.test.ts`], refused_dispositions: [] });
+    assert.deepEqual(closed.precheck_survivors, { open: [], refused_dispositions: [] });
+    assert.equal('precheck_survivors' in delta, false);
+  });
+
+  test('prepareCli_keepsTheTargetWithoutSurvivors_whenThePrecheckHasNoTreeHeader', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('lib/a.ts', 'export const a = 1\n');
+
+    const target = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }], { precheck: 'not a precheck' }).diff_outputs[0]);
+
+    assert.equal(target.repo_root, repo.path);
+    assert.equal('precheck_survivors' in target, false);
+  });
+
   test('prepareCli_givesANullPrecheckRequirement_whenGitFailsWhileReadingIt', (t) => {
     const { box, repo, base } = setUp(t);
     repo.write('tests/a.test.ts', 'export {}\n');

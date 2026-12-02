@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { after, describe, it } from "node:test"
 import { changedScripts } from "../../lib/precheck/census.ts"
 import { snapshotTree } from "../../lib/evidence/gitcmd.ts"
-import { censusBeforeRerun, openMutantLines, rerunSurvivors } from "../../lib/precheck/rerun.ts"
+import { censusBeforeRerun, openMutantLines } from "../../lib/precheck/binding.ts"
+import { rerunSurvivors } from "../../lib/precheck/rerun.ts"
 import { committedRepo, writeFiles } from "./fixture.ts"
 
 const KEEL = join(import.meta.dirname, "..", "..", "bin", "keel")
@@ -21,6 +22,10 @@ describe("censusBeforeRerun", () => {
     assert.equal(censusBeforeRerun("precheck tree a\nblobs     none\nrerun: survivors · 1 killed\nstill survived\n  x\n"), "precheck tree a\nblobs     none")
   })
 
+  it("censusBeforeRerun_isEmpty_whenTheTextStartsWithARerunBlock", () => {
+    assert.equal(censusBeforeRerun("rerun: survivors · 1 killed\nstill survived\n  x\n"), "")
+  })
+
   it("censusBeforeRerun_keepsACensusWithoutARerun", () => {
     assert.equal(censusBeforeRerun("precheck tree a\nblobs     none\n"), "precheck tree a\nblobs     none")
   })
@@ -31,6 +36,10 @@ describe("openMutantLines", () => {
     const census = ["precheck tree a", "survived", "  a.ts:1  x  y  ran: t", "timeout", "  a.ts:2  x  y  test: t", "no test reaches", "  a.ts:3  x  y", "not run", "  a.ts:4  x  y", "consumers 0"].join("\n")
 
     assert.deepEqual(openMutantLines(census), ["  a.ts:1  x  y  ran: t", "  a.ts:3  x  y"])
+  })
+
+  it("openMutantLines_readsNothing_whenAnOpenSectionIsEmpty", () => {
+    assert.deepEqual(openMutantLines("survived\nbaseline not run\n  tests/a.test.ts"), [])
   })
 
   it("openMutantLines_endsASectionAtTheEndOfTheText", () => {

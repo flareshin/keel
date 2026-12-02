@@ -11,7 +11,7 @@ import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { basename, environmentValue, expandUser, joinPath, normalizePath } from "../lib/hookkit/paths.ts";
 import { editTarget, FieldTypeError, getField, isNonEmptyString, isRecord, jsonTypeName, textField } from "../lib/hookkit/fields.ts";
-import { partition, SPACE_CHARS, SPACE_CLASS, splitlines, testCaseFolded, trimSpace, truncate, WORD_BOUNDARY } from "../lib/hookkit/text.ts";
+import { arraysEqual, partition, SPACE_CHARS, SPACE_CLASS, splitlines, testCaseFolded, trimSpace, truncate, WORD_BOUNDARY } from "../lib/hookkit/text.ts";
 import { compareCodePoints } from "../../measure/lib/measurekit/json.ts";
 import { PROCEDURAL_KIND, WOULD_DENY } from "../../measure/lib/measurekit/fireslog.ts";
 import { observedRuleIds } from "../../measure/lib/measurekit/ledger.ts";
@@ -93,7 +93,6 @@ const STAGING_SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "stage"]);
 const PLAIN_CALL_TEXT_RE = /^(?:[A-Za-z0-9 \t\n'"_.,:;=@%+\-\/]|&&)*$/;
 const INERT_HEREDOC_SUBSTITUTION_START_RE = /\$\(cat <<'([^'\n]*)'\n/gu;
 const INERT_HEREDOC_SUBSTITUTION_SHOWN = "heredoc";
-const PROCESS_SUBSTITUTION_RE = /[<>]\(/u;
 const SHELL_QUOTING_CHAR_RE = /['"`\\]/u;
 const LEADING_HOME_CD_RE = /^cd ~(?=[\/ \t])/;
 const HOME_OPERAND = "~";
@@ -683,7 +682,7 @@ function skipsHooks(subcommand: string, args: readonly string[]): boolean {
 function checkGitOrPr(
   step: Step, call: readonly Step[], index: number, callHeredocs: readonly string[], plainCallText: boolean,
 ): Violation[] {
-  const heredocSubstitutionsInert = runsOnlyInertHeredocSubstitutions(step, call);
+  const heredocSubstitutionsInert = shownHeredocSubstitutionsAreParsedOnes(step, call);
   if (step.name === "gh") return checkPrText(ghSubcommandArgv(step.argv), step, callHeredocs, heredocSubstitutionsInert);
   const argv = step.argv;
   const position = gitSubcommandIndex(argv);
@@ -1249,31 +1248,21 @@ function withLfLineEnds(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
 
-function runsOnlyInertHeredocSubstitutions(step: Step, call: readonly Step[]): boolean {
+function shownHeredocSubstitutionsAreParsedOnes(step: Step, call: readonly Step[]): boolean {
   const command = step.command;
-  const words = [...command.argv, ...command.assignments.map(([, value]) => value), ...command.redirects.map((redirect) => redirect.target)];
-  const shownBodies: string[] = [];
-  for (const word of words) {
-    const { remainder, bodies } = splitInertHeredocSubstitutions(word);
-    if (UNREAD_WORD_RE.test(remainder) || PROCESS_SUBSTITUTION_RE.test(remainder)) return false;
-    shownBodies.push(...bodies);
-  }
-  const substituted = call.filter((other) => other.command.parent === command);
-  if (!substituted.every(isPlainCatOfOneHeredoc)) return false;
-  const parsedBodies = substituted.map((cat) => cat.heredocs[0] ?? "");
-  return sameStrings(shownBodies, parsedBodies);
+  return command.argv.every((word, index) => {
+    const shownBodies = splitInertHeredocSubstitutions(word).bodies;
+    if (shownBodies.length === 0) return true;
+    const substituted = call.filter((other) => other.command.parent === command && other.command.parentArgvIndex === index);
+    const parsedBodies = substituted.map((cat) => cat.heredocs[0] ?? "");
+    return substituted.every(isPlainCatOfOneHeredoc) && arraysEqual([...shownBodies].sort(), parsedBodies.sort());
+  });
 }
 
 function isPlainCatOfOneHeredoc(step: Step): boolean {
   const command = step.command;
   return command.argv.length === 1 && command.argv[0] === "cat" && command.heredocs.length === 1 && hereStrings(command).length === 0
     && command.redirects.length === 0 && command.assignments.length === 0 && !command.pipesToNext && !command.andsToNext;
-}
-
-function sameStrings(left: readonly string[], right: readonly string[]): boolean {
-  if (left.length !== right.length) return false;
-  const sortedRight = [...right].sort();
-  return [...left].sort().every((value, index) => value === sortedRight[index]);
 }
 
 function splitInertHeredocSubstitutions(text: string): { remainder: string; bodies: string[] } {

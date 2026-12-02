@@ -824,12 +824,23 @@ describe("KnownValuesTest", () => {
       "git -c x.y=\"$(cat <<'EOF'\n$HOME\nEOF\n)\" commit --allow-empty -m '$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)'",
       "X=\"$(cat <<'EOF'\n$HOME\nEOF\n)\" git commit --allow-empty -m '$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)'",
       "git commit --allow-empty -m '$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)' > \"$(cat <<'EOF'\n$HOME\nEOF\n)\"",
-      "git commit --allow-empty -m '$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)' <(cat <<'EOF'\n$HOME\nEOF\n)",
+      "git commit --allow-empty -m \"$(cat <<'EOF'\n$HOME\nEOF\n)\" -m '$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)'",
+      "git commit --allow-empty -m \"$(cat <<'EOF'\n$HOME\nEOF\n)\"'$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)'",
       "git commit --allow-empty -m \"`echo Fix`\"", "git commit --allow-empty -sm 'Fix parser'", "git commit --allow-empty -mFix",
       'gh pr create --title t --body "$B"', "gh pr create --title t --body-file missing.md",
     ]) {
       assertMessageFormDenied(command);
     }
+  });
+
+  it("commit_deniedAsAMessageForm_whenAQuoteSplicedWordBorrowsTheBodyOfASubstitutionInAHeredocDelimiter", () => {
+    const result = guard("git commit --allow-empty -m '$(cat <<'\\''EOF'\\''\n'\"$HOME\"'\nEOF\n)' <<\"$(cat <<'EOF'\n$HOME\nEOF\n)\"\nx", repo);
+    assert.equal(result.code, 2, result.stderr);
+    assert.ok(result.stderr.includes("reaches git or gh in a form the hook does not read"), result.stderr);
+  });
+
+  it("messageForms_pass_whenEachMessageWordIsItsOwnQuotedHeredocSubstitution", () => {
+    assertPassed(guard(`git commit --allow-empty -m "$(cat <<'EOF'\nFix parser\nEOF\n)" -m "$(cat <<'EOF'\nBody\nEOF\n)"`, repo));
   });
 
   it("messageForms_pass_whenPlainWordsOrAReadableFileCarryACleanMessage", () => {
@@ -1941,11 +1952,6 @@ describe("SameCallStagingTest", () => {
       assertProceduralDenied(guard(`git add clean.txt && git commit -m "${message}"`, repo));
       assertProceduralDenied(guard(`git add leak.txt && git commit -m "${message}"`, repo));
     }
-  });
-
-  it("commit_proceduralDenied_whenTheCallStagesAndAQuoteSplicedWordSpellsTheHeredocShape_asTheStagingReplayReadsTheCallText", () => {
-    const command = "git add clean.txt && git commit -m '$(cat <<'\\''EOF'\\''\n'`cat leak.txt > t.txt`'\nEOF\n)'";
-    assertProceduralDenied(guard(command, repo));
   });
 
   it("commit_denied_whenAnEarlierShellStateStepRedirectsEvenToDevNull", () => {

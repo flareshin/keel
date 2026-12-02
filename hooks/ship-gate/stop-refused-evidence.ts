@@ -1,8 +1,9 @@
-import { readJsonl } from "../../measure/lib/measurekit/datafiles.ts";
+import { readFileSync } from "node:fs";
 import { firesLogName } from "../../measure/lib/measurekit/fireslog.ts";
 import { dataDir } from "../lib/hookkit/env.ts";
 import { describeError } from "../lib/hookkit/errors.ts";
-import { getField } from "../lib/hookkit/fields.ts";
+import { getField, isRecord } from "../lib/hookkit/fields.ts";
+import { isSystemError } from "../lib/hookkit/files.ts";
 import { FireLog } from "../lib/hookkit/fires.ts";
 import { joinPath } from "../lib/hookkit/paths.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
@@ -47,11 +48,29 @@ function latestOwnerPromptMs(transcript: string): number | null {
 
 function refusedReviewWritesSince(session: string, sinceMs: number): string[] {
   const path = joinPath(dataDir(), "logs", firesLogName(session, dataDir()));
-  return readJsonl(path).records.flatMap((fire) => {
-    if (!isRefusedReviewWrite(fire, session)) return [];
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if (isSystemError(error) && error.code === "ENOENT") return [];
+    throw error;
+  }
+  return text.split("\n").flatMap((line) => {
+    const fire = parsedFire(line);
+    if (fire === null || !isRefusedReviewWrite(fire, session)) return [];
     const firedMs = Date.parse(String(getField(fire, "ts")));
     return firedMs >= sinceMs ? [String(getField(fire, "detail"))] : [];
   });
+}
+
+function parsedFire(line: string): Record<string, unknown> | null {
+  if (line.trim() === "") return null;
+  try {
+    const value: unknown = JSON.parse(line);
+    return isRecord(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 function isRefusedReviewWrite(fire: Record<string, unknown>, session: string): boolean {

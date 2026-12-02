@@ -78,6 +78,16 @@ describe('PrepareTest', () => {
     assert.equal('precheck_survivors' in delta, false);
   });
 
+  test('prepareCli_keepsTheTargetWithoutSurvivors_whenThePrecheckHasNoTreeHeader', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('lib/a.ts', 'export const a = 1\n');
+
+    const target = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }], { precheck: 'not a precheck' }).diff_outputs[0]);
+
+    assert.equal(target.repo_root, repo.path);
+    assert.equal('precheck_survivors' in target, false);
+  });
+
   test('prepareCli_givesANullPrecheckRequirement_whenGitFailsWhileReadingIt', (t) => {
     const { box, repo, base } = setUp(t);
     repo.write('tests/a.test.ts', 'export {}\n');

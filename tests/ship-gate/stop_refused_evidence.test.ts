@@ -59,6 +59,63 @@ describe('StopRefusedEvidenceTest', () => {
     assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
   });
 
+  test('stop_logsOneShipGateBlock_whenItBlocksForRefusedWrites', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [fire('2026-12-01T10:05:00Z', REFUSAL)]);
+    blockReason(stop(sandbox, [ownerPrompt()]));
+    const blocks = sandbox.fires('K1', 'block').filter((line) => line.hook === 'ship-gate');
+    assert.equal(blocks.length, 1, JSON.stringify(blocks));
+    assert.equal(blocks[0].session, SESSION);
+    assert.equal(blocks[0].detail, '1 refused review evidence write(s) this turn');
+  });
+
+  test('stop_stillBlocks_whenOnlyNonOwnerEntriesFollowTheRefusal', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [fire('2026-12-01T10:05:00Z', REFUSAL)]);
+    const later = '2026-12-01T10:10:00.000Z';
+    const reason = blockReason(stop(sandbox, [
+      ownerPrompt(),
+      { ...ownerPrompt(later), isSidechain: true },
+      { ...ownerPrompt(later), origin: { kind: 'task-notification' } },
+      { type: 'user', timestamp: later, message: { role: 'user', content: 'tool result' } },
+      { type: 'user', timestamp: later, origin: 'human', message: { role: 'user', content: 'tool result' } },
+      { type: 'assistant', timestamp: later, origin: { kind: 'human' }, message: { role: 'assistant', content: 'done' } },
+    ]));
+    assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
+  });
+
+  test('stop_isSilentAndSaysSo_whenTheFiresLogCannotBeRead', (t) => {
+    const sandbox = sandboxFor(t);
+    mkdirSync(join(sandbox.data, 'logs', 'keel-fires.jsonl'), { recursive: true });
+    const run = stop(sandbox, [ownerPrompt()]);
+    assertSilent(run);
+    assert.ok(run.stderr.includes('refused review evidence at Stop not judged'), run.stderr);
+  });
+
+  test('stop_blocks_whenTheRefusalHasTheOwnersPromptTimestamp', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [fire(PROMPT_TS, REFUSAL)]);
+    blockReason(stop(sandbox, [ownerPrompt()]));
+  });
+
+  test('stop_isSilent_whenTheOwnersPromptTimestampIsNotAString', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [fire('2026-12-01T10:05:00Z', REFUSAL)]);
+    assertSilent(stop(sandbox, [ownerPrompt(2026 as unknown as string)]));
+  });
+
+  test('stop_isSilent_whenTheRefusalTextIsNotAReportGateWarn', (t) => {
+    const sandbox = sandboxFor(t);
+    writeFires(sandbox, [
+      fire('2026-12-01T10:05:00Z', REFUSAL, { outcome: 'record' }),
+      fire('2026-12-01T10:05:00Z', REFUSAL, { hook: 'ship-gate' }),
+      fire('2026-12-01T10:05:00Z', REFUSAL, { detail: 3 }),
+    ]);
+    const run = stop(sandbox, [ownerPrompt()]);
+    assertSilent(run);
+    assert.equal(run.stderr, '');
+  });
+
   test('stop_isSilent_whenTheRefusalCameBeforeTheOwnersLatestPrompt', (t) => {
     const sandbox = sandboxFor(t);
     writeFires(sandbox, [fire('2026-12-01T09:59:59Z', REFUSAL)]);

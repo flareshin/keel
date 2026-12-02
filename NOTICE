@@ -25,6 +25,11 @@ README.md "Acknowledgements" lists them with the files that adapt them.
    Copyright (c) 2025 Addy Osmani. MIT License, text below.
    Adapted, with changes, in skills/writing-readable-code/references/implementation.md.
 
+5. Gemini DemoLab (https://github.com/google-gemini/demolab, at 6a5e364)
+   Licensed under the Apache License, Version 2.0 (same text as LICENSE).
+   Adapted, with changes, in skills/authoring-agents/SKILL.md
+   (from skills/deep-research/SKILL.md).
+
 MIT License text that applies to works 2, 3 and 4, each under its own copyright line above:
 
 

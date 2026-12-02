@@ -5,7 +5,7 @@ description: Choosing the form for delegated work and writing a subagent definit
 
 # Authoring agents
 
-Delegated work fails in two places: the wrong form (a new agent where a brief would do, always-on text where a skill would do) and a brief that leaves the agent guessing. This skill picks the cheapest form that works and writes the definition and the brief so the agent can finish without the conversation it never saw. The form order and the "large input, small answer" test are adapted from Harness² (github.com/google-research/harness2 at 1cfe254, Apache-2.0, `harness2/core/prompts.py`). The split, fold and prune rules are adapted from Anthropic's "Building agents: When to fold subagents into your main agent loop" (claude.com/resources/articles, 2026-10-22).
+Delegated work fails in two places: the wrong form (a new agent where a brief would do, always-on text where a skill would do) and a brief that leaves the agent guessing. This skill picks the cheapest form that works and writes the definition and the brief so the agent can finish without the conversation it never saw. The form order and the "large input, small answer" test are adapted from Harness² (github.com/google-research/harness2 at 1cfe254, Apache-2.0, `harness2/core/prompts.py`). The split, fold and prune rules are adapted from Anthropic's "Building agents: When to fold subagents into your main agent loop" (claude.com/resources/articles, 2026-10-22). The research-brief Done-when items are adapted from Gemini DemoLab (github.com/google-gemini/demolab at 6a5e364, Apache-2.0, `skills/deep-research/SKILL.md` step 3).
 
 ## Pick the form
 
@@ -31,7 +31,7 @@ Fold an agent back into the main loop, as a skill for its procedure and a tool o
 An agent file is `agents/<name>.md` (keel-wide, linked through `settings/links.tsv`), `~/git/keel-overlay/agents/` (personal or company), or `.claude/agents/` in one repository.
 
 - **Frontmatter.** `name:` equals the file name; `description:` says when to dispatch it and when not, in one or two sentences; `tools:` lists only what the role needs (without it the agent inherits every tool, and keel's agent test requires it for keel agents); `effort:` or `model:` only when the role needs a pin. A reviewer or verifier leaves `model:` out so the model hook can raise it. The hook reads pins from `.claude/agents/<name>.md` in each directory from the dispatch's cwd up to its repository root (the closest wins), then `~/.claude/agents/<name>.md`; for a `keel:<name>` plugin agent from `agents/<name>.md` in the keel checkout the hook runs from, and for another plugin's `<plugin>:<name>` from `agents/<name>.md` under its install path in `installed_plugins.json`. It keeps a `model: haiku` pin only when `tools:` lists no Edit, MultiEdit, Write or NotebookEdit; it keeps any other pin as written, whatever tier it names. An agent it cannot find gets the hook's default model.
-- **Body.** Who it is, what it receives, what it returns and in what shape, and what it does not do. It never sees the main conversation, so state the working directory rule (absolute paths; cwd resets between Bash calls) and where its output goes.
+- **Body.** Who it is, what it receives, what it returns and in what shape, and what it does not do. A research agent's body also carries the two research items under Done when in Write the brief. It never sees the main conversation, so state the working directory rule (absolute paths; cwd resets between Bash calls) and where its output goes.
 - **Output.** A fixed first line or schema the caller can check (a `VERDICT`, a count, a JSON shape). A read-only role says it never edits.
 
 ## Write the brief
@@ -43,6 +43,7 @@ The brief is all the agent knows. Include:
 - **Already ruled out**: what you checked and what it showed, so the agent does not redo it.
 - **Scope**: what is in, what is out, and that it does not commit, push or widen the change unless told.
 - **Done when**: the check that proves it and the evidence to quote — a runner summary, an exit code, a count.
+  A research brief, or the body of a research agent definition, adds two items: each key number comes back as an exact quote or the raw output it was read from, with its source; and when the search or tool budget runs out, the agent stops and returns the verified findings so far, the gaps left, and the word `INCOMPLETE` on its first line. That reply is a reported stop, not a finished brief, so it does not count as done.
 - **Return shape**: the format and length of the reply. When the deliverable has a shape the agent must match (a report, a layout, a file format), point at a finished example to copy (or inline a short one when none exists), beside the checkable first line or schema, not in place of it.
 - **On failure**: one bounded fallback and a stop condition; a tool error is reported with its output, not retried blindly.
 

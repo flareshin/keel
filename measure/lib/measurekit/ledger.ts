@@ -8,6 +8,7 @@ import { InvalidUtf8Error, isFile, isSystemError } from "./files.ts"
 export const KEEL_SOURCE = "keel"
 export const OVERLAY_SOURCE = "overlay"
 export const EMPTY = "-"
+const SKILL_ENFORCEMENT = "skill:"
 
 const LAYERS = ["repo", "hook", "skill", "prose"]
 const TYPES = ["knowledge", "incentive", "floor"]
@@ -34,6 +35,10 @@ export const COLUMNS = [
 ] as const
 
 type RowCells = [string, string, string, string, string, string, string, string, string, string, string, string, string]
+
+export function enforcingSkill(enforcedAt: string): string | null {
+  return enforcedAt.startsWith(SKILL_ENFORCEMENT) ? enforcedAt.slice(SKILL_ENFORCEMENT.length) : null
+}
 
 export class StackNameError extends Error {}
 

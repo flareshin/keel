@@ -409,6 +409,12 @@ describe("ParseCommandsTest", () => {
                      [["cd", "/x"], ["git", "push"], ["echo", "a"], ["echo", "b"], ["tail", "-1"]]);
   });
 
+  it("parseCommands_recordsWhichArgvWordEachSubstitutionCameFrom", () => {
+    const commands = parseCommands('X="$(a)" git -c k="$(b)" commit -m "$(c)$(d)" <(e) > "$(f)" <<"$(g)"\nx\n$(g)');
+    const origins = commands.filter((command) => command.parent !== null).map((command) => [command.name, command.parentArgvIndex]);
+    assert.deepEqual(origins.sort(), [["a", null], ["b", 2], ["c", 5], ["d", 5], ["e", 6], ["f", null], ["g", null]]);
+  });
+
   it("parseCommands_marksOnlyTheCommandsEndedByAnd", () => {
     assert.deepEqual(parseCommands("a && b; c || d | e\nf & g && h").map((command) => command.andsToNext),
                      [true, false, false, false, false, false, true, false]);

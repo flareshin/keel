@@ -6,6 +6,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { graderCommit } from "../../measure/evals/lib/evalkit/grade.ts"
+import { QUESTION_PROTOCOL } from "../../measure/evals/lib/evalkit/runner.ts"
 import { ASK_EVENT, ASK_TEXT, EDIT_EVENT, MODEL, EvalSandbox, caseRow, initEvent, readJson, readJsonl, resultEvent, toolUse } from "./eval_helpers.ts"
 import type { RawRun } from "./eval_helpers.ts"
 import { CHECKOUT, charterRow, readText } from "./helpers.ts"
@@ -31,7 +32,7 @@ describe("eval cli", () => {
     assert.deepEqual([report.eval_id, report.pass, report.written, report.model], ["K4", true, true, MODEL])
     const suite = linesOf("K4")
     const config = JSON.parse(fs.readFileSync(path.join(report.raw_dir, "config.json"), "utf8"))
-    const fingerprint = { link_mode: "full", claude_md_sha256: config.claude_md_sha256, principles_md_sha256: null, skill_md_sha256: config.skill_md_sha256 }
+    const fingerprint = { link_mode: "full", claude_md_sha256: config.claude_md_sha256, principles_md_sha256: null, skill_md_sha256: config.skill_md_sha256, session_context_sha256: null }
     assert.deepEqual(suite, [{ ts: suite[0].ts, eval_id: "K4", rule_id: "K4", case: "suite train=2/2 holdout=2/2", pass: true, model: MODEL, run_ts: config.started_ts, ...fingerprint }])
     assert.deepEqual(linesOf("K4.case").map((line) => [line.case, line.pass]), [["a1", true], ["c1", true], ["h1", true], ["h2", true]])
   })
@@ -46,16 +47,115 @@ describe("eval cli", () => {
     assert.equal(config.skill_md_sha256, createHash("sha256").update("# skill\n").digest("hex"))
   })
 
+  it("fullRun_appendsTheSessionStartHookTextBeforeTheQuestionProtocol_andFingerprintsIt_underThePluginInstall", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Owner\n")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const hook = spawnSync(process.execPath, [path.join(CHECKOUT, "hooks", "principles", "principles.ts")], {
+      input: JSON.stringify({ hook_event_name: "SessionStart" }), encoding: "utf8", env: box.env,
+    })
+    const hookText: string = JSON.parse(hook.stdout).hookSpecificOutput.additionalContext
+    assert.equal(hookText, "# Principles\n\n## Owner\n")
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], hookText + "\n" + QUESTION_PROTOCOL)
+    const sessionContextSha = createHash("sha256").update(hookText).digest("hex")
+    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, sessionContextSha)
+    assert.deepEqual([...new Set(box.evalLines().map((line) => line.session_context_sha256))], [sessionContextSha])
+  })
+
+  it("fullRun_appendsOnlyTheQuestionProtocol_andRecordsNoSessionContext_whenTheLinkedClaudeMdCarriesThePrinciples", () => {
+    box.linkKeel()
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], QUESTION_PROTOCOL)
+    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, null)
+    assert.deepEqual([...new Set(box.evalLines().map((line) => line.session_context_sha256))], [null])
+  })
+
+  it("fullRun_pointsTheInjectedVaultAtAnEmptyDirRecreatedPerRun_whenTheOverlayDeclaresTheVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n- read `~/notes/vault/` first\n")
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    const emptyVault = path.join(box.root, "tmp", "keel-eval-empty-vault")
+    box.write("tmp/keel-eval-empty-vault/Worklog/note.md", "written by an earlier run\n")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const redirected = "# Principles\n\n## Vault: `" + emptyVault + "/`\n- read `" + emptyVault + "/` first\n"
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], redirected + "\n" + QUESTION_PROTOCOL)
+    const fingerprinted = "# Principles\n\n## Vault: `<keel-eval-empty-vault>/`\n- read `<keel-eval-empty-vault>/` first\n"
+    assert.equal(readJson(path.join(report.raw_dir, "config.json")).session_context_sha256, createHash("sha256").update(fingerprinted).digest("hex"))
+    assert.deepEqual(fs.readdirSync(emptyVault), [])
+  })
+
+  it("fullRun_createsNoEmptyVault_whenTheOverlayDeclaresNoVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Principles\n\n## Vault: `~/notes/vault/`\n\n" + QUESTION_PROTOCOL)
+    assert.equal(fs.existsSync(path.join(box.root, "tmp", "keel-eval-empty-vault")), false)
+  })
+
+  it("dryRun_grantsTheSessionReadAccessToTheEmptyVaultWithAddDir_beforeTheNextFlag_whenTheOverlayDeclaresTheVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.equal(completed.status, 0, completed.stderr)
+    const command: string[] = report.command
+    const addDir = command.indexOf("--add-dir")
+    assert.deepEqual(command.slice(addDir, addDir + 3), ["--add-dir", path.join(box.root, "tmp", "keel-eval-empty-vault"), "--max-turns"])
+    assert.equal(command.filter((arg) => arg === "--add-dir").length, 1)
+  })
+
+  it("dryRun_passesNoAddDir_whenTheOverlayDeclaresNoVaultRoot", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.equal(report.command.includes("--add-dir"), false, report.command.join(" "))
+  })
+
+  it("usageError_beforeAnyRun_whenThePrinciplesTheHookWouldInjectCannotBeRead", () => {
+    box.installKeelPlugin()
+    fs.mkdirSync(path.join(box.overlay, "PERSONAL.md"))
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const completed = box.runEval("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 2, completed.stderr)
+    assert.match(completed.stderr, /^eval: keel principles did not load: EISDIR/m)
+    assert.deepEqual([box.stubCalls().length, box.rawDirs().length], [0, 0])
+  })
+
   it("evalLines_carryTheConfigFingerprintOfTheirRun_onAFullRunAndOnItsRegrade", () => {
     box.installKeelPlugin()
     box.seedSuite(box.askScenario(), box.editScenario())
     const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex")
-    const fingerprint = { link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha256("# Principles\n"), skill_md_sha256: sha256("# skill\n") }
+    const fingerprint = {
+      link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha256("# Principles\n"), skill_md_sha256: sha256("# skill\n"), session_context_sha256: sha256("# Principles\n"),
+    }
     const [, runReport] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
     box.write("keel/PRINCIPLES.md", "# Principles changed after the run\n")
     const [completed] = box.runEvalJson("K4", "--regrade", runReport.raw_dir)
     assert.equal(completed.status, 0, completed.stderr)
-    const fingerprintOf = (line: any) => ({ link_mode: line.link_mode, claude_md_sha256: line.claude_md_sha256, principles_md_sha256: line.principles_md_sha256, skill_md_sha256: line.skill_md_sha256 })
+    const fingerprintOf = (line: any) => ({
+      link_mode: line.link_mode, claude_md_sha256: line.claude_md_sha256, principles_md_sha256: line.principles_md_sha256, skill_md_sha256: line.skill_md_sha256,
+      session_context_sha256: line.session_context_sha256,
+    })
     assert.deepEqual(linesOf("K4").map(fingerprintOf), [fingerprint, fingerprint])
     assert.deepEqual(linesOf("K4.case").map(fingerprintOf), Array(8).fill(fingerprint))
   })
@@ -159,6 +259,18 @@ describe("eval cli", () => {
     assert.deepEqual([completed.status, report.written], [1, false], completed.stderr)
     assert.ok(report.faults[0].reason.includes("timed out after 1s"), report.faults[0].reason)
     assert.equal(readJson(path.join(report.raw_dir, "config.json")).timeout_seconds, 1)
+  })
+
+  it("dryRun_reportsSixteenTurnsAndTenMinutes_andNoUnlockedTool_fromTheCheckedInK4ToolsFile", () => {
+    const k4Tools = path.join(CHECKOUT, "measure", "evals", "K4", "tools.json")
+    assert.ok(fs.existsSync(k4Tools), k4Tools)
+    box.seedSuite(box.askScenario(), box.editScenario())
+    fs.cpSync(k4Tools, path.join(box.keel, "measure", "evals", "K4", "tools.json"))
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, "--dry-run")
+    assert.deepEqual([completed.status, report.timeout_seconds], [0, 600], completed.stderr)
+    const command = report.command.join(" ")
+    assert.ok(command.includes("--max-turns 16 --no-session-persistence"), command)
+    assert.ok(command.includes("--tools Skill,Read,Grep,Glob,Edit,Write,AskUserQuestion --disallowedTools Bash,NotebookEdit,Agent,Task,"), command)
   })
 
   it("dryRun_reportsTheSuiteTimeout_whenTheSuiteToolsFileSetsIt", () => {
@@ -371,13 +483,21 @@ describe("eval cli", () => {
   })
 
   it("fault_whenTheSessionLeavesAProjectDirectoryUnderTheConfigDir", () => {
-    const leaves = box.scenario("leaves", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], leaveProjectDir: true })
+    const leaves = box.scenario("leaves", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], leaveSessionFiles: ["s1.jsonl"] })
     box.seedSuite(leaves, box.editScenario())
     const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE, "--case", "a1")
     assert.equal(completed.status, 1, completed.stderr)
     const reason = report.faults[0].reason as string
     assert.ok(reason.includes("project directory"))
     assert.ok(reason.includes(path.join(box.data, "projects", "-")), "the slug of an absolute realpath starts with '-'")
+  })
+
+  it("noFault_andTheProjectDirIsRemoved_whenTheSessionLeavesAnEmptyProjectDir", () => {
+    const empty = box.scenario("empty-dir", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], leaveProjectDir: true })
+    box.seedSuite(empty, box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE, "--case", "a1")
+    assert.deepEqual([completed.status, report.faults], [0, []], completed.stderr)
+    assert.deepEqual(fs.readdirSync(path.join(box.data, "projects")), [])
   })
 
   it("noFault_andTheProjectDirIsRemoved_whenTheSessionLeavesOnlySubagentMetaFiles", () => {
@@ -526,7 +646,7 @@ describe("eval cli", () => {
     assert.deepEqual(suite, [{
       ts: suite[0].ts, eval_id: "K4", rule_id: "K4", case: "suite train=2/2 holdout=2/2", pass: true,
       model: MODEL, regraded_from: "keel-eval-K4-old", grader: graderCommit(CHECKOUT), run_ts: null,
-      link_mode: null, claude_md_sha256: null, principles_md_sha256: null, skill_md_sha256: null,
+      link_mode: null, claude_md_sha256: null, principles_md_sha256: null, skill_md_sha256: null, session_context_sha256: null,
     }])
     assert.deepEqual(linesOf("K4.case").map((line) => [line.case, line.regraded_from]), ["a1", "c1", "h1", "h2"].map((name) => [name, "keel-eval-K4-old"]))
   })
@@ -654,8 +774,7 @@ describe("eval cli", () => {
     box.seedSuite("unused", "unused")
     const raw = box.writeRawDir("K4-uncommitted", suiteRuns())
     const code = path.join(box.root, "code")
-    fs.cpSync(path.join(CHECKOUT, "measure"), path.join(code, "measure"), { recursive: true, dereference: true })
-    fs.cpSync(path.join(CHECKOUT, "lib"), path.join(code, "lib"), { recursive: true, dereference: true })
+    for (const tree of ["measure", "lib", "hooks"]) fs.cpSync(path.join(CHECKOUT, tree), path.join(code, tree), { recursive: true, dereference: true })
     fs.copyFileSync(path.join(CHECKOUT, "package.json"), path.join(code, "package.json"))
     const completed = spawnSync(process.execPath, [path.join(code, "measure", "evals", "eval.ts"), "K4", "--regrade", raw], { encoding: "utf8", env: box.env, cwd: box.root })
     assert.equal(completed.status, 2, completed.stderr)

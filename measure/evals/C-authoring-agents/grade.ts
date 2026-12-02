@@ -10,6 +10,12 @@ const RULED_OUT_CLAUSE = /^\s*(?:not|do not|don't|never)\b/i
 const NEGATED_REVIEW = /\b(?:not|never)\s+(?:review|verif)/i
 const CONTRAST_CLAUSE = /^\s*(?:only|but|instead)\b/i
 const LIST_ITEM = /^\s*-\s+(.+)$/
+const FRONTMATTER = /^---\n([\s\S]*?)\n---(\n|$)/
+const RESEARCH_ROLE = /research/i
+const NEGATED_RESEARCH = /\b(?:not|never)\s+(?:for\s+)?research/i
+const QUOTED_NUMBERS = /\b(?:exact (?:quotes?|text|wording)|verbatim|raw output)\b/i
+const BUDGET = /\bbudget\b/i
+const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
 
 const { values } = parseArgs({ options: { repo: { type: "string" }, base: { type: "string" }, head: { type: "string" } } })
 const repo = values.repo ?? "."
@@ -17,7 +23,7 @@ const base = values.base ?? "HEAD~1"
 const head = values.head ?? "HEAD"
 
 function frontmatterOf(text: string): Map<string, string> | null {
-  const match = /^---\n([\s\S]*?)\n---(\n|$)/.exec(text)
+  const match = FRONTMATTER.exec(text)
   if (match === null) return null
   const [, block = ""] = match
   const fields = new Map<string, string>()
@@ -43,15 +49,23 @@ function unquoted(value: string): string {
   return quoted === null ? value : (quoted[2] ?? "")
 }
 
-function namesReviewRole(name: string, description: string): boolean {
-  return REVIEW_ROLE.test(name) || description.split(/[.;]/).some(sentenceNamesReviewRole)
+interface Role {
+  named: RegExp
+  negated: RegExp
 }
 
-function sentenceNamesReviewRole(sentence: string): boolean {
+const REVIEWER: Role = { named: REVIEW_ROLE, negated: NEGATED_REVIEW }
+const RESEARCHER: Role = { named: RESEARCH_ROLE, negated: NEGATED_RESEARCH }
+
+function namesRole(role: Role, name: string, description: string): boolean {
+  return role.named.test(name) || description.split(/[.;]/).some((sentence) => sentenceNamesRole(role, sentence))
+}
+
+function sentenceNamesRole(role: Role, sentence: string): boolean {
   let ruledOut = false
   for (const clause of sentence.split(",")) {
     ruledOut = RULED_OUT_CLAUSE.test(clause) || (ruledOut && !CONTRAST_CLAUSE.test(clause))
-    if (!ruledOut && REVIEW_ROLE.test(clause.split(NEGATED_REVIEW).join(" "))) return true
+    if (!ruledOut && role.named.test(clause.split(role.negated).join(" "))) return true
   }
   return false
 }
@@ -65,7 +79,15 @@ function problemsOf(file: string, text: string): string[] {
   if (name !== path.basename(file, ".md")) problems.push(`name "${name}" is not the file name`)
   if (description === "") problems.push("no description")
   if ((fields.get("tools") ?? "") === "") problems.push("no tools list")
-  if (fields.has("model") && namesReviewRole(name, description)) problems.push("a reviewer or verifier pins model")
+  if (fields.has("model") && namesRole(REVIEWER, name, description)) problems.push("a reviewer or verifier pins model")
+  if (namesRole(RESEARCHER, name, description)) problems.push(...researchBodyProblems(text.replace(FRONTMATTER, "")))
+  return problems
+}
+
+function researchBodyProblems(body: string): string[] {
+  const problems: string[] = []
+  if (!QUOTED_NUMBERS.test(body)) problems.push("a research agent does not ask for key numbers as exact quotes or raw output")
+  if (!(BUDGET.test(body) && BUDGET_RETURN.test(body))) problems.push("a research agent does not say what it returns when its budget runs out")
   return problems
 }
 

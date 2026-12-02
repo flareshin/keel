@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { afterEach, beforeEach, describe, it } from "node:test"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -242,6 +243,72 @@ describe("measure run", () => {
     box.fire("O-demo")
     const [, result] = box.runJson("run", ["O-demo"])
     assert.deepEqual([result.id, result.status], ["O-demo", "PASS"])
+  })
+
+  describe("evals metric on a skill-enforced row", () => {
+    const SKILL_FILE = "keel/skills/demo-skill/SKILL.md"
+    const PRINCIPLES_FILE = "keel/PRINCIPLES.md"
+    const sha = (content: string) => createHash("sha256").update(content).digest("hex")
+    const fingerprintOf = (skill: string, principles: string) =>
+      ({ link_mode: "plugin", claude_md_sha256: null, principles_md_sha256: sha(principles), skill_md_sha256: sha(skill), session_context_sha256: sha(principles) })
+
+    beforeEach(() => {
+      box.env["CLAUDE_CONFIG_DIR"] = box.data
+      box.write("data/state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
+      box.write("data/settings.json", JSON.stringify({ enabledPlugins: { "keel@keel": true } }))
+      box.write(PRINCIPLES_FILE, "# Principles\n")
+      givenKeelRows(ledgerRow("C-demo", { layer: "skill", enforced_at: "skill:demo-skill", metric: "evals:demo", grace_until: PAST }))
+    })
+
+    it("run_countsThePass_whenTheNewestLineMeasuredTheSkillAsItIsNow", () => {
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v2\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [0, 1, "PASS"], completed.stderr)
+    })
+
+    it("run_failsWithARerunHint_whenTheSkillChangedAfterTheNewestPass", () => {
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v1\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /skill_md_sha256/)
+      assert.match(result.error, /measure\/evals\/eval --model m demo/)
+    })
+
+    it("run_failsAsStale_whenThePrinciplesChangedAfterTheNewestPass", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Old principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.status], [1, "FAIL"])
+      assert.match(result.error, /principles_md_sha256/)
+    })
+
+    it("run_reportsGraceWithTheStaleReason_whenTheRowIsStillInGrace", () => {
+      givenKeelRows(ledgerRow("C-demo", { layer: "skill", enforced_at: "skill:demo-skill", metric: "evals:demo", grace_until: FUTURE }))
+      box.write(SKILL_FILE, "# skill v2\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill v1\n", "# Principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [0, 0, "GRACE"])
+      assert.match(result.error, /skill_md_sha256/)
+    })
+
+    it("run_failsAsStaleOnTheSessionContextAlone_whenTheNewestPassPredatesItsFingerprint", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      const { session_context_sha256: _, ...withoutSessionContext } = fingerprintOf("# skill\n", "# Principles\n")
+      givenEvalLine({ ts: NOW_TS, pass: true, ...withoutSessionContext })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /\(session_context_sha256 changed since\)/)
+    })
+
+    it("run_failsAsStale_whenTheNewestPassPredatesConfigFingerprints", () => {
+      box.write(SKILL_FILE, "# skill\n")
+      givenEvalLine({ ts: NOW_TS, pass: true })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [1, 0, "FAIL"])
+      assert.match(result.error, /skill_md_sha256/)
+    })
   })
 
   it("run_expandsTilde_whenDataAndOverlayDirsStartWithTilde", () => {

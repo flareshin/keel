@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -17,6 +18,11 @@ const STEP_WORDS = /\bthen\b|→|->|\b(?:next|finally)\b|(?:^|\s)\d+[.)]\s/gi;
 const EMPHATIC = /\b(?:MUST|NEVER|CRITICAL|IMPORTANT|ALWAYS|REQUIRED)\b/g;
 const CODE = /```[\s\S]*?```|`[^`\n]*`/g;
 const DESIGN = join(KEEL_HOME, "docs", "DESIGN.md");
+const README = join(KEEL_HOME, "README.md");
+const CHECKED_LAYOUT_ROWS = ["bin/", "lib/", "measure/", "skills/", "workflows/", "agents/", "docs/"];
+const LAYOUT_BLOCK = /^## Layout\n\n```\n([\s\S]*?)^```/m;
+const LAYOUT_COLUMN_GAP = /\s{2,}/;
+const ENTRY_NOTE = /\s*\(.*\)$/;
 const LEDGER_HEADER = "id\tscope\ttype\tstatement\tlayer\tenforced_at\twhy_not_stronger\tjustification\tincidents\tmetric\treview_by\tgrace_until\tstatus";
 const MANDATORY_IDS = ["K1", "K2", "K3", "K4", "K5", "risk", "F-irreversible", "F-secrets", "F-attribution", "F-force-push", "F-hookskip"];
 
@@ -52,6 +58,25 @@ function strictYamlProblems(text: string): string[] {
 function fencedBlockAfter(text: string, labelLine: string): string | null {
   const escaped = labelLine.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`^${escaped}\\n\`\`\`\\n([\\s\\S]*?)^\`\`\``, "m").exec(text)?.[1] ?? null;
+}
+
+function layoutListings(readme: string): Map<string, string[]> {
+  const block = LAYOUT_BLOCK.exec(readme)?.[1] ?? "";
+  const listings = new Map<string, string[]>();
+  for (const line of splitlines(block)) {
+    const [row = "", listing = ""] = line.split(LAYOUT_COLUMN_GAP);
+    listings.set(row, listing.split(", ").map((entry) => entry.replace(ENTRY_NOTE, "")));
+  }
+  return listings;
+}
+
+function trackedEntries(row: string): string[] {
+  const listed = spawnSync("git", ["-C", KEEL_HOME, "ls-files", "--", row], { encoding: "utf8" });
+  assert.equal(listed.status, 0, `git ls-files ${row} failed: ${listed.stderr}`);
+  const children = splitlines(listed.stdout).map((path) => path.slice(row.length).replace(/\/.*/, "/"));
+  const names = [...new Set(children)];
+  const launcherSources = names.filter((name) => name.endsWith(".ts") && names.includes(name.slice(0, -".ts".length)));
+  return names.filter((name) => !launcherSources.includes(name)).sort();
 }
 
 function stepWords(description: string): string[] {
@@ -273,5 +298,19 @@ describe("example data", () => {
 
   it("test_fencedBlockAfter_returnsNone_whenLabelHasNoFence", () => {
     assert.equal(fencedBlockAfter("`gated-repos.tsv`\nprose, not a fence\n", "`gated-repos.tsv`"), null);
+  });
+});
+
+describe("README layout", () => {
+  it("test_readmeLayout_listsExactlyTheTreeEntries_forEveryCheckedRow", () => {
+    const listings = layoutListings(read(README));
+    const listed = Object.fromEntries(CHECKED_LAYOUT_ROWS.map((row) => [row, [...(listings.get(row) ?? [])].sort()]));
+    const tree = Object.fromEntries(CHECKED_LAYOUT_ROWS.map((row) => [row, trackedEntries(row)]));
+    assert.deepEqual(listed, tree, "README.md Layout rows drifted from the tree");
+  });
+
+  it("test_layoutListings_dropsEntryNotesAndTheDescriptionColumn", () => {
+    const readme = "## Layout\n\n```\nbin/   keel, link  evidence CLI, link tool\ndocs/  DESIGN.md (binding spec), install.md\n```\n";
+    assert.deepEqual([...layoutListings(readme)], [["bin/", ["keel", "link"]], ["docs/", ["DESIGN.md", "install.md"]]]);
   });
 });

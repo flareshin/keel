@@ -4,13 +4,14 @@ import path from "node:path"
 import * as env from "./env.ts"
 import { readJsonl } from "./datafiles.ts"
 import { gitSucceeds } from "./gitutil.ts"
-import { EMPTY } from "./ledger.ts"
+import { EMPTY, enforcingSkill } from "./ledger.ts"
 import type { LedgerRow } from "./ledger.ts"
 import { expandHome, isDir, isExecutable, isFile, isSystemError } from "./files.ts"
 import { FIRES_LOG, isSyntheticSession, PROCEDURAL_KIND } from "./fireslog.ts"
 import { isJsonObject, parseJson } from "./json.ts"
 import type { JsonObject, JsonValue } from "./json.ts"
 import { runProcess, runProcessAsync } from "./subprocess.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint } from "../../evals/lib/evalkit/liveconfig.ts"
 import { TimeoutExpired } from "./timeout.ts"
 import type { RunResult } from "./subprocess.ts"
 
@@ -44,7 +45,7 @@ export type FinishedRunners = ReadonlyMap<string, RunResult | MetricError>
 
 export function evaluateMetric(row: LedgerRow, since: string, today: string, finished: FinishedRunners = new Map()): MetricResult {
   try {
-    const [count, items, extraKeys] = collectMetricItems(row.metric, since, finished)
+    const [count, items, extraKeys] = collectMetricItems(row.metric, since, finished, row.enforcedAt)
     const status = count > 0 ? PASS : row.isInGrace(today) ? GRACE : FAIL
     return { ...extraKeys, id: row.id, metric: row.metric, count, items, status }
   } catch (error) {
@@ -58,12 +59,12 @@ function splitMetric(metric: string): [kind: string, argument: string] {
   return colon < 0 ? [metric, ""] : [metric.slice(0, colon), metric.slice(colon + 1)]
 }
 
-export function collectMetricItems(metric: string, since: string, finished: FinishedRunners = new Map()): MetricItems {
+export function collectMetricItems(metric: string, since: string, finished: FinishedRunners = new Map(), enforcedAt: string = EMPTY): MetricItems {
   if (metric === EMPTY) throw new MetricError("row has no metric")
   const [kind, argument] = splitMetric(metric)
   switch (kind) {
     case "fires": return firesItems(argument, since)
-    case "evals": return evalItems(argument, since)
+    case "evals": return evalItems(argument, since, enforcedAt)
     case "run": return runnerItems(argument, since, finished)
     case "exists": return existenceItems(argument)
     default: throw new MetricError(`unknown metric kind ${JSON.stringify(kind)}`)
@@ -81,13 +82,24 @@ export function isCountedFire(record: JsonObject, since: string): boolean {
     && !isSyntheticSession(record["session"]) && isWithinWindow(record, since)
 }
 
-function evalItems(evalId: string, since: string): MetricItems {
+function evalItems(evalId: string, since: string, enforcedAt: string): MetricItems {
   const { records } = readJsonl(path.join(env.logsDir(), "keel-evals.jsonl"))
   const lines = records.filter((record) => record["eval_id"] === evalId)
   const inWindow = lines.filter((line) => isWithinWindow(line, since))
   const newest = inWindow.reduce<JsonObject | null>((latest, line) => latest === null || (line["ts"] as string) >= (latest["ts"] as string) ? line : latest, null)
   if (newest?.["pass"] !== true) return [0, []]
-  return "regraded_from" in newest && !isRegradeOfLatestRun(newest, lines, since) ? [0, []] : [1, [newest]]
+  if ("regraded_from" in newest && !isRegradeOfLatestRun(newest, lines, since)) return [0, []]
+  const skill = enforcingSkill(enforcedAt)
+  const stale = skill === null ? null : staleReason(evalId, newest, skill)
+  return stale === null ? [1, [newest]] : [0, [], { error: stale }]
+}
+
+function staleReason(evalId: string, newest: JsonObject, skill: string): string | null {
+  const current = configFingerprint(cliConfigDir(), env.keelHome(), skill)
+  const changed = CONFIG_FINGERPRINT_KEYS.filter((key) => newest[key] !== current[key])
+  if (changed.length === 0) return null
+  return `eval ${evalId}'s newest pass measured another config (${changed.join(", ")} changed since); `
+    + `rerun measure/evals/eval --model ${String(newest["model"])} ${evalId}`
 }
 
 function isRegradeOfLatestRun(regrade: JsonObject, lines: JsonObject[], since: string): boolean {

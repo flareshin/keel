@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { CALL_ADVISOR } from '../../hooks/ship-gate/stop-advisor.ts';
-import { DEFAULT_REGISTRY, Sandbox } from './helpers.ts';
+import { DEFAULT_REGISTRY, LOGIC_WITH_TEST, Sandbox } from './helpers.ts';
 import type { Run } from './helpers.ts';
 
 const PASS = 0;
@@ -117,6 +117,23 @@ describe('StopRefusedEvidenceTest', () => {
     ]));
     assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
     assert.ok(reason.includes(CALL_ADVISOR), reason);
+  });
+
+  test('stop_blocksWithTheRefusalAndTheUnreadyPushReminderInOneMessage_whenBothApply', (t) => {
+    const sandbox = sandboxFor(t);
+    const repo = sandbox.clone('acme', 'app');
+    repo.branch('feature');
+    repo.commit(LOGIC_WITH_TEST);
+    sandbox.review(repo);
+    writeFires(sandbox, [fire('2026-12-01T10:05:00Z', REFUSAL)]);
+    const transcript = sandbox.mainTranscript();
+    writeFileSync(transcript, JSON.stringify(ownerPrompt()) + '\n');
+    const reason = blockReason(sandbox.hook({
+      session_id: SESSION, transcript_path: transcript, cwd: repo.path, permission_mode: 'default',
+      hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'done',
+    }));
+    assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
+    assert.ok(reason.includes('no tests evidence'), reason);
   });
 
   test('stop_stillBlocks_whenAMalformedFiresLineComesBeforeTheRefusal', (t) => {

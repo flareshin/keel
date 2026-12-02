@@ -921,7 +921,7 @@
   "cli": [
    [
     0,
-    "{\"chains\":[{\"acked\":true,\"approved\":true,\"head_evidence_id\":\"review-20261023T065644Z-8e9a203e\",\"paths\":4,\"review_kind\":\"lens-review\",\"root_run_id\":\"rv-root-0001\",\"verdict\":\"PASS\"}],\"repo\":\"acme/app\",\"smoke\":[\"smoke-20261023T065644Z-953d1f55\"],\"tests\":[\"tests-20261023T065644Z-022d9ffa\"]}\n"
+    "{\"chains\":[{\"acked\":true,\"approved\":true,\"auto_merge\":false,\"head_evidence_id\":\"review-20261023T065644Z-8e9a203e\",\"paths\":4,\"review_kind\":\"lens-review\",\"root_run_id\":\"rv-root-0001\",\"verdict\":\"PASS\"}],\"repo\":\"acme/app\",\"smoke\":[\"smoke-20261023T065644Z-953d1f55\"],\"tests\":[\"tests-20261023T065644Z-022d9ffa\"]}\n"
    ],
    [
     0,

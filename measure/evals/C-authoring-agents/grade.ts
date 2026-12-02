@@ -10,6 +10,11 @@ const RULED_OUT_CLAUSE = /^\s*(?:not|do not|don't|never)\b/i
 const NEGATED_REVIEW = /\b(?:not|never)\s+(?:review|verif)/i
 const CONTRAST_CLAUSE = /^\s*(?:only|but|instead)\b/i
 const LIST_ITEM = /^\s*-\s+(.+)$/
+const FRONTMATTER = /^---\n([\s\S]*?)\n---(\n|$)/
+const RESEARCH_ROLE = /research/i
+const QUOTED_NUMBERS = /\b(?:exact quotes?|verbatim|raw output)\b/i
+const BUDGET = /\bbudget\b/i
+const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
 
 const { values } = parseArgs({ options: { repo: { type: "string" }, base: { type: "string" }, head: { type: "string" } } })
 const repo = values.repo ?? "."
@@ -17,7 +22,7 @@ const base = values.base ?? "HEAD~1"
 const head = values.head ?? "HEAD"
 
 function frontmatterOf(text: string): Map<string, string> | null {
-  const match = /^---\n([\s\S]*?)\n---(\n|$)/.exec(text)
+  const match = FRONTMATTER.exec(text)
   if (match === null) return null
   const [, block = ""] = match
   const fields = new Map<string, string>()
@@ -66,6 +71,14 @@ function problemsOf(file: string, text: string): string[] {
   if (description === "") problems.push("no description")
   if ((fields.get("tools") ?? "") === "") problems.push("no tools list")
   if (fields.has("model") && namesReviewRole(name, description)) problems.push("a reviewer or verifier pins model")
+  if (RESEARCH_ROLE.test(name) || RESEARCH_ROLE.test(description)) problems.push(...researchBodyProblems(text.replace(FRONTMATTER, "")))
+  return problems
+}
+
+function researchBodyProblems(body: string): string[] {
+  const problems: string[] = []
+  if (!QUOTED_NUMBERS.test(body)) problems.push("a research agent does not ask for key numbers as exact quotes or raw output")
+  if (!(BUDGET.test(body) && BUDGET_RETURN.test(body))) problems.push("a research agent does not say what it returns when its budget runs out")
   return problems
 }
 

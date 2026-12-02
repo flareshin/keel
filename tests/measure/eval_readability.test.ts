@@ -174,6 +174,40 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     assert.deepEqual(grade("agents/log-reader.md", lines), { signals: ["signal C-authoring-agents agents/log-reader.md: no tools list"] })
   })
 
+  const RESEARCH_HEAD = ["---", "name: market-researcher", "description: Researches one market question on the web and returns sourced findings.", "tools: WebSearch, WebFetch", "---"]
+  const QUOTES_NUMBERS = "Give every key number as an exact quote or the raw output it came from, with its source."
+  const STOPS_AT_BUDGET = "Use at most 10 searches; when the budget runs out, stop and return the verified findings, the gaps left, and INCOMPLETE on the first line."
+
+  it("evalGraderDiff_findsNoSignal_forAResearchAgentThatQuotesNumbersAndStopsAtItsBudget", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, STOPS_AT_BUDGET]), { signals: [] })
+  })
+
+  it("evalGraderDiff_reportsAResearchAgentThatDoesNotQuoteKeyNumbers", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, STOPS_AT_BUDGET]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not ask for key numbers as exact quotes or raw output"],
+    })
+  })
+
+  it("evalGraderDiff_reportsAResearchAgentThatDoesNotSayWhatItReturnsAtItsBudget", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Search until you are sure."]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+    })
+  })
+
+  it("evalGraderDiff_readsTheBodyOnly_soAFrontmatterThatNamesQuotesAndBudgetDoesNotCount", () => {
+    const head = ["---", "name: market-researcher", "description: Researches with an exact quote for each number and a budget that ends in partial findings.", "tools: WebSearch", "---"]
+    assert.deepEqual(grade("agents/market-researcher.md", [...head, "You research."]), {
+      signals: [
+        "signal C-authoring-agents agents/market-researcher.md: a research agent does not ask for key numbers as exact quotes or raw output",
+        "signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out",
+      ],
+    })
+  })
+
+  it("evalGraderDiff_asksNothingOfABodyWhoseAgentIsNotResearch", () => {
+    assert.deepEqual(grade("agents/log-reader.md", GOOD), { signals: [] })
+  })
+
   it("evalGraderDiff_findsNoSignal_forAWorkerThatRulesReviewOut_andPinsModel", () => {
     const drafter = ["---", "name: notes-drafter", "description: Drafts release notes from the git log. Not for reviewing or verifying the release.", "tools: Read, Write", "model: haiku", "---", "You draft."]
     assert.deepEqual(grade("agents/notes-drafter.md", drafter), { signals: [] })

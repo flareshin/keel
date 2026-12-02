@@ -117,6 +117,21 @@ describe("eval cli", () => {
     assert.deepEqual(fs.readdirSync(path.join(box.root, "tmp", "keel-eval-empty-vault", "Worklog")), ["note.md"])
   })
 
+  it("fullRun_removesItsEmptyVault_whenARunThrows", () => {
+    box.installKeelPlugin()
+    box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    fs.mkdirSync(path.join(box.root, "tmp"))
+    box.env["TMPDIR"] = path.join(box.root, "tmp")
+    const breaksTheRepo = box.scenario("breaks-repo", { events: [initEvent(), ASK_EVENT, resultEvent(ASK_TEXT)], writes: { ".git/HEAD": "not a ref\n" } })
+    box.seedSuite(breaksTheRepo, box.editScenario())
+    const completed = box.runEval("K4", "--model", MODEL, ...RUN_ONCE, "--case", "a1")
+    assert.notEqual(completed.status, 0, completed.stderr)
+    assert.ok(completed.stderr.includes("not a git repository"), completed.stderr)
+    assert.equal(box.stubCalls().length, 1)
+    assert.deepEqual(fs.readdirSync(path.join(box.root, "tmp")).filter((name) => name.startsWith("keel-eval-empty-vault")), [])
+  })
+
   it("fullRun_createsNoEmptyVault_whenTheOverlayDeclaresNoVaultRoot", () => {
     box.installKeelPlugin()
     box.write("overlay/PERSONAL.md", "## Vault: `~/notes/vault/`\n")

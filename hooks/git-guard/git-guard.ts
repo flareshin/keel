@@ -93,6 +93,8 @@ const STAGING_SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "stage"]);
 const PLAIN_CALL_TEXT_RE = /^(?:[A-Za-z0-9 \t\n'"_.,:;=@%+\-\/]|&&)*$/;
 const INERT_HEREDOC_SUBSTITUTION_START_RE = /\$\(cat <<'([^'\n]*)'\n/gu;
 const INERT_HEREDOC_SUBSTITUTION_SHOWN = "heredoc";
+const PROCESS_SUBSTITUTION_RE = /[<>]\(/u;
+const SHELL_QUOTING_CHAR_RE = /['"`\\]/u;
 const LEADING_HOME_CD_RE = /^cd ~(?=[\/ \t])/;
 const HOME_OPERAND = "~";
 const CD_OPTION_PREFIXES: readonly string[] = ["-", "+"];
@@ -681,25 +683,25 @@ function skipsHooks(subcommand: string, args: readonly string[]): boolean {
 function checkGitOrPr(
   step: Step, call: readonly Step[], index: number, callHeredocs: readonly string[], plainCallText: boolean,
 ): Violation[] {
-  const substitutedHeredocs = catHeredocsSubstitutedInto(step, call);
-  if (step.name === "gh") return checkPrText(ghSubcommandArgv(step.argv), step, callHeredocs, substitutedHeredocs);
+  const heredocSubstitutionsInert = runsOnlyInertHeredocSubstitutions(step, call);
+  if (step.name === "gh") return checkPrText(ghSubcommandArgv(step.argv), step, callHeredocs, heredocSubstitutionsInert);
   const argv = step.argv;
   const position = gitSubcommandIndex(argv);
   if (position === null) return [];
   const repoDirectory = gitDirectory(argv, step.directory, step.expansion);
   if (argv[position] === "commit") {
-    return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, substitutedHeredocs, plainCallText);
+    return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, heredocSubstitutionsInert, plainCallText);
   }
   if (argv[position] === "push") return checkPush(argv.slice(position + 1), repoDirectory, pushConfigView(argv.slice(1, position), step));
   return [];
 }
 
 function checkPrText(
-  ghArgv: readonly string[], step: Step, callHeredocs: readonly string[], substitutedHeredocs: readonly string[],
+  ghArgv: readonly string[], step: Step, callHeredocs: readonly string[], heredocSubstitutionsInert: boolean,
 ): Violation[] {
   const args = prTextArgs(ghArgv);
   if (args === null) return [];
-  const message = readMessage(prMessageSource(args, substitutedHeredocs), step, step.directory);
+  const message = readMessage(prMessageSource(args, heredocSubstitutionsInert), step, step.directory);
   const text = [...callHeredocs, ...message.texts].join("\n");
   const violations = [...commandTextSecretViolations(PR_TEXT_SHOWN, text), ...unreadMessageViolations(message)];
   if (!testCaseFolded(ATTRIBUTION_RE, text)) return violations;
@@ -711,10 +713,10 @@ function checkPrText(
 
 function checkCommit(
   args: readonly string[], step: Step, repoDirectory: string, earlierSteps: readonly Step[], callHeredocs: readonly string[],
-  substitutedHeredocs: readonly string[], plainCallText: boolean,
+  heredocSubstitutionsInert: boolean, plainCallText: boolean,
 ): Violation[] {
   const violations: Violation[] = [];
-  const message = readMessage(commitMessageSource(args, substitutedHeredocs), step, repoDirectory);
+  const message = readMessage(commitMessageSource(args, heredocSubstitutionsInert), step, repoDirectory);
   const text = [...callHeredocs, ...message.texts].join("\n");
   if (testCaseFolded(ATTRIBUTION_RE, text)) {
     violations.push({ ruleId: F_ATTRIBUTION, text: "AI-tool attribution in the commit message; remove it." });
@@ -1200,11 +1202,11 @@ function namesMessageFile(command: string): boolean {
 function messageSourceOf(argv: readonly string[]): MessageSource | null {
   if (basename(argv[0] ?? "") === "gh") {
     const args = prTextArgs(ghSubcommandArgv(argv));
-    return args === null ? null : prMessageSource(args, []);
+    return args === null ? null : prMessageSource(args, false);
   }
   const position = gitSubcommandIndex(argv);
   if (position === null || argv[position] !== "commit") return null;
-  return commitMessageSource(argv.slice(position + 1), []);
+  return commitMessageSource(argv.slice(position + 1), false);
 }
 
 function commandSpellings(command: string): string {
@@ -1247,10 +1249,19 @@ function withLfLineEnds(text: string): string {
   return text.replace(/\r\n?/g, "\n");
 }
 
-function catHeredocsSubstitutedInto(step: Step, call: readonly Step[]): string[] {
-  const substituted = call.filter((other) => other.command.parent === step.command);
-  if (!substituted.every(isPlainCatOfOneHeredoc)) return [];
-  return substituted.map((cat) => cat.heredocs[0] ?? "");
+function runsOnlyInertHeredocSubstitutions(step: Step, call: readonly Step[]): boolean {
+  const command = step.command;
+  const words = [...command.argv, ...command.assignments.map(([, value]) => value), ...command.redirects.map((redirect) => redirect.target)];
+  const shownBodies: string[] = [];
+  for (const word of words) {
+    const { remainder, bodies } = splitInertHeredocSubstitutions(word);
+    if (UNREAD_WORD_RE.test(remainder) || PROCESS_SUBSTITUTION_RE.test(remainder)) return false;
+    shownBodies.push(...bodies);
+  }
+  const substituted = call.filter((other) => other.command.parent === command);
+  if (!substituted.every(isPlainCatOfOneHeredoc)) return false;
+  const parsedBodies = substituted.map((cat) => cat.heredocs[0] ?? "");
+  return sameStrings(shownBodies, parsedBodies);
 }
 
 function isPlainCatOfOneHeredoc(step: Step): boolean {
@@ -1259,21 +1270,27 @@ function isPlainCatOfOneHeredoc(step: Step): boolean {
     && command.redirects.length === 0 && command.assignments.length === 0 && !command.pipesToNext && !command.andsToNext;
 }
 
-function withoutInertHeredocSubstitutions(text: string, unclaimedHeredocs: string[]): string {
-  let result = "";
+function sameStrings(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  const sortedRight = [...right].sort();
+  return [...left].sort().every((value, index) => value === sortedRight[index]);
+}
+
+function splitInertHeredocSubstitutions(text: string): { remainder: string; bodies: string[] } {
+  let remainder = "";
+  const bodies: string[] = [];
   let cursor = 0;
   for (const match of text.matchAll(INERT_HEREDOC_SUBSTITUTION_START_RE)) {
     if (match.index < cursor) continue;
+    const delimiter = match[1] ?? "";
     const bodyStart = match.index + match[0].length;
-    const delimiterLineStart = inertHeredocDelimiterLineStart(text, bodyStart, match[1] ?? "");
+    const delimiterLineStart = inertHeredocDelimiterLineStart(text, bodyStart, delimiter);
     if (delimiterLineStart === null) continue;
-    const parsedHeredoc = unclaimedHeredocs.indexOf(text.slice(bodyStart, Math.max(bodyStart, delimiterLineStart - 1)));
-    if (parsedHeredoc < 0) continue;
-    unclaimedHeredocs.splice(parsedHeredoc, 1);
-    result += text.slice(cursor, match.index) + INERT_HEREDOC_SUBSTITUTION_SHOWN;
-    cursor = delimiterLineStart + (match[1] ?? "").length + "\n)".length;
+    bodies.push(text.slice(bodyStart, Math.max(bodyStart, delimiterLineStart - 1)));
+    remainder += text.slice(cursor, match.index) + INERT_HEREDOC_SUBSTITUTION_SHOWN;
+    cursor = delimiterLineStart + delimiter.length + "\n)".length;
   }
-  return result + text.slice(cursor);
+  return { remainder: remainder + text.slice(cursor), bodies };
 }
 
 function inertHeredocDelimiterLineStart(text: string, bodyStart: number, delimiter: string): number | null {
@@ -1281,18 +1298,17 @@ function inertHeredocDelimiterLineStart(text: string, bodyStart: number, delimit
   for (let lineEnd = text.indexOf("\n", lineStart); lineEnd >= 0; lineEnd = text.indexOf("\n", lineStart)) {
     const line = text.slice(lineStart, lineEnd);
     if (line === delimiter) return text[lineEnd + 1] === ")" ? lineStart : null;
-    if (line.includes(")") || line.startsWith(delimiter)) return null;
+    if (line.includes(")") || SHELL_QUOTING_CHAR_RE.test(line) || line.startsWith(delimiter)) return null;
     lineStart = lineEnd + 1;
   }
   return null;
 }
 
-function isReadWord(word: string, unclaimedHeredocs: string[]): boolean {
-  return !UNREAD_WORD_RE.test(withoutInertHeredocSubstitutions(word, unclaimedHeredocs));
+function isReadWord(word: string, heredocSubstitutionsInert: boolean): boolean {
+  return !UNREAD_WORD_RE.test(heredocSubstitutionsInert ? splitInertHeredocSubstitutions(word).remainder : word);
 }
 
-function commitMessageSource(args: readonly string[], substitutedHeredocs: readonly string[]): MessageSource {
-  const unclaimedHeredocs = [...substitutedHeredocs];
+function commitMessageSource(args: readonly string[], heredocSubstitutionsInert: boolean): MessageSource {
   const source: MessageSource = { words: [], files: [], plain: true };
   let index = 0;
   while (index < args.length && args[index] !== "--") {
@@ -1300,21 +1316,21 @@ function commitMessageSource(args: readonly string[], substitutedHeredocs: reado
     const option = arg.startsWith("-") && arg !== STDIN_PATH ? readCommitOption(arg) : noCommitOption();
     const value = valueFollows(option) ? args[index + 1] : option.attachedValue;
     if (abbreviatesMessageOption(arg)) source.plain = false;
-    if (value !== undefined && value !== null) addCommitMessageValue(source, arg, option.valueName, value, unclaimedHeredocs);
+    if (value !== undefined && value !== null) addCommitMessageValue(source, arg, option.valueName, value, heredocSubstitutionsInert);
     index += valueFollows(option) ? 2 : 1;
   }
   return source;
 }
 
 function addCommitMessageValue(
-  source: MessageSource, arg: string, optionName: string | null, value: string, unclaimedHeredocs: string[],
+  source: MessageSource, arg: string, optionName: string | null, value: string, heredocSubstitutionsInert: boolean,
 ): void {
   if (optionName === null) return;
   if (COMMIT_MESSAGE_OPTIONS.has(optionName)) source.words.push(value);
   else if (COMMIT_FILE_OPTIONS.has(optionName)) source.files.push(value);
   else return;
   const spelledPlainly = arg === optionName || arg.startsWith("--");
-  if (!spelledPlainly || !isReadWord(value, unclaimedHeredocs)) source.plain = false;
+  if (!spelledPlainly || !isReadWord(value, heredocSubstitutionsInert)) source.plain = false;
 }
 
 function abbreviatesMessageOption(arg: string): boolean {
@@ -1331,9 +1347,8 @@ function prTextArgs(ghArgv: readonly string[]): string[] | null {
   return ghArgv.slice(3);
 }
 
-function prMessageSource(args: readonly string[], substitutedHeredocs: readonly string[]): MessageSource {
-  const unclaimedHeredocs = [...substitutedHeredocs];
-  const source: MessageSource = { words: [...args], files: [], plain: args.every((arg) => isReadWord(arg, unclaimedHeredocs)) };
+function prMessageSource(args: readonly string[], heredocSubstitutionsInert: boolean): MessageSource {
+  const source: MessageSource = { words: [...args], files: [], plain: args.every((arg) => isReadWord(arg, heredocSubstitutionsInert)) };
   for (const [index, arg] of args.entries()) {
     if (PR_BODY_FILE_OPTIONS.has(arg) && index + 1 < args.length) source.files.push(args[index + 1] ?? "");
     else if (arg.startsWith(PR_BODY_FILE_LONG_OPTION + "=")) source.files.push(partition(arg, "=")[2]);

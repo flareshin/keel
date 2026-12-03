@@ -18,7 +18,9 @@ export function review(request: JsonObject): JsonObject {
   if (!Array.isArray(diffs) || diffs.length === 0) throw new writers.Usage('review prepare needs a nonempty diffs list');
   const precheck = typeof request['precheck'] === 'string' ? request['precheck'] : null;
   const precheckTree = precheck === null ? null : precheckTreeOf(precheck);
-  const prepared = diffs.map(prepareTarget).map((target) => precheckTree ? withPrecheckBinding(target, precheckTree) : target);
+  const reviewTargets = diffs.map(prepareTarget);
+  if (request['priorFindings'] !== undefined) refuseFixDeltaAfterPass(request['rootRunId'], diffs, reviewTargets);
+  const prepared = reviewTargets.map((target) => precheckTree ? withPrecheckBinding(target, precheckTree) : target);
   const isOneRepoRoot = prepared.length === 1 && !diffs[0]['since'];
   const requirable = request['precheck'] === undefined && isOneRepoRoot;
   const decidable = precheck !== null && isOneRepoRoot;
@@ -32,6 +34,16 @@ export function review(request: JsonObject): JsonObject {
     needs_fixes_rounds: countNeedsFixesRounds(request['rootRunId']),
     risk_class: reviewRiskClass(targets),
   };
+}
+
+function refuseFixDeltaAfterPass(rootRunId: unknown, diffs: JsonObject[], targets: JsonObject[]): void {
+  if (typeof rootRunId !== 'string') return;
+  for (const [i, target] of targets.entries()) {
+    const since = diffs[i]!['since'];
+    const repoKey = registry.originKey(target['repo_root']);
+    const sinceReview = since && repoKey ? writers.findSinceReview(repoKey, rootRunId, since) : null;
+    if (sinceReview) writers.checkFollowsNeedsFixes(sinceReview);
+  }
 }
 
 function withPrecheckBinding(target: JsonObject, precheckTree: string): JsonObject {

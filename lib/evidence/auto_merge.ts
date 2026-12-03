@@ -65,7 +65,7 @@ export function autoMerged(chain: Chain, repoKey: string, row: GatedRepo | null,
 function reachedTarget(evidence: store.Evidence, row: GatedRepo, repoRoot: string): boolean {
   const landed = evidence['head'];
   const target = evidence['target_ref'] ?? `origin/${row.integrationBase}`;
-  if (typeof landed !== 'string' || typeof target !== 'string') return false;
+  if (typeof landed !== 'string') return false;
   try {
     return gitcmd.isAncestor(repoRoot, landed, `refs/remotes/${target}`);
   } catch (error) {

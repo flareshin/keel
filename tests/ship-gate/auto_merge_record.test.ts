@@ -51,7 +51,7 @@ function reviewHeadId(sandbox: Sandbox): string {
   return readJson(sandbox.evidenceFiles('review').at(-1)!).evidence_id;
 }
 
-function writeRecordWithoutTargetRef(feature: Feature): void {
+function writeRecordWithoutTargetRef(feature: Feature, overrides: Record<string, unknown> = {}): void {
   const directory = join(feature.sandbox.data, 'state', 'keel', 'evidence', 'auto_merge', 'acme__app');
   mkdirSync(directory, { recursive: true });
   const record = {
@@ -59,7 +59,7 @@ function writeRecordWithoutTargetRef(feature: Feature): void {
     created_at: '2026-12-01T00:00:00Z', expires_at: '2099-12-31T00:00:00Z',
     repo: 'acme/app', head: feature.head, base: feature.head, promote: false,
     chains: [{ root_run_id: ROOT, review_evidence_id: reviewHeadId(feature.sandbox) }],
-    tests_evidence_id: null, source: 'ship-gate', session_id: 's1',
+    tests_evidence_id: null, source: 'ship-gate', session_id: 's1', ...overrides,
   };
   writeFileSync(join(directory, `${record.evidence_id}.json`), JSON.stringify(record));
 }
@@ -166,6 +166,34 @@ describe('AutoMergeRecordTest', () => {
     feature.repo.git('push', '-q', 'origin', 'HEAD:main');
     assert.deepEqual(autoMergeRecords(feature.sandbox).map((record) => record.target_ref).sort(), ['origin/main', 'origin/release']);
     assert.equal(showChain(feature).auto_merge, true);
+  });
+
+  test('evidenceShow_marksTheChainAutoMerged_whenTheLandingIsRebuiltOnANewHeadAfterARejectedPush', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    assert.equal(landOnMain(feature).rc, 0);
+    feature.repo.git('commit', '-q', '--amend', '-m', 'rebuilt');
+    const rebuilt = feature.repo.head();
+    assert.notEqual(rebuilt, feature.head);
+    assert.equal(landOnMain(feature).rc, 0);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
+    assert.deepEqual(autoMergeRecords(feature.sandbox).map((record) => record.head).sort(), [feature.head, rebuilt].sort());
+    assert.equal(showChain(feature).auto_merge, true);
+  });
+
+  test('evidenceShow_marksTheChainAutoMerged_whenADeltaReviewPassedBetweenTwoAllowedLandingsOfOneHead', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    assert.equal(landOnMain(feature).rc, 0);
+    feature.sandbox.review(feature.repo, { runId: 'rv-delta-0001', rootRunId: ROOT, since: feature.repo.tree(), head: feature.head });
+    assert.equal(landOnMain(feature).rc, 0);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
+    assert.equal(showChain(feature).auto_merge, true);
+  });
+
+  test('evidenceShow_reportsNoAutoMerge_forALandedRecordThatNamesNoChains', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    writeRecordWithoutTargetRef(feature, { chains: null });
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
+    assert.equal(showChain(feature).auto_merge, false);
   });
 
   test('evidenceShow_checksTheIntegrationBase_forARecordWithoutATargetRef', (t) => {

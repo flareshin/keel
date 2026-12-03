@@ -24,6 +24,33 @@ function preparedByCli(box: Sandbox, diffs: unknown[], request: Record<string, u
 }
 
 describe('PrepareTest', () => {
+  test('prepareCli_refusesPriorFindings_whenTheReviewAtSinceIsPass', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('lib/a.ts', 'export const a = 1\n');
+    const since = gitcmd.snapshotTree(repo.path)!;
+    box.review(repo, { runId: 'rv-root-0001', verdict: 'PASS' });
+    repo.write('lib/a.ts', 'export const a = 2\n');
+    const request = { diffs: [{ repo: repo.path, base, since }], lenses: [], rootRunId: 'rv-root-0001' };
+
+    const fixDelta = box.keel(['review', 'prepare'], { stdin: JSON.stringify({ ...request, priorFindings: ['a is wrong'] }) });
+    const plainDelta = box.keel(['review', 'prepare'], { stdin: JSON.stringify(request) });
+
+    assert.equal(fixDelta.rc, 3, fixDelta.stdout);
+    assert.ok(fixDelta.stderr.includes(`the review at since ${since} is PASS, not NEEDS_FIXES`), fixDelta.stderr);
+    assert.ok(fixDelta.stderr.includes('run a plain delta without priorFindings'), fixDelta.stderr);
+    assert.equal(plainDelta.rc, 0, plainDelta.stderr);
+  });
+
+  test('prepareCli_acceptsPriorFindings_whenTheReviewAtSinceIsNeedsFixes', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('lib/a.ts', 'export const a = 1\n');
+    const since = gitcmd.snapshotTree(repo.path)!;
+    box.review(repo, { runId: 'rv-root-0001', verdict: 'NEEDS_FIXES' });
+    repo.write('lib/a.ts', 'export const a = 2\n');
+
+    preparedByCli(box, [{ repo: repo.path, base, since }], { rootRunId: 'rv-root-0001', priorFindings: ['a is wrong'] });
+  });
+
   test('prepareCli_saysThePrecheckIsRequired_forASingleRootDiffOfThreeSourcesInARepoWithPrecheckTests', (t) => {
     const { box, repo, base } = setUp(t);
     repo.write('tests/a.test.ts', 'export {}\n');
@@ -76,6 +103,20 @@ describe('PrepareTest', () => {
     assert.deepEqual(open.precheck_survivors, { open: [`${survivor}  ran: tests/a.test.ts`], refused_dispositions: [] });
     assert.deepEqual(closed.precheck_survivors, { open: [], refused_dispositions: [] });
     assert.equal('precheck_survivors' in delta, false);
+  });
+
+  test('prepareCli_recordsThePrecheckTextItDecidedTheSurvivorsFrom_besideTheSurvivors', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('tests/a.test.ts', 'export {}\n');
+    for (const name of ['a', 'b', 'c']) repo.write(`lib/${name}.ts`, `export const ${name} = 1\n`);
+    const root = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }]).diff_outputs[0]);
+    const census = `precheck tree ${root.snapshot_tree}\nblobs     none\nsurvived\n  lib/a.ts:1:24  boundary  1 → 0  ran: tests/a.test.ts`;
+
+    const decided = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }], { precheck: census }).diff_outputs[0]);
+    const delta = JSON.parse(preparedByCli(box, [{ repo: repo.path, base, since: root.snapshot_tree }], { precheck: census }).diff_outputs[0]);
+
+    assert.equal(decided.survivors_precheck, census);
+    assert.equal('survivors_precheck' in delta, false);
   });
 
   test('prepareCli_keepsTheTargetWithoutSurvivors_whenThePrecheckHasNoTreeHeader', (t) => {

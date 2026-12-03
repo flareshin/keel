@@ -1012,6 +1012,8 @@ function precheckText({ tree = PRECHECK_TREE, blobs = `src/cart.ts ${SOURCE_BLOB
   return `precheck tree ${tree} · base origin/main · 2 paths (1 source, 1 test) · census (all candidates ran)\nblobs     ${blobs}\nmutants   candidates 4 · killed 3 · survived 1 · no test reaches 0 · invalid 0 · timeout 0 · 9s\nsurvived\n  cart.ts:7  boundary  < → <=   ran: cart.test.ts (2 pass)${tail}`
 }
 
+const PREPARED_FROM_ANOTHER_PRECHECK = 'args.prepared decided the survivors from a different precheck than args.precheck: run keel review prepare with this request, this precheck included, and pass its output as args.prepared'
+
 const NO_SURVIVORS = { open: [], refused_dispositions: [] }
 
 function boundPrepared(binding, survivors = NO_SURVIVORS) {
@@ -1030,8 +1032,16 @@ function rerunTail({ tree = REVIEWED_TREE, notRun = '' } = {}) {
   return `\nrerun: survivors · 1 killed · 0 survived · 0 no test reaches · 0 invalid · 0 timeout${notRun} · tree ${tree} · ran tests/b.test.ts`
 }
 
+function withSurvivorsDecidedFrom(prepared, precheck) {
+  const stamp = (line) => {
+    const target = JSON.parse(line)
+    return JSON.stringify('precheck_survivors' in target ? { ...target, survivors_precheck: precheck } : target)
+  }
+  return { ...prepared, diff_outputs: prepared.diff_outputs.map(stamp) }
+}
+
 async function runWithPrecheck(precheck, prepare) {
-  const rt = createRuntime({ respond: responder({ prepare }) })
+  const rt = createRuntime({ respond: responder({ prepare: prepare && withSurvivorsDecidedFrom(prepare, precheck) }) })
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheck })
   return { rt, result, target: rt.record.workflows[0]?.args.target }
 }
@@ -1184,7 +1194,7 @@ test('lensReview_refusesARootReviewBeforeAnyAudit_whenThePreparedTargetListsUndi
 
 test('lensReview_refusesACliPreparedRootReview_whenItsTargetListsAnUndisposedSurvivor', async () => {
   const rt = createRuntime({ respond: responder() })
-  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheck: precheckText(), prepared: boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [] }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheck: precheckText(), prepared: withSurvivorsDecidedFrom(boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [] }), precheckText()) })
   assert.equal(result.verdict, 'ERROR')
   assert.equal(result.error, `${SURVIVOR_REFUSAL}\n1 survived or no-test-reaches mutants are undisposed:\n  ${OPEN_SURVIVOR}`)
   assert.deepEqual(labels(rt), [])
@@ -1202,6 +1212,29 @@ test('lensReview_refusesABoundRootPrecheck_whoseTargetCarriesNoSurvivorDecision'
   const { result } = await runWithPrecheck(precheckText(), { diff_outputs: [JSON.stringify(undecided)], run_id_output: DERIVED_RUN_ID, lenses_output: '' })
   assert.equal(result.verdict, 'ERROR')
   assert.equal(result.error, 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed')
+})
+
+test('lensReview_refusesABoundRootPrecheck_whoseSurvivorsWereDecidedFromAnotherPrecheckText', async () => {
+  const disposed = `${precheckText()}\ndisposed: cart.ts:7  boundary  < → <= · accepted · the boundary is unreachable`
+  const decidedFromDisposed = withSurvivorsDecidedFrom(boundPrepared(binding()), disposed)
+  const { [`survivors_precheck`]: _, ...unstamped } = JSON.parse(decidedFromDisposed.diff_outputs[0])
+
+  for (const prepared of [decidedFromDisposed, { ...decidedFromDisposed, diff_outputs: [JSON.stringify(unstamped)] }]) {
+    const rt = createRuntime({ respond: responder() })
+    const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheck: precheckText(), prepared })
+    assert.equal(result.verdict, 'ERROR')
+    assert.equal(result.error, PREPARED_FROM_ANOTHER_PRECHECK)
+    assert.deepEqual(labels(rt), [])
+  }
+})
+
+test('lensReview_refusesARootReview_whosePreparedSurvivorsCameFromAPrecheckItWasNotGiven', async () => {
+  const prepared = withSurvivorsDecidedFrom(boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [] }), precheckText())
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, prepared })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'args.prepared decided the survivors from a precheck, but args.precheck is missing: pass the same precheck text as args.precheck')
+  assert.deepEqual(labels(rt), [])
 })
 
 test('lensReview_refusesABoundRootPrecheck_whoseSurvivorDecisionIsMalformed', async () => {

@@ -78,7 +78,9 @@ naming the reviewed tree nor named by a valid disposition line. A mutant the rer
 left not run, timed out or invalid is not killed. A disposition that names no census
 mutant, or has another kind or an empty reason, is refused too. The refusal lists
 each open mutant line and each refused disposition. `keel review prepare` decides
-this as `precheck_survivors`, so such a review needs `prepared`; a census `not run`
+this as `precheck_survivors` and records the precheck text it read as
+`survivors_precheck`, so such a review needs `prepared` made from the same text as
+its `precheck` argument, and is refused when the two differ or the argument is missing; a census `not run`
 line (the time budget ran out) is not refused and stays a reported line. A stale
 precheck is dropped as before, and a delta review reuses the root precheck without
 this check. Dispositions are author claims: the tests and contract lenses check each
@@ -216,10 +218,14 @@ A lens-review delta whose `since` review is NEEDS_FIXES must carry the flag, so
 a fix cannot skip its prior findings by running as a plain delta. The flag is per
 run and the check per repo, so a multi-repo delta whose repos' `since` reviews
 differ in verdict runs as two deltas under the same `rootRunId`, one per side.
-The refusal reaches the author only as a K1 warn in the fires log: the chain
-head stays at the parent, which `keel evidence check` shows. The check
-covers the precondition only: the `priorFindings` text is still the caller's,
-and new code that rides inside a real fix delta is judged at the high-only bar.
+`keel review prepare` refuses `priorFindings` after a review that is not
+NEEDS_FIXES before any audit runs; a lens-review call without `prepared` skips
+that check, and only `write-review` refuses it at the end. A `write-review`
+refusal is logged as a K1 warn in the fires log, and ship-gate at Stop then
+blocks the turn with it: the chain head stays at the parent, which
+`keel evidence check` shows. The check covers the precondition only: the
+`priorFindings` text is still the caller's, and new code that rides inside a
+real fix delta is judged at the high-only bar.
 
 A prior finding is resolved only when its defect is fixed. A fix that makes the
 finding stop applying by deleting, hiding, renaming or exempting the flagged

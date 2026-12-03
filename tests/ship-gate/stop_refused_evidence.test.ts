@@ -67,7 +67,7 @@ describe('StopRefusedEvidenceTest', () => {
     const blocks = sandbox.fires('K1', 'block').filter((line) => line.hook === 'ship-gate');
     assert.equal(blocks.length, 1, JSON.stringify(blocks));
     assert.equal(blocks[0].session, SESSION);
-    assert.equal(blocks[0].detail, '1 refused review evidence write(s) this turn');
+    assert.equal(blocks[0].detail, '1 unsaved review evidence write(s) this turn');
   });
 
   test('stop_stillBlocks_whenOnlyNonOwnerEntriesFollowTheRefusal', (t) => {
@@ -184,6 +184,19 @@ describe('StopRefusedEvidenceTest', () => {
     assertSilent(run);
     assert.equal(run.stderr, '');
   });
+
+  for (const detail of [
+    'keel evidence write-review did not run: TimeoutExpired',
+    "keel evidence write-review skipped: the hook's 25 s evidence deadline passed",
+    'KEEL-EVIDENCE line is not JSON',
+  ]) {
+    test(`stop_blocksWithTheCause_whenReportGateWarned: ${detail}`, (t) => {
+      const sandbox = sandboxFor(t);
+      writeFires(sandbox, [fire('2026-12-01T10:05:00Z', detail)]);
+      const reason = blockReason(stop(sandbox, [ownerPrompt()]));
+      assert.ok(reason.includes(detail), reason);
+    });
+  }
 
   test('stop_isSilent_whenTheRefusalCameBeforeTheOwnersLatestPrompt', (t) => {
     const sandbox = sandboxFor(t);

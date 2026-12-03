@@ -8,6 +8,7 @@ import { FireLog } from "../lib/hookkit/fires.ts";
 import { joinPath } from "../lib/hookkit/paths.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
+import { isUnsavedWriteDetail } from "../lib/hookkit/reviewwrite.ts";
 import { writeStderr } from "../lib/hookkit/stdio.ts";
 import { isOwnerPrompt, iterEntries } from "../lib/hookkit/transcript.ts";
 import type { Entry } from "../lib/hookkit/transcript.ts";
@@ -15,21 +16,20 @@ import type { Entry } from "../lib/hookkit/transcript.ts";
 const HOOK = "ship-gate";
 const RULE = "K1";
 const REVIEW_HOOK = "report-gate";
-const REFUSED_WRITE = "write-review exit ";
-export const RERUN_REFUSED_REVIEWS = "Report each of those reviews as not recorded, fix the cause the refusal names, rerun the review, and confirm its report-gate record line before calling it PASS.";
+export const RERUN_UNSAVED_REVIEWS = "Report each of those reviews as not recorded, fix the cause its line names, rerun the review, and confirm its report-gate record line before calling it PASS.";
 
-export function refusedEvidenceReminder(payload: Payload, session: string): string | null {
+export function unsavedEvidenceReminder(payload: Payload, session: string): string | null {
   const transcript = getField(payload, "transcript_path");
   if (typeof transcript !== "string") return null;
   try {
     const promptMs = latestOwnerPromptMs(transcript);
     if (promptMs === null) return null;
-    const refusals = refusedReviewWritesSince(session, promptMs);
-    if (refusals.length === 0) return null;
-    new FireLog(HOOK, session).append(RULE, "block", { detail: `${refusals.length} refused review evidence write(s) this turn` });
-    const bullets: protocol.Bullet[] = refusals.map((detail) => [RULE, detail]);
-    const summary = `report-gate refused ${refusals.length} review evidence write(s) since the owner's latest prompt, so those verdicts are not evidence`;
-    return protocol.formatMessage(HOOK, summary, bullets, RERUN_REFUSED_REVIEWS);
+    const unsaved = unsavedWritesSince(session, promptMs);
+    if (unsaved.length === 0) return null;
+    new FireLog(HOOK, session).append(RULE, "block", { detail: `${unsaved.length} unsaved review evidence write(s) this turn` });
+    const bullets: protocol.Bullet[] = unsaved.map((detail) => [RULE, detail]);
+    const summary = `report-gate did not save ${unsaved.length} review evidence write(s) since the owner's latest prompt, so those verdicts are not evidence`;
+    return protocol.formatMessage(HOOK, summary, bullets, RERUN_UNSAVED_REVIEWS);
   } catch (error) {
     writeStderr(`${HOOK}: refused review evidence at Stop not judged: ${describeError(error)}\n`);
     return null;
@@ -46,7 +46,7 @@ function latestOwnerPromptMs(transcript: string): number | null {
   return latest;
 }
 
-function refusedReviewWritesSince(session: string, sinceMs: number): string[] {
+function unsavedWritesSince(session: string, sinceMs: number): string[] {
   const path = joinPath(dataDir(), "logs", firesLogName(session, dataDir()));
   let text: string;
   try {
@@ -57,7 +57,7 @@ function refusedReviewWritesSince(session: string, sinceMs: number): string[] {
   }
   return text.split("\n").flatMap((line) => {
     const fire = parsedFire(line);
-    if (fire === null || !isRefusedReviewWrite(fire, session)) return [];
+    if (fire === null || !isUnsavedWrite(fire, session)) return [];
     const firedMs = Date.parse(String(getField(fire, "ts")));
     return firedMs >= sinceMs ? [String(getField(fire, "detail"))] : [];
   });
@@ -73,8 +73,8 @@ function parsedFire(line: string): Record<string, unknown> | null {
   }
 }
 
-function isRefusedReviewWrite(fire: Record<string, unknown>, session: string): boolean {
+function isUnsavedWrite(fire: Record<string, unknown>, session: string): boolean {
   const detail = getField(fire, "detail");
   return getField(fire, "session") === session && getField(fire, "hook") === REVIEW_HOOK && getField(fire, "outcome") === "warn"
-    && typeof detail === "string" && detail.startsWith(REFUSED_WRITE);
+    && typeof detail === "string" && isUnsavedWriteDetail(detail);
 }

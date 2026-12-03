@@ -12,6 +12,7 @@ import { compareCodePoints, MAX_JSON_DEPTH } from "../../measure/lib/measurekit/
 import { NonFiniteJsonNumber, parseFiniteJson, parseJson, parsePayload } from "../lib/hookkit/json.ts";
 import { AttributeError, describeError, errorName, pythonTypeName, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
 import { readStdin } from "../lib/hookkit/stdio.ts";
+import { EVIDENCE_NOT_JSON, WRITE_NOT_RUN, WRITE_REFUSED, WRITE_SKIPPED } from "../lib/hookkit/reviewwrite.ts";
 import { sleep } from "../lib/hookkit/sleep.ts";
 import { SPACE_CHARS, SPACE_CLASS, testCaseFolded, trimCharacters, trimSpace, WORD_BOUNDARY, WORD_CHARS } from "../lib/hookkit/text.ts";
 import { TimeoutExpired } from "../../measure/lib/measurekit/timeout.ts";
@@ -437,12 +438,12 @@ function sendToCli(evidenceLine: string, verdict: string, source: Record<string,
     request = dumpsAscii({ keel_evidence: parseFiniteJson(evidenceLine), verdict, source, report });
   } catch (error) {
     if (!(error instanceof ValueError)) throw error;
-    fires.append("K1", "warn", { detail: "KEEL-EVIDENCE line is not JSON" });
+    fires.append("K1", "warn", { detail: EVIDENCE_NOT_JSON });
     return;
   }
   const timeoutSeconds = cliTimeoutSeconds(process.uptime());
   if (timeoutSeconds === null) {
-    fires.append("K1", "warn", { detail: `keel evidence write-review skipped: the hook's ${EVIDENCE_DEADLINE_SECONDS} s evidence deadline passed` });
+    fires.append("K1", "warn", { detail: `${WRITE_SKIPPED}the hook's ${EVIDENCE_DEADLINE_SECONDS} s evidence deadline passed` });
     return;
   }
   let result: CompletedProcess;
@@ -450,11 +451,11 @@ function sendToCli(evidenceLine: string, verdict: string, source: Record<string,
     result = run([keelCli(), "evidence", "write-review"], timeoutSeconds, { input: request });
   } catch (error) {
     if (!(error instanceof OSError || error instanceof TimeoutExpired)) throw error;
-    fires.append("K1", "warn", { detail: `keel evidence write-review did not run: ${errorName(error)}` });
+    fires.append("K1", "warn", { detail: `${WRITE_NOT_RUN}${errorName(error)}` });
     return;
   }
   if (result.returncode !== 0) {
-    fires.append("K1", "warn", { detail: `write-review exit ${result.returncode}: ${trimSpace(result.stderr)}` });
+    fires.append("K1", "warn", { detail: `${WRITE_REFUSED}${result.returncode}: ${trimSpace(result.stderr)}` });
     return;
   }
   fires.append("K1", "record", { detail: `review evidence ${evidenceIdOf(result.stdout)}` });

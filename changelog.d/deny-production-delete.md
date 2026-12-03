@@ -1,1 +1,0 @@
-- ship-gate: deny a `git push` that deletes the registry's production branch (`:production`, `--delete production`, `-d … refs/heads/production`, or a delete mixed into another push). A delete-only push still passes for any other branch.

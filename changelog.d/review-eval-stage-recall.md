@@ -1,3 +1,0 @@
-### Added
-
-- `measure/evals/review-eval` reports recall per stage of each split: `raw` (every auditor finding), `verified` (findings the verifier did not refute or leave unverified) and `blocking` (the final report), plus `lost_at_verification` and `lost_at_report`, the defect runs whose bug a stage had found and the next stage dropped. The stderr summary prints one stages line per split, and `--regrade` reports the stages from saved records without calling claude. lens-review now returns its `refuted` findings beside `refutedCount`, so the raw stage is complete in new records; an older record measures `raw` only when nothing was refuted or a recorded finding hits, and counts the rest as `unmeasured_runs`.

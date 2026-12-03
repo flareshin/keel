@@ -1,1 +1,0 @@
-- Codex adapter: a git-hosting MCP write (a merge, a push or a ref move through a tool such as `mcp__github__merge_pull_request`) now reaches ship-gate, which denies it for a gated repo as it does in Claude Code. Rerun `codex/bin/link --write` so an existing install picks up the new hooks.json group.

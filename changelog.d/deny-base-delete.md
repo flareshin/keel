@@ -1,1 +1,0 @@
-- ship-gate: deny a `git push` that deletes a gated repo's integration base (`:main`, `--delete main`, `-d … refs/heads/main`, or a delete mixed into another push). A delete whose ref is resolved at run time (`:$B`) is now denied in every gated repo, since it may name the base; a delete under a literal `refs/tags/` passes.

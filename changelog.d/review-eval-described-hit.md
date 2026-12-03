@@ -1,3 +1,0 @@
-### Added
-
-- `measure/evals/review-eval` cases may give `must_mention`, keyword lists (every list must match, any keyword in a list is enough) that a finding has to mention for the run to count as a `described` hit: one `blocking` finding at the seeded line whose summary, evidence, proposal or repro names the bug, so a generic finding on that line (a missing test) no longer passes as finding it. Each split reports `described` beside the line-hit recall, with runs of cases without `must_mention` in `unmeasured_runs`, and the stderr summary prints one described line per split; `--regrade` reports it from saved records. The line hit, `recall` and the pass/fail outcome are unchanged.

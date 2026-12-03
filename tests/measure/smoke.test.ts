@@ -137,6 +137,14 @@ describe("ledger checks", () => {
     assertStatus("caps", "core", "PASS", "10/10")
   })
 
+  it("overlayCap_allowsSixteenActiveRows_andFailsOnSeventeen", () => {
+    const rows = Array.from({ length: 17 }, (_, number) => ledgerRow(`O-r${number}`, { scope: "overlay" }))
+    harness.box.writeLedger("overlay/ledger.tsv", rows.slice(0, 16))
+    assertStatus("caps", "overlay", "PASS", "16/16")
+    harness.box.writeLedger("overlay/ledger.tsv", rows)
+    assertStatus("caps", "overlay", "FAIL", "17/16")
+  })
+
   it("stacksCap_fails_whenSixStacksHaveRows", () => {
     keelRows(charterRow("K1"), ...Array.from({ length: 6 }, (_, number) => ledgerRow(`S-r${number}`, { scope: `stack:s${number}` })))
     assertStatus("caps", "stacks", "FAIL", "6/5")

@@ -308,6 +308,15 @@ describe("HandbackReviewEvidenceTest", () => {
     assert.ok(fires.some(([outcome, detail]) => outcome === "record" && detail === "review evidence review-20261011T090000Z-1a2b3c4d"));
   });
 
+  it("handback_warnsK1_whenTheWriteReviewAnswerNamesAScoreError", () => {
+    const answer = '{"evidence_id":"review-20261011T090000Z-1a2b3c4d","repo":"acme/app","paths":3,"score_error":"Error: ENOTDIR"}';
+    sandbox.env["KEEL_CLI"] = sandbox.stub("keel-answer", { stdout: answer });
+    assert.equal(handback(PASS_REPORT).code, 0);
+    const fires = sandbox.fires().map((fire) => [fire.outcome, fire.detail]);
+    assert.deepEqual(fires.filter(([outcome]) => outcome === "warn"), [["warn", "score log not written: Error: ENOTDIR"]]);
+    assert.ok(fires.some(([outcome, detail]) => outcome === "record" && detail === "review evidence review-20261011T090000Z-1a2b3c4d"));
+  });
+
   it("handback_firesNoWarn_whenTheWriteReviewAnswerLogsFindings", () => {
     const answer = '{"evidence_id":"review-20261011T090000Z-1a2b3c4d","repo":"acme/app","paths":3,"findings":2}';
     sandbox.env["KEEL_CLI"] = sandbox.stub("keel-answer", { stdout: answer });

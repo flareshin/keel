@@ -7,6 +7,8 @@ import {
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { blockingFindings } from '../../lib/evidence/findings.ts'
+import { reviewScore } from '../../lib/evidence/scores.ts'
+import { loadFormulas, parseReport, rescore } from '../../measure/lib/measurekit/review_scores.ts'
 import { SPACE_CHARS } from '../../hooks/lib/hookkit/text.ts'
 import { isBlankEitherWay } from '../../lib/evidence/text.ts'
 
@@ -865,7 +867,7 @@ test('lensReview_returnsError_whenReporterDropsTheMergeBlockingFindings', async 
   const rt = blockingRun((prompt) => reportBetweenMarkers(prompt).replace(/Merge-blocking \(1\):\n(?:.*\n){4}\n/, ''))
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   assert.equal(result.verdict, 'ERROR')
-  assert.match(result.error, /line 7 differs from the expected report: "Non-blocking: none"/)
+  assert.match(result.error, /line 10 differs from the expected report: "Non-blocking: none"/)
   assert.match(result.expectedReport, /Merge-blocking \(1\):\n- \[high\] contract\/c1/)
 })
 
@@ -1053,7 +1055,7 @@ test('lensReview_attachesThePrecheckAsAnAuthorCensus_whenItsNonTestBlobsMatchThe
   assert.ok(target.endsWith(`\nAuthor's precheck census (claims to check against the code, not evidence):\n${precheck}`), target)
   assert.deepEqual(result.precheck, { status: 'bound', tree: PRECHECK_TREE, reason: null, survivors: 'as-listed', rerunNotRun: 0 })
   assert.deepEqual(linesStartingWith(result.report, 'Precheck'), [`Precheck: bound to tree ${PRECHECK_TREE}`])
-  assert.equal(result.report.split('\n\n')[2], `Precheck: bound to tree ${PRECHECK_TREE}`)
+  assert.equal(result.report.split('\n\n')[3], `Precheck: bound to tree ${PRECHECK_TREE}`)
 })
 
 test('lensReview_bindsAnEmptyBlobsList_whenTheDiffChangesOnlyTestPaths', async () => {
@@ -1156,7 +1158,7 @@ test('lensReview_reportsTheUnsupportedReason_whenThePrepareStepSaysTheRepoHasNoT
   const { result } = await runWithPrecheck(undefined, requirementPrepared({ required: false, sources: 4, unsupported: reason }))
   assert.equal(result.verdict, 'PASS')
   assert.deepEqual(linesStartingWith(result.report, 'Precheck'), [`Precheck: unsupported: ${reason}`])
-  assert.equal(result.report.split('\n\n')[2], `Precheck: unsupported: ${reason}`)
+  assert.equal(result.report.split('\n\n')[3], `Precheck: unsupported: ${reason}`)
 })
 
 test('lensReview_asksThePrepareStepForTheRequirement_onlyForASingleRootDiffWithoutAPrecheck', async () => {
@@ -1463,4 +1465,151 @@ test('lensReview_writesInvisibleCharactersAsCodePoints_soTheReporterCanCopyTheRe
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   assert.equal(result.verdict, 'PASS')
   assert.match(result.report, /\n- contract: SPACE_CHARS holds U\+3000, U\+200A and U\+FEFFU\+0009after a tab\n/)
+})
+
+function scoreLine(report) {
+  return report.split('\n')[2]
+}
+
+test('lensReview_scoresTheNewCodeFullMarks_onTheLineAfterTheVerdict_whenTheRootReviewIsClean', async () => {
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(scoreLine(result.report), 'Score: 100/100 for the new code (high 0, medium 0, low 0; score v2, root review)')
+  assert.equal(result.report.split('\n')[3], 'Lens scores (high/medium/low): contract 100 (0/0/0), writing-readable-code 100 (0/0/0), rule-checks 100 (0/0/0)')
+  assert.deepEqual(result.score, {
+    version: 2, round: 'root', value: 100, high: 0, medium: 0, low: 0,
+    lenses: ['contract', 'writing-readable-code', 'rule-checks'].map((lens) => ({ lens, value: 100, high: 0, medium: 0, low: 0 })),
+  })
+})
+
+test('lensReview_takesElevenPerMediumAndOnePerLow_fromTheScore', async () => {
+  const audits = { contract: { findings: [finding('c1', 'medium'), finding('c2', 'low')] } }
+  const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' }, c2: { verdict: 'CONFIRMED', evidence: 'reran' } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.score.value, 88)
+  assert.equal(scoreLine(result.report), 'Score: 88/100 for the new code (high 0, medium 1, low 1; score v2, root review)')
+})
+
+test('lensReview_leavesPreExistingAndRefutedFindingsOutOfTheScore', async () => {
+  const audits = { contract: { findings: [{ ...finding('c1', 'high'), origin: 'pre-existing' }, finding('c2', 'low'), finding('c3', 'high')] } }
+  const verdicts = {
+    c1: { verdict: 'CONFIRMED', evidence: 'git show base:a.py has the same line', origin: 'pre-existing' },
+    c2: { verdict: 'CONFIRMED', evidence: 'reran' },
+    c3: { verdict: 'REFUTED', evidence: 'by design' },
+  }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.score.value, 99)
+})
+
+test('lensReview_floorsTheScoreAtZero_whenPenaltiesExceedTheMaximum', async () => {
+  const ids = ['c1', 'c2', 'c3', 'c4', 'c5']
+  const audits = { contract: { findings: ids.map((id) => finding(id, 'high')) } }
+  const verdicts = Object.fromEntries(ids.map((id) => [id, { verdict: 'CONFIRMED', evidence: 'reran' }]))
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.score.value, 0)
+  assert.equal(result.score.high, 5)
+})
+
+test('lensReview_givesNoScore_whenALensDidNotRun', async () => {
+  const rt = createRuntime({ respond: responder({ audits: { 'rule-checks': null } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.score.value, null)
+  assert.equal(scoreLine(result.report), 'Score: n/a (the review is incomplete; score v2, root review)')
+  assert.equal(result.report.split('\n')[3], 'Lens scores: n/a')
+  assert.equal(result.score.lenses, null)
+})
+
+test('lensReview_givesNoScore_whenABlockingFindingIsUnverified', async () => {
+  const audits = { contract: { findings: [finding('c1', 'high')] } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts: { c1: verifierCrash } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.score.value, null)
+})
+
+test('lensReview_labelsTheScoreADeltaReview_whenTheReviewFollowsARoot', async () => {
+  const [result] = await runDelta({ impact: 'low', priorFindings: ['a.py:3 drops the null check'] })
+  assert.equal(scoreLine(result.report), 'Score: 99/100 for the new code (high 0, medium 0, low 1; score v2, delta review)')
+})
+
+test('lensReview_scoresEachFiredLensOnlyByItsOwnNewFindings', async () => {
+  const audits = {
+    contract: { findings: [finding('c1', 'medium')] },
+    'writing-readable-code': { findings: [finding('r1', 'low'), finding('r2', 'low')] },
+  }
+  const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' }, r1: { verdict: 'CONFIRMED', evidence: 'reran' }, r2: { verdict: 'CONFIRMED', evidence: 'reran' } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.score.value, 87)
+  assert.equal(result.report.split('\n')[3], 'Lens scores (high/medium/low): contract 89 (0/1/0), writing-readable-code 98 (0/0/2), rule-checks 100 (0/0/0)')
+})
+
+test('lensReview_scoresWithTheNewestFormulaInReviewScoreJson_soARescoreOfItsReportMatches', async () => {
+  const audits = {
+    contract: { findings: [finding('c1', 'high'), finding('c2', 'medium'), { ...finding('c3', 'high'), origin: 'pre-existing' }] },
+    'writing-readable-code': { findings: [finding('r1', 'low')] },
+  }
+  const verdicts = {
+    c1: { verdict: 'CONFIRMED', evidence: 'reran' }, c2: { verdict: 'CONFIRMED', evidence: 'reran' },
+    c3: { verdict: 'CONFIRMED', evidence: 'git show base:a.py has the same line', origin: 'pre-existing' }, r1: { verdict: 'CONFIRMED', evidence: 'reran' },
+  }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  const formulas = loadFormulas(join(KEEL_HOME, 'workflows', 'review-score.json'))
+
+  const rescored = rescore(parseReport(result.report), formulas[formulas.length - 1])
+
+  assert.deepEqual(rescored, {
+    version: result.score.version,
+    value: result.score.value,
+    counts: { high: result.score.high, medium: result.score.medium, low: result.score.low },
+    lenses: result.score.lenses.map(({ lens, value, high, medium, low }) => ({ lens, value, high, medium, low })),
+  })
+  assert.deepEqual(rescored.counts, { high: 1, medium: 1, low: 1 })
+})
+
+function scoreBreakdown(report) {
+  return report.split('\n\n').find((block) => block.startsWith('Score breakdown'))
+}
+
+test('lensReview_explainsEachDeductionWorstFirst_underItsLens_inTheScoreBreakdown', async () => {
+  const audits = {
+    contract: { findings: [finding('c1', 'low'), finding('c2', 'medium'), { ...finding('c3', 'high'), origin: 'pre-existing' }, finding('c4', 'high')] },
+  }
+  const verdicts = {
+    c1: { verdict: 'CONFIRMED', evidence: 'reran' }, c2: { verdict: 'CONFIRMED', evidence: 'reran' },
+    c3: { verdict: 'CONFIRMED', evidence: 'git show base:a.py has the same line', origin: 'pre-existing' },
+    c4: { verdict: 'REFUTED', evidence: 'by design' },
+  }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(scoreBreakdown(result.report), [
+    'Score breakdown (100 minus 22 per high, 11 per medium, 1 per low finding in the new code):',
+    '- contract 88: 2 deduction(s)',
+    '  -11 contract/c2 [medium]: summary c2',
+    '  -1 contract/c1 [low]: summary c1',
+    '- writing-readable-code 100: nothing deducted',
+    '- rule-checks 100: nothing deducted',
+    'Not deducted: 1 pre-existing, 1 refuted',
+  ].join('\n'))
+})
+
+test('lensReview_givesNoBreakdown_whenTheReviewIsIncomplete', async () => {
+  const rt = createRuntime({ respond: responder({ audits: { 'rule-checks': null } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.match(scoreBreakdown(result.report), /^Score breakdown \([^)]*\): n\/a \(the review is incomplete\)$/)
+})
+
+test('reviewScore_readsBackTheScoreAndLensScores_thatTheWorkflowReportWrites', async () => {
+  const audits = { contract: { findings: [finding('c1', 'medium')] }, 'writing-readable-code': { findings: [finding('r1', 'low')] } }
+  const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' }, r1: { verdict: 'CONFIRMED', evidence: 'reran' } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.deepEqual(reviewScore(result.report), {
+    value: result.score.value, high: result.score.high, medium: result.score.medium, low: result.score.low,
+    version: result.score.version, round: result.score.round,
+    lenses: result.score.lenses.map(({ value, ...rest }) => ({ ...rest, score: value })),
+  })
 })

@@ -1,3 +1,0 @@
-### Changed
-
-- lens-review refuses a single-repo root review whose precheck leaves a survived or no-test-reaches mutant undisposed: neither killed in a `rerun: survivors` result naming the reviewed tree nor named by a disposition line `disposed: <mutant> · equivalent|unreachable|accepted · <reason>`. A mutant the rerun left not run is undisposed, and a disposition naming no census mutant is refused. `keel review prepare` lists them as `precheck_survivors`, so a root review with a precheck now needs `prepared`; before, the review ran and told the lenses to treat those mutants as open, which cost a review round. A census `not run` line (time budget) is still only reported. Dispositions reach the tests and contract lenses as author claims, not evidence.

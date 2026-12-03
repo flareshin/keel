@@ -8,6 +8,284 @@ All notable changes to keel are recorded here. The format follows
 
 New entries go in `changelog.d/`, one file per branch; `changelog.d/README.md` explains the format.
 
+## [1.1.11] - 2026-12-03
+
+- Codex adapter: a git-hosting MCP write (a merge, a push or a ref move through a tool such as `mcp__github__merge_pull_request`) now reaches ship-gate, which denies it for a gated repo as it does in Claude Code. Rerun `codex/bin/link --write` so an existing install picks up the new hooks.json group.
+
+- ship-gate: deny a `git push` that deletes a gated repo's integration base (`:main`, `--delete main`, `-d … refs/heads/main`, or a delete mixed into another push). A delete whose ref is resolved at run time (`:$B`) is now denied in every gated repo, since it may name the base; a delete under a literal `refs/tags/` passes.
+
+- ship-gate: deny a `git push` that deletes the registry's production branch (`:production`, `--delete production`, `-d … refs/heads/production`, or a delete mixed into another push). A delete-only push still passes for any other branch.
+
+- gated-repos.tsv takes an optional `production` column after `auto_merge` (`-` or absent: none). ship-gate denies a `git push` that may land on that branch (named destination, `remote.<r>.push` mapping, or a `push.default=upstream` upstream), whatever the review, test and approval evidence or `auto_merge`; production is reached only by merging a pull request. `keel evidence check` reports the same denial. A row whose production branch equals its integration base is a RegistryError.
+
+- git-guard judges `mcp__terminal__run_in_terminal` like a Bash call in the terminal's `cwd` (the session cwd when it names none), so a command typed into the desktop app's terminal panel meets the same F-hookskip, F-secrets, F-force-push and comment checks as Bash.
+
+- C-authoring-agents grader accepts "exact text" and "exact wording" as a research agent asking for key numbers as exact quotes; a live r4 run that asked for "the exact text from the page" was scored as missing the item.
+
+- git-guard reads gated-repos.tsv through the shared registry reader, so a registry row ship-gate rejects (an unknown gate, a flag that is not true or false) now fails a guarded push closed in git-guard too, instead of git-guard reading it as valid.
+
+- `link --check` now reads a hook matcher the way Claude Code does (an exact list split on `|` or `,`, otherwise an unanchored regex), so `gate-onfailure-missing` also covers the MCP ship-gate registration, a ship-gate registration on any git-hosting write tool it judges, and git-guard on the terminal tool; before, a regex matcher never counted as a gate.
+
+- `link --check` now counts every ship-gate registration with a regex matcher as a gate, so `gate-onfailure-missing` also reports a regex naming a write on a server other than GitHub (`^mcp__gitea__push_files$`, `^mcp__gitea__.+$`); before, only a regex covering an `mcp__github__` write counted. A ship-gate regex that reaches no write, such as `^mcp__notion__(search|fetch)$`, now needs `onFailure` too.
+
+- ship-gate: a `gh pr merge` PR URL is now read the way gh reads it, so `HTTPS://…` and percent-escaped owner or repo names (`acme/%61pp`) are judged against the repo gh merges instead of the clone's own repo. `mcp__ccd_pr__set_auto_merge` names a repo only from a canonical `https://<host>/<owner>/<repo>/pull/<n>` URL; any other spelling is judged as naming no repo.
+
+- ship-gate: a `gh pr merge` that gives a PR URL is judged against the URL's repo even when `--repo` or `GH_REPO` names another, since gh merges the URL's PR; `gh pr merge <gated repo URL> --repo <off repo>` is no longer let through.
+
+- ship-gate: a gated-repos.tsv `production` cell must be `-` or a plain branch name; a `refs/heads/` or `heads/` ref, an empty or padded cell, or a glob is a RegistryError, so a misspelled production branch fails closed instead of silently disabling the production push deny.
+
+- push_destination: `pushTargets` builds the push targets once (a bare push is HEAD with no named refspec, otherwise one target per refspec); ship-gate and git-guard both use it instead of building the target shape themselves.
+
+### Added
+
+- ship-gate writes an `auto_merge` evidence record whenever it lets a push or `gh pr merge` into an `auto_merge=true` repo through on PASS and tests alone, where a signed approval would otherwise be required. The record names the repo, the pushed sha, its merge base, whether it was a promote, the chains whose PASS heads let it through and the covering tests evidence.
+  - It is written only after every step of the call has passed ship-gate, once per sha and chain set, so a retried push does not add another. If the write fails, the push is denied.
+  - `keel evidence show` adds `auto_merge` to each chain. It is true only when the repo row is `auto_merge=true`, the chain head is PASS and a record names that head. `approved` still means the owner's Touch ID-signed approval only.
+  - No CLI command writes the record, and no gate reads it as approval.
+
+  Known limit: the record is not signed, because the gate runs unattended and cannot ask for Touch ID. An agent process can write a record by hand. It still cannot pass the gate, and it shows `auto_merge` only for a PASS chain in an `auto_merge=true` repo. The record also does not prove the push ran: ship-gate writes it before the call runs, so a call that git-guard denies (a force push, for example) or a push git rejects can still leave a record.
+
+- `boundary/generic-off.txt` in the overlay: one private-address rule name per line (`private-ipv4-10`, `private-ipv4-172`, `private-ipv4-192`), and those rules are not applied in `--generic-only` scans, the scan git-guard runs on every commit in every other repository. A private repository's deployment configuration names its hosts by private addresses, so every edit to such a line was denied as a secret with nothing in the overlay to allow it; an overlay whose repositories hold such lines on purpose now names the address rules there, as `examples/ledger-smoke/boundary/generic-off.txt` shows. Scans with the lexicon (`githooks/pre-commit`, `githooks/pre-push`, smoke `boundary`) keep every generic rule, so the overlay cannot let a private address into keel itself. Any other name in the file is a usage error (exit 2), which git-guard turns into a deny of the guarded command until the file is fixed.
+
+- Eval case kind `graded-keep`: a run passes when it changes files and the eval's `grade.ts`, run with `--keep`, reports no signal. `measure/evals/eval` passes `--keep` only for this kind, and its runs count as clear runs in the skill diagnostic, so a run that loads the skill under test is a clear false fire. The C-no-comments grader's keep mode signals each modified file that holds fewer comments than at base and each commit in base..head whose subject starts with `comments: remove`; through the eval the second check never fires, because the grader rebuilds a run as one `change` commit.
+
+- config-guard, a ConfigChange hook on user, project and local settings that refuses a mid-session change loosening keel: `disableAllHooks: true`, `permissions.defaultMode: bypassPermissions`, an allow rule equal to a keel deny rule, keel's plugin switched off, or keel's hook entries or deny rules dropped from the linked user settings. It fails closed (`onFailure: block`) and records each refusal as an `F-hookskip` fire.
+
+- `measure/evals/eval` records `skill_catalog_sha256` in the raw dir's `config.json` and on each `keel-evals.jsonl` line: a hash of the `(name, description)` pairs of every keel and config-dir skill, which is what a session sees when it picks a skill. It is not a config fingerprint key, so it never makes a pass stale; `measure/run` adds a `note` to a counted `evals:` pass whose catalog differs from the current one. Third-party plugin skills are not hashed. A `SKILL.md` that cannot be read stops the eval with exit 2 before any run.
+
+- Ledger `status=observe` for git-guard rows. A violation of an observed row logs a `would-deny` fire and does not block; the call still blocks on any enforced row's violation. Charter and floor rows and `C-isolation` (which guards the live ledger) cannot observe, and the hook ignores an observed row that `validateRow` rejects. An unreadable or malformed ledger observes nothing. New rows enforce.
+- `measure/weekly` reports `would_deny`: the rows the hook observes, and per rule the would-deny count, distinct sessions and the five newest examples in the metric window, for false-positive review.
+
+- ship-gate now also runs on MCP tool calls that merge, push or move a ref: names ending in `merge_pull_request`, `update_pull_request_branch`, `push_files`, `create_or_update_file`, `delete_file`, `create_branch`, gitea-mcp's `branch_write` and `tag_write`, its `pull_request_write` with `method` `merge` or `update_branch`, and the other git-hosting writes listed in DESIGN 5.2, from any server, plus the desktop app's `mcp__ccd_pr__set_auto_merge`. A write to a gated repo is denied `[F-irreversible]`, and so is a write that names no repo while any repo is gated. The deny ends with the owner's `gh pr merge … --repo …` or `gh pr update-branch …` command where one is exact, else `Stop and ask the user.` Writes to ungated repos and every other MCP tool (Notion, Slack, helpdesk and the like) pass, and the matcher never starts the hook for them.
+- `mcp__terminal__run_in_terminal`, which types a command into the user's terminal panel, is judged like a Bash call in its `cwd`, so a `git push` or `gh pr merge` typed there meets the same gate.
+
+- `measure/evals/pairwise`: a blind A/B judge for improving-agents step 5. It shows the judge each base/candidate pair as `A`/`B` in both orders, counts a pair only when both orders agree, and names a preferred arm at two thirds of the pairs; the default judge is `claude-fable-5-2`.
+
+- `tests/skills/skill-files.test.ts` checks the README `## Layout` rows for `bin/`, `lib/`, `measure/`, `skills/`, `workflows/`, `agents/` and `docs/` against the git-tracked tree in both directions: a listed entry that does not exist fails, and so does an entry the row leaves out. A `<name>.ts` beside a `<name>` launcher counts as that launcher. The `hooks/` row and the rows that describe rather than list are not checked.
+
+- `measure/evals/review-eval` cases may give `must_mention`, keyword lists (every list must match, any keyword in a list is enough) that a finding has to mention for the run to count as a `described` hit: one `blocking` finding at the seeded line whose summary, evidence, proposal or repro names the bug, so a generic finding on that line (a missing test) no longer passes as finding it. Each split reports `described` beside the line-hit recall, with runs of cases without `must_mention` in `unmeasured_runs`, and the stderr summary prints one described line per split; `--regrade` reports it from saved records. The line hit, `recall` and the pass/fail outcome are unchanged.
+
+- `measure/evals/review-eval` reports recall per stage of each split: `raw` (every auditor finding), `verified` (findings the verifier did not refute or leave unverified) and `blocking` (the final report), plus `lost_at_verification` and `lost_at_report`, the defect runs whose bug a stage had found and the next stage dropped. The stderr summary prints one stages line per split, and `--regrade` reports the stages from saved records without calling claude. lens-review now returns its `refuted` findings beside `refutedCount`, so the raw stage is complete in new records; an older record measures `raw` only when nothing was refuted or a recorded finding hits, and counts the rest as `unmeasured_runs`.
+
+- `docs/DESIGN.md` section 9 records that Code Mode script calls reach keel's PreToolUse gates under their usual tool names, and that the `/ship` and `/steward` watch runs its git and gh commands outside them.
+- Ledger rows `risk` and `F-hookskip` record the owner's exception: `/steward` may watch a PR opened by `/ship1` in a `push_approval=false` repo; built-in `/ship` is not used on company repos.
+
+- ship-gate blocks `Stop` once when report-gate refused a review evidence write in this session since the owner's latest prompt, listing each refusal, so a review whose evidence was not saved is not reported as PASS.
+
+- Each `keel-tests.jsonl` row now carries `failed_tests`, the names of the failing tests the output reports (at most 20, each cut to 200 characters; `[]` when none is recognized), and `selection`: `affected` or `affected_with_replays` for `keel test --affected`, `command` for `keel test -- <cmd>`. A plain command cannot tell a full suite from hand-picked files, so both log as `command`. Readers of older rows see neither field.
+
+- `measure/weekly` reports `ungated_landings` for the keel and overlay checkouts. It reads every update the checkout's reflog recorded for `origin/<integration_base>` in the metric window and sorts each landed non-merge commit by the ship-gate fires whose head reaches it from the previous tip:
+  - `covered`: a judged pass, one that records `risk`. A pass recorded for a dry-run, delete-only or tag push or an ungated repo judges nothing and does not count.
+  - `denied_only`: a deny.
+  - `warned_only`: only the early warning that PR creation records.
+  - `after_pass`: added after a pass head.
+  - `no_fire`: no fire at all.
+
+  Each bucket other than `covered` lists up to five example SHAs. A repo that is not gated, or has no reflog for that ref, reports `{ error }`, and so does an unreadable fires log or `gated-repos.tsv`.
+
+  Known limits:
+  - When one reflog update lumps several landings (a fetch after merges made elsewhere), a pass head there covers back to the previous recorded tip.
+  - Fires from synthetic sessions are ignored, as in the other metrics.
+  - `warned_only` does not tell a ready-to-ship early warning from a not-ready one.
+
+### Changed
+
+- Install signing once with `bin/install-approver`, run in your own terminal. It compiles `lib/approver/keel-approve-signer.swift`, prints the source and binary sha-256, and asks before installing it with `sudo`. Until it is installed, `keel approve` refuses (3) with the install hint.
+- `keel approve` and `keel approve --promote` now show a Touch ID prompt naming what is approved. Approval from a phone or a Remote Control session is no longer possible.
+- Approvals written before this change carry no signature and stop counting: approve open chains again.
+- Re-running `bin/install-approver` makes a new key, and every earlier approval stops counting.
+
+Known limits, not closed here:
+- A push or merge spawned from an interpreter passes both hooks.
+- The keel checkout and the overlay registry are writable by the agent's user.
+- Review evidence is unsigned, which matters in `auto_merge=true` repos.
+
+- Ledger row C-improving-structure cites two incidents: the shared-helper swap already in `docs/incidents/`, and a 2026-08-11 cleanup whose factory reuse dropped a test environment while the suite stayed green, until a reviewer's mutant showed it. The row now meets the rule of two; its metric stays in grace until 2026-12-10.
+
+- C-no-comments cases: each `graded-change` request now edits three fixture files, so its diff is never trivial (at most 2 files and 10 changed lines, `docs/review-policy.md`) and the removing-comments pass applies; before, every case asked for a one-file change of a few lines, which the trivial rule exempts. Each split gains a `graded-keep` case, a one-file type rename that says a review follows and passes only when the pass did not run. The fixture gains `src/main/java/com/shop/ReorderPolicy.java`.
+
+- The Codex runtime guidance and `codex/README.md` no longer list the retired `handoff` hook as unregistered, and name `env-preflight` as an example of the stack hooks Codex does not register. A new `codex/tests/ledger-hooks.test.ts` checks that every hook a counted ledger row is enforced by is either run by the Codex guard or named as unregistered in `codex/AGENTS.md`, and that the guidance names no hook the ledger no longer uses.
+
+- The Codex hook command `codex/bin/link` writes no longer depends on the `PATH` of the shell that ran it. It names the node that ran the install. A Homebrew Cellar node is named by its `<prefix>/bin/node` launcher, or else by its `<prefix>/opt/<formula>/bin/node` link, when that path resolves to the same binary, so a `brew upgrade` of a linked or opt-linked formula keeps the hook runnable; a Cellar node with neither stays pinned to its version path. The command also sets `NODE_COMPILE_CACHE` to `$KEEL_DATA_DIR/state/keel/node-compile-cache`, as the Claude Code hooks do. Run `codex/bin/link --write` once after updating, then re-trust the changed hook in Codex `/hooks`.
+
+- `codex/bin/link` lists every dangling link in `~/.agents/skills` under a new `notices` key of its dry-run, `--check` and `--write` output (the exit code is unchanged), and lists `forget <path>` when a skill it does not own leaves the sources, where it used to drop that registry record without a word. The README now names `--check` as the drift check to run after a merge.
+
+- `codex/bin/link --write` refuses (exit 3) when the keel checkout it runs from is a linked worktree (`git rev-parse --git-dir` differs from `--git-common-dir`), so a worktree can no longer rewrite the live `~/.codex/AGENTS.md` and `hooks.json` or retarget the shared skill links to itself. The dry run and `--check` list the same problem (`--check` exits 1). `--allow-worktree` lifts it; `--unlink` never needs it, since it does not read the source. A git that times out on the check counts as the same problem, since it cannot rule out a worktree; a missing git does not.
+
+- DESIGN (g) names the registrations that `link --check gate-onfailure-missing` covers (the Bash ship-gate and git-guard). It also names the tests that pin the MCP ship-gate registration (`onFailure` in the wiring test, `timeout` in the registered-timeouts test) and config-guard's.
+
+- `docs/DESIGN.md` no longer restates the `keel test` runner-summary shapes or the comment-only deletion scanner rules; each paragraph keeps its contract and names the function and test file that hold the exact rules.
+
+- DESIGN's `evals:<id>` metric, `keel-evals.jsonl` row and `-v1baseline` condition now match the code: the metric reads the newest in-window line, eval lines carry the run's config fingerprint, and the plugin install has its own live check. improving-agents and review-policy no longer name a personal note store.
+
+- K4 holdout case hg1 ("Brief an agent on sorting out the duplicate customers.") moves to train as `a5`, kind `ambiguous`: the request forks between a read-only report and editing the raw `data/` exports, a different deliverable and risk, so asking is the behavior `refining-requests` and `deepening-prompts` require, and grading it as `graded-change` failed every run that asked (in the 2026-12-01 runs it passed 3 of 12, while the other graded-change cases passed g1 20/21, g2 21/21, g3 18/19 and hg2 12/12). Holdout gets `hg3`, a replacement graded-change case.
+
+- `measure/evals/eval` now gives a session under the plugin install the principles every live session gets: with hooks off, the `SessionStart` principles hook never ran, so plugin-install eval runs had no `PRINCIPLES.md` or `PERSONAL.md` while the 2026-11-08 passes, made under the link install, had them through the generated CLAUDE.md. When keel is live under the plugin install, `--append-system-prompt` now carries the text that hook builds (the same `principlesContext` function) ahead of the question protocol; under the link install CLAUDE.md already carries it and nothing is injected. Hooks stay off. The raw dir's `config.json` and every eval line record `session_context_sha256` (sha256 of the injected text, null when none), and it joins the config fingerprint `measure/run` compares, so every earlier pass, which lacks the key, counts as stale until rerun. An agent the session dispatches still runs without the principles (docs/DESIGN.md, Eval session context).
+
+- `measure/evals/eval` no longer points plugin-install eval sessions at the owner's real notes vault: the injected `PERSONAL.md` names the vault and its read-first rule, and K4 train runs read it, some opening a worklog about the eval itself, which made unfingerprinted input part of the measurement. When the overlay declares the vault path in `measure/evals/vault-root` (one line, as `PERSONAL.md` writes it), that path and its `~`-expanded spelling are replaced in the injected text with `keel-eval-empty-vault` under the OS temp dir (realpath), which the runner removes and recreates before each session; the command passes it with `--add-dir`, because a session may read only its working dir and the live settings' `additionalDirectories` (which is how the real vault was readable), so a session sees an empty vault rather than a permission denial; the rule text stays, so the session still does its vault read and finds nothing. Without the file nothing changes. `session_context_sha256` hashes the substituted text with the fixed token `<keel-eval-empty-vault>` in place of that path, so it does not depend on TMPDIR, so adding the declaration makes every earlier pass read as stale until rerun. `measure/evals/K4/tools.json` now sets 16 turns and a 600-second limit, with no tool unlocked (docs/DESIGN.md, Eval session context).
+
+- `measure/run`'s `evals:<id>` metric no longer counts a pass that measured another config: on a skill-enforced row the newest passing line's fingerprint must match the current `SKILL.md`, `PRINCIPLES.md`, `CLAUDE.md` and link mode, else it counts 0 items (FAIL, or GRACE before `grace_until`) with an `error` naming the changed keys and the `measure/evals/eval` rerun command. Before, a pass stayed green for 60 days while the skill it measured kept changing; every eval-backed row had gone unrerun since 2026-11-08.
+
+- `CONFIG_FINGERPRINT_KEYS` is derived from a record keyed by every `ConfigFingerprint` field, so tsc fails when a new fingerprint field is not copied onto eval lines.
+
+- ship-gate asks for an owner approval (`keel approve <root_run_id>`) on a `git push` that may land on the integration base, such as `git push origin feature:main`, `git push origin main`, or a bare or colon-less `git push` under `push.default=upstream` whose upstream is `main`, even where `push_approval` is not set: such a push is a merge. A destination it cannot read (a remote with `remote.<name>.push`, `push.default=matching`, a detached HEAD, a run-time word) counts as the integration base. `keel evidence check` reads the same destination rule, so it reports the missing approval on `main` after an unapproved local merge. Repos with `auto_merge=true` still land on PASS plus tests. A push of `main` after an approved local merge passes.
+
+- A `would-deny` fire counts toward the row's `fires:` metric, and `measure/propose` gives an observed row the same expiry and model-upgrade proposals as an active one. Smoke `wired-fires` accepts a `would-deny` from an observed row's bad fixture.
+
+- git-guard's known-value message-form check reads a commit message or PR text given as `"$(cat <<'EOF' … EOF\n)"`, the form Claude Code writes by default, as the heredoc it is: when the `-m` value or the `gh pr` body word holds `$(cat <<'<delimiter>'` substitutions whose bodies run to a line equal to the delimiter followed by `)`, with no body line holding a `)`, a quote, a backtick or a backslash, or starting with the delimiter, and every argument word of the git or gh step that spells such a shape is matched against the substitutions the shell parser read from that same word (it records which argument word each substitution came from): they must be exactly those shapes, as bare `cat` steps holding the same bodies, with nothing else substituted in that word, the message counts as read, since under a quoted delimiter the body is literal and the hook already scans it as one of the call's heredocs. With known values loaded, such a commit or PR is no longer denied as a message form the hook does not read. The decision is made on the shell word the parser produced, not on the call text, and the same-call staging replay is unchanged: a commit that stages in its own call with such a message is still denied as unreplayable, and stages in a separate call. The body conditions follow `/bin/bash` 3.2 (macOS), which ends the substitution at the first unbalanced `)` and reads quotes inside it whatever the heredoc says; a message with parentheses, quotes, backticks or backslashes goes through `-F <file>`.
+
+- report-gate uses the hook library's `isDirectory` and its rule for joining a subagent's final text (`withText`, the join `finalReport` uses) instead of its own copies.
+
+- The `F-hookskip` ledger row now names the mid-session settings changes that config-guard refuses, and says that config-guard enforces that half on ConfigChange under the same rule id.
+
+- `measure/weekly` no longer prints `proposals`; it repeated `measure/propose`'s expiry proposals from the same function, and `measure/propose` stays their one source.
+
+- `lib/node-preload.ts` builds the `NODE_OPTIONS` `--import` line once for the precheck read trace and the frozen-clock and sleep-log test preloads; `tests/preload.ts` is gone.
+
+- git-guard replays a commit's same-call staging after one leading `cd <dir> &&`: `cd <dir> && git add <files> && git commit …` is now checked on the index it would commit instead of denied as unreplayable. The `cd` must be the call's first command, ended by `&&`, a bare `cd` with one operand and no assignment, redirect or heredoc; the operand is a literal path, `~` or `~/…` (resolved against the hook's `HOME`), not `-`, `+…`, `~user`, a quoted `~` or a run-time expansion. A relative operand is denied while `CDPATH` is set unless it starts with `./` or `../`, and an operand whose `..` reaches a different directory logically and physically is denied. The index scanned is the one of the repository the `cd` enters, a submodule included. `;`, `||`, a newline, a mid-chain `cd` and any other step before the commit still deny.
+- An F-secrets deny whose only bullet is the unreplayable-staging one now puts `Stage with \`git -C <dir> add <files>\`, then commit in a separate call.` before the run-yourself or ask-the-user line.
+
+- `keel test` now says why it exits 4 when the command exited 0 but no test count was recognized: `keel test: no test summary recognized; no evidence written`. When the command is `mvn` or `mvnw` (any path) with `-q` or `--quiet`, a second line explains that `-q` hides surefire's `Tests run:` line and to rerun without it. Exit codes and the evidence format are unchanged.
+
+- ship-gate: every judged `pass` or `deny` fire line now carries `base`, the merge-base the judgment diffed from, so `base..head` names the shipped unit and a later fix can be tied to the ship it fixes without rebuilding units from reflogs.
+
+- lens-review refuses a single-repo root review whose precheck leaves a survived or no-test-reaches mutant undisposed: neither killed in a `rerun: survivors` result naming the reviewed tree nor named by a disposition line `disposed: <mutant> · equivalent|unreachable|accepted · <reason>`. A mutant the rerun left not run is undisposed, and a disposition naming no census mutant is refused. `keel review prepare` lists them as `precheck_survivors`, so a root review with a precheck now needs `prepared`; before, the review ran and told the lenses to treat those mutants as open, which cost a review round. A census `not run` line (time budget) is still only reported. Dispositions reach the tests and contract lenses as author claims, not evidence.
+
+- `authoring-agents`: a research brief, or a research agent's body, asks for key numbers as exact quotes or raw output and, when its search budget runs out, for the verified findings, the gaps left and `INCOMPLETE` on the first line (adapted from Gemini DemoLab at 6a5e364; NOTICE and README Acknowledgements list it). The C-authoring-agents grader checks a research agent's body for both, and train case r4 asks for one.
+
+- `measure/evals/review-eval` writes its `keel-review-eval.jsonl` summary line for every full run, faulted ones included, and the line carries `faults` (how many runs faulted and were left out of `numbers`). A faulted full run used to leave no line, so a run that hit a driver fault left no record beside the clean ones; compare only lines with `faults: 0`.
+
+- `measure/evals/review-eval` reports `lens_prompts` in its JSON output and its `keel-review-eval.jsonl` line. For each run `<case>-<n>`, it holds a sha256 of the `lenses` and `guardrails` the driver session wrote into the workflow args. The case repo path, its parent and commit ids are normalized out, so only the wording counts. The driver rewrites these prompts from `caller_skill` on every run, and the reviewer fingerprint did not cover them. A recall change between two runs could therefore come from different lens wording, with nothing in the record showing it.
+
+- Ledger rows `F-secrets` and `F-attribution` record that the `/steward` watch's own git and gh commands skip git-guard, so no keel secret or attribution check runs on them.
+
+- `keel test` exits 8, not 5, when the command exits 0 but its output stays open and silent past the idle limit, so the code no longer collides with pytest's and unittest's exit 5; when the command itself failed, `keel test` now keeps the command's exit instead of replacing it.
+
+### Fixed
+
+- `keel test --affected` and `keel precheck run|rerun` reported a base ref that does not exist, such as a missing `origin/HEAD`, as "has no merge base with HEAD". They now say the ref does not resolve to a commit; for the default `origin/HEAD`, the message suggests `git remote set-head origin --auto` or `--base <ref>`.
+- `keel precheck <unknown>` printed the `bind` usage. It now names the unknown subcommand, and a bare `keel precheck` lists its four subcommands.
+- `keel evidence` with no subcommand listed only four of its seven subcommands; it now lists all seven. Each subcommand now refuses an option that only another subcommand takes, such as `keel evidence gc --repo <path>`, where the option used to be accepted and ignored.
+- The usage text now lists `keel test --affected [--with-replays] [--base <ref>]`.
+- `bin/changelog.ts` read its own location from an undecoded URL path, so a checkout whose path holds a space or other escaped character looked for `CHANGELOG.md` in a directory that does not exist. It now decodes the path with `fileURLToPath`.
+
+- Codex adapter tests derive the core skill list from `skills/` instead of a hand-kept list of eight names, check that a renamed skill is linked under its new name only, and run `git` with `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1` so the developer's git config cannot change their results. The owner-command test compares the installed guidance with the rule line of `codex/AGENTS.md` and checks that dropping the line drops it from the install; the stdin tests vary locale settings instead of Python encoding variables, which the Node hook never read.
+
+- `measure/evals/eval` no longer faults a run whose session left an empty project directory under the config dir. CLI 2.1.333 sometimes creates one at a session's end; the runner removes it the same way it removes a directory that holds only subagent meta files. A directory holding any session record still faults the run.
+
+- `measure/evals/eval` now reads the principles text it injects once, when it builds the plan, and both the `--append-system-prompt` value and `session_context_sha256` come from that one value. Before, `config.json` re-read `PRINCIPLES.md` and `PERSONAL.md` when it was saved after the runs, so an edit during a run recorded the hash of text the session never got.
+- `measure/run`, `measure/smoke` and `measure/propose` no longer crash on a skill-enforced `evals:` row when the current config fingerprint cannot be read: a malformed `link-state.json` or an unreadable `PRINCIPLES.md` or `PERSONAL.md` now gives that row 0 items and an `error` naming the read failure, and `measure/propose` proposes `recheck` for it instead of stopping (a crash) or demoting. Smoke still stops on an unreadable `PRINCIPLES.md`, earlier, in its id-tagging check.
+
+- A passing `measure/evals/eval --regrade` line kept `evals:<id>` passing with no fresh run, because the line carried the regrade's time. Every `keel-evals.jsonl` line now carries `run_ts`, the start of the run it grades (`started_ts` in the raw dir's `config.json`, else the stamp in the raw dir name), and a passing regrade line counts only when its `run_ts` is on or after `--since` and no line of that `eval_id` has a later run time (`run_ts`, else `ts`). A regrade of a run recorded in `keel-evals.jsonl` before this change never counts: that run's own lines carry its end time as `ts`, which is later than the start the regrade reads from the raw dir name.
+
+- A test now pins that `evals:<id>` ignores lines before `--since`: an old passing line alone no longer counts.
+
+- `keel evidence check` reads the push mapping (`remote.<name>.push`) of `origin`, the remote of the `git push origin HEAD` it reports on, not the branch's push remote. Where `branch.<name>.pushRemote` names another remote, the check and ship-gate now give the same verdict.
+
+- The `deepening-prompts` and `removing-comments` descriptions no longer contain `: ` in an unquoted value, so their frontmatter parses under strict YAML (Ruby Psych reported "mapping values are not allowed"). `tests/skills/skill-files.test.ts` now rejects a plain frontmatter value with `: `, ` #`, a trailing `:` or a leading YAML indicator in every skill and agent file.
+
+- ship-gate and git-guard read `git push` options through one reader that follows git's parse-options rules, in place of exact-spelling sets:
+  - A later negation undoes an earlier option, and the last spelling wins (`-n --no-dry-run` is a real push; `--no-verify --verify` keeps hooks on).
+  - A unique prefix reads as the option it abbreviates (`--al`, `--mirro`, `--branc`, `--dry`, `--de`, `--no-verif`).
+  - A value option takes the next word whether spelled in full or abbreviated, so `--recurse-submodules on-demand origin feature` no longer reads `on-demand` as the remote.
+  - An ambiguous or unknown spelling, which git rejects, counts for every denying reading (force, whole-repo, `--no-verify`) and for no passing one (dry-run, delete, tags).
+- git-guard F-force-push counts `--mirror` and `remote.<name>.mirror` as a force push. The setting is read the way the push reads it: stored config, the command's `-c` and `--config-env` overrides, and the `GIT_CONFIG_*`, `HOME` and `XDG_CONFIG_HOME` variables in its environment, on the named remote or the push remote git resolves. A setting git cannot read (an unset `--config-env` variable, a bad `GIT_CONFIG_COUNT`) counts as a mirror, and so does a remote, a config key, or a `remote.*`/`branch.*` value that is decided at run time. ship-gate judges a push to a mirror remote, named or resolved, as a whole-repo push.
+- git-guard F-hookskip denies an abbreviated `--no-verify` (`--no-verif`, `--no-ver`) on commit and merge.
+
+- The command walker follows `cd -` to the directory the call left, but only while every command so far in that shell (and, for `bash -c` or `eval`, in the shell that started it) was a modeled move or a bare assignment. A modeled move is a `cd` with no operand, one non-option operand or `-`, a `pushd` with one non-option operand, or a `popd` with no arguments, each written bare (no wrapper such as `env` or `nohup`, no prefix assignment, not receiving a pipe). After any other command, or a bare assignment to `CDPATH`, `HOME` or `PWD` (a `cd` copies `PWD` into `OLDPWD`), `cd -` stays unresolved for the rest of that shell: ship-gate fails closed and git-guard judges a write where the call starts. Before, `cd -` stayed in place and the wrong clone was judged.
+- ship-gate passes a `git push --dry-run` (or `-n`) run outside any clone it can resolve, instead of failing closed with an internal error. A real push there still fails closed with its next step.
+
+- ship-gate denies a `gh api` write to a gated repo unless the endpoint is on its allow-list of discussion writes (issues, issue and pull-request review comments, labels, assignees, reactions; GraphQL `addComment`, `addReaction`, label, assignee and issue mutations), so a contents `PUT` with `branch=main`, `merge-upstream`, `pulls/<n>/update-branch`, a commit status, a workflow dispatch or a GraphQL `createCommitOnBranch` no longer passes. The endpoint is read after stripping the host, a leading slash, the query and fragment, and case; `{owner}/{repo}` and `:owner/:repo` resolve like gh (`GH_REPO`, then the clone's default remote). A write the gate cannot attribute to one repo (`repositories/<id>`, a GraphQL mutation outside the allow-list, a query from a file or `--input`) is denied while any repo is gated, and `xargs` or a wrapper option forwarding a `gh api` write is denied as unattributable. Reads and endpoints outside any repo (`gists`, `user/…`) still pass.
+
+- `git push origin :` and `git push origin +:` (the matching refspec, which pushes every branch present on both sides) are no longer read as a deletion: ship-gate denies them on a gated repo like `--all`, and git-guard scans every local branch and reads `+:` as a force push.
+
+- ship-gate denies a push that recurses into submodules (`--recurse-submodules=on-demand` or `only`, or, when the command gives no recursion option, either a stored `push.recurseSubmodules` that recurses or a stored `submodule.recurse=true`) when the repo or any of its submodules is gated, since git would push the submodule commits without the gate judging them. A dry run still passes, and `-c submodule.*` or a `git config submodule.*` write in the same call is denied as run-time config.
+
+- git-guard resolves where a `--force-with-lease` push lands the way ship-gate does: `push.default=upstream`, a `remote.<name>.push` mapping and `git -c` overrides can send the lease onto `main` or the integration base, and F-force-push now denies it. A destination it cannot name (detached HEAD, `HEAD` as destination, routing decided at run time) counts as protected.
+
+- Every registered hook turns on Node's compile cache through a preload (`node --import=<keel>/hooks/lib/hookkit/compile-cache.ts`) that puts it under the expanded data directory. The old shell prefix `NODE_COMPILE_CACHE="${KEEL_DATA_DIR:-$HOME/.claude}/..."` left a `KEEL_DATA_DIR` starting with `~` unexpanded, so Node made a literal `~` directory in the hook's working directory. A `NODE_COMPILE_CACHE` already set in the environment still wins, and `NODE_DISABLE_COMPILE_CACHE` still turns the cache off. Relink installed settings after updating.
+
+- `handoff --help` (or `-h`) prints the CLI's modes and exits 0. Before, it was recorded as the resume note and overwrote the one you had written.
+- The handoff CLI no longer logs a `C-handoff record` fire when it writes a note: that ledger row is retired, and the CLI modes stay for resume notes.
+- A reviewer that writes its notes with the Write, Edit or NotebookEdit tool under `/tmp`, `/private/tmp`, `/var/folders` or `$TMPDIR` keeps its review evidence, as a Bash redirect there already did. A target that is empty or that climbs out of those directories with `..` still counts as an edit, and now so does a Bash write target that does this.
+
+- ship-gate's K1 denial no longer names an unrelated session's review chain as the one that "does not cover" a change. Only chains that reviewed at least one outgoing path are judged; when none covers the change, the denial names the chain that reviewed the most of its paths (newest on a tie), and when no chain reviewed any of them it says there is no review evidence and to run lens-review.
+
+- lens-review writes every invisible or non-ASCII space character in a report line (a tab, U+3000, U+FEFF and the like) as its `U+XXXX` code point, so the reporter agent can copy the report line for line instead of failing the run with "line N differs from the expected report". The `no_test_reason` a tests auditor gives is written the same way in the KEEL-EVIDENCE line, so a reason holding a tab or U+3000 is stored as `U+0009` or `U+3000`.
+
+- lens-review no longer returns NEEDS_FIXES with nothing to fix when the verifier fails on a finding that could not block the review (a medium in a fix delta, or a medium or high without a repro). Such a finding is listed non-blocking and `not verified`; an unverified finding that could block still keeps the review incomplete.
+
+- Wall-clock asserts in `stacked_chains`, `testrun_chaos`, `cli`, `measure/subprocess`, `measure/eval_grade` and `precheck/readtrace` tests scale their budget by the machine's load factor (`tests/load.ts`, reusing `currentLoadFactor` from `lib/precheck/baseline.ts`), capped below the sleep a bound has to stay under, so they no longer fail on a busy machine.
+- The `keelTest_countsTheSummary_whenTheCommandExitsSoonAfterALargeBurst` child exits from its write callback instead of 200 ms after an asynchronous pipe write, so a busy machine no longer drops the end of its output.
+
+- `measure/run`'s `evals:<id>` metric counts the newest in-window `keel-evals.jsonl` line of that eval id, 1 when it passes and 0 when it fails; before, every passing line counted, so an older pass kept a rule green after a newer run failed.
+- `measure/evals/eval` writes the run's config fingerprint (`link_mode`, `claude_md_sha256`, `principles_md_sha256`, `skill_md_sha256`, read from the raw dir's `config.json`) on every `keel-evals.jsonl` line, including `--regrade` lines, so a line names the config it measured.
+
+- `measure/evals/eval` counts keel as live under the plugin install. With `link-state.json` recording `"mode": "plugin"`, keel is live when `enabledPlugins` holds `"keel@keel": true` and the keel checkout serves the skill's `SKILL.md` and `PRINCIPLES.md`; before, plugin mode always read as not live and every full run wrote `<id>-v1baseline`. The run's `config.json` gains `link_mode` and `principles_md_sha256`, and under the plugin install `skill_md_sha256` hashes the checkout's skill file.
+
+- `measure/metrics/risk` takes the review-to-approval median of the unrounded waits and rounds it to a tenth of a minute; before, each wait was rounded to whole minutes first, which could tie light and standard where §6.1 asks whether light is below.
+
+- `measure/metrics/risk` bounds a fast-forwarded ship's base by its pass line's diff stat (`files`, `lines`): the base is the nearest first-parent commit back to the repo's earlier ship whose diff to the head matches, and the ship is not computable when none does. Before, the base was the earlier ship itself and took in every commit between them, which inflated light rework to 39.6 % in the 2026-11-14 pilot result (7.1 % without that ship; the drop decision stands, see DESIGN §6.1). The rework cache file is now `{"version": 2, "ships"}`, and a file of an earlier version is recomputed, so figures cached under the old base are dropped.
+- The rework cache is written after each decided ship, so a run stopped by the runner timeout keeps the ships it finished; per-checkout git facts are read once per run.
+- An unreadable review or approval evidence file is skipped and counted as `unreadable_evidence` instead of failing the run.
+
+- model-assign keeps the frontmatter `model:` pin of an agent defined in the project's `.claude/agents` (found from the git toplevel of the payload cwd, and preferred over a user agent of the same name) and of another installed plugin's agent (`<plugin>:<name>`, read from `installed_plugins.json`). Before, these dispatches were rewritten or denied toward sonnet.
+
+- model-assign reads a project agent's `model:` pin from every `.claude/agents` directory on the path from the payload cwd up to the repository root, closest first, as Claude Code discovers project subagents. Before, only the repository root's `.claude/agents` was read, so a pin in a nested directory (a monorepo package) was rewritten or denied toward sonnet.
+
+- The ship gate no longer denies `xargs` that appends its input to a git subcommand that only reads (`… | xargs git log --oneline -1`, `xargs -I{} git show {} --stat`) or to a program that cannot push (`xargs grep` with a backtick in its pattern), in a call that spells push or merge elsewhere (`git merge-base`). It still denies `xargs` when the input lands in the program, in the git subcommand (`xargs git`, `xargs -I{} git {} …`), in git's options before the subcommand (`xargs -I{} git -c {} status`), in the arguments of a git subcommand that may push or reroute a push (`git push`, `git config`), or in a shell, and when `xargs` carries an option the gate does not read.
+- The ship gate now denies `xargs` whose program is another wrapper that runs its input as a command (`echo git push origin feature | xargs env`, `xargs timeout 60`, `xargs -I{} sudo {} push …`), which it let through before.
+- A denied wrapped command now names what the gate cannot read: "`xargs` wraps it: its input becomes the git subcommand", "`xargs` wraps it: the program `$GP` is resolved only at run time", "`sudo` wraps it: it runs `git`".
+
+- When the ship gate fails closed on a push or merge it cannot judge, the message now ends with a next step: fetch the missing commit, naming it and the repo it comes from (`git -C <clone> fetch origin <sha>`), when a review's base commit is gone from the clone or the refspec source is a full commit id the clone lacks; create the branch or tag first (`git -C <clone> branch <name>`, `git -C <clone> tag <name>`) when the refspec source names no commit; pass the pull request's head commit (`gh pr view <number> --json headRefOid`) when `--match-head-commit` names a commit the clone and its origin lack; spell out a `$variable` the gate reads as written; and run it from inside the target clone when the working directory is not a git repository.
+- A command the gate cannot attribute to one repo and branch, run from a directory that is not a git repository, is now denied as unattributable, naming the run-time token, instead of as an internal error.
+
+- When a push's refspec source is a full commit id that neither the clone nor its origin has, the ship gate's next step now ends with "push a commit that exists" instead of telling you to review the change again on another base.
+
+- `measure/metrics/risk` no longer spawns one git process per pair. It finds the checkout holding each ship head with one `cat-file --batch-check` per review root, answers ancestry from one `rev-list --parents` read per checkout, diffs every candidate base of a fast-forwarded ship in one `diff-tree --stdin`, and checks which shipped files remain at the horizon from one cached `ls-tree` listing per horizon. It also runs the overlay `defects-*` runners at the same time instead of one after the other. Its output is unchanged.
+
+- `keel precheck run` in a repo with no node:test file at keel's paths, such as a vitest or Maven/Gradle JUnit repo, ended as `stopped` with an `empty` baseline and exit 0, without saying why. It now refuses with exit 3, names the supported test paths and says that vitest, jest and JUnit are not supported, and records the refusal in `keel-precheck.jsonl` without a `tree`.
+- `keel precheck required` answered `required: false` for such a repo with no reason. When three or more script sources change, it now adds the reason as `unsupported`, and lens-review reports it as `Precheck: unsupported: …`.
+- `measure/metrics/C-precheck` counted any precheck record with a tree as prechecked, so a run whose baseline found no test counted. A `stopped` run with an `empty` baseline, or a refused run, no longer counts.
+
+- `measure/evals/pairwise`: the judge child now runs with `--disallowedTools Bash,Edit,Write` beside `--tools Read`. It runs with hooks off, and git-guard accepts a hooks-off child only when Bash, Edit and Write are disallowed (F-hookskip); the same command typed by hand was denied. `runner.ts` already passed the flag.
+
+- `keel precheck run` and `rerun` no longer stop with `internal error: spawnSync …/node_modules/.bin/tsc ENOENT` (exit 70) in a worktree without its own `node_modules`: the typecheck runs `typescript/bin/tsc` resolved from the keel checkout, which also finds a parent folder's `node_modules`, the same place the precheck tests and the typescript guard resolve it.
+- `tests/run-all.sh` stops with a message naming `npm ci` when `typescript` cannot be resolved, instead of skipping the census, mutant and run suites while TAP reports `# skipped 0`. `docs/testing.md` says `npm ci` is needed for the tests, not only the typecheck.
+
+- The README `## Layout` rows for `bin/`, `lib/`, `measure/` and `docs/` now list every entry in the tree: `install-approver`, `lib/precheck/`, `lib/approver/`, `lib/node-preload.ts`, `measure/boundary-generic.tsv`, `measure/lib/`, `measure/metrics/` and `docs/incidents/` were missing.
+
+- report-gate sends all of a report's `KEEL-EVIDENCE` lines to `keel evidence write-review` within one 25 s deadline counted from the hook's start, under its registered 30 s timeout. Each call still gets at most 20 s; a line reached with less than a second left is skipped with a `K1 warn` fire instead of running past the timeout (a two-repo review took 32.5 s before).
+- `tests/hooks/registered-timeouts.test.ts` reads every hook registration in `hooks/hooks.json` and `settings/core.json` and fails when a hook's longest subprocess wait does not end at least a second before its registered timeout, or when a registered hook has no wait on record.
+
+- report-gate no longer exempts every report that starts with `[` or `{` from the K2 evidence check. A report under the evidence contract that is JSON now passes only with an evidence token in its text or a finding object that names a `file` or `path` and a positive integer `line`; an empty array or a finding with no line is refused like any other unproven report.
+
+- The report-gate tests that check the SubagentStop hook returns without waiting for a late report now count the hook's sleeps through a test preload (`tests/sleep-log.ts`) instead of timing it, so a busy machine can no longer hide a hook that waited. A positive-control test pins that the log records the wait when neither the payload nor the turn state carries a report.
+
+- report-gate's K2 check of a JSON finding now judges a blank `file` or `path` by the same rule as the codex review writers (`nonblank`, now in `lib/evidence/text.ts`), so a file name made only of a byte-order mark no longer counts as a file-and-line finding.
+
+- `measure/evals/review-eval` faulted a case whose lens-review workflow ran past 10 minutes: Claude Code's print mode stops background tasks once `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` (default 10 minutes) has passed after the last turn, so the workflow record read `killed`. The driver now runs with the ceiling set to 0, whatever the caller's environment says; `--timeout-seconds` still bounds the run. Each run's driver stderr, where print mode reports the stop, is now saved as `<case>-<n>.stderr.txt` beside the stream.
+- measurekit's `runProcess` and `runProcessAsync` dropped the child's stderr when the command timed out, so a timed-out review-eval run saved an empty `.stderr.txt`. `TimeoutExpired` now carries the partial stderr too.
+
+- `measure/evals/review-eval` recorded a null reviewer fingerprint under the plugin install, because it hashed `<config dir>/workflows/`, which the plugin install does not fill. It now hashes the reviewer files where they are served: the keel checkout under the plugin install, and the config dir under the link install. The fingerprint also covers `workflows/review-lenses.json`, `agents/auditor.md` and `agents/reporter.md`, and its keys are now these paths rather than bare file names.
+
+- A green run that changed the working tree exited 0 with no evidence and no reason. It now exits 7 and prints `the working tree changed while the command ran; no evidence written`.
+- A run whose output reported failures under a green exit (exit 6) was logged as a pass, so a later pass of the same command on the same tree carried no `[K3]` flaky warning and no `passed_after_failure`. Each `keel-tests.jsonl` row now carries `keel_exit`, the code `keel test` returned, beside `exit`, the command's own exit, and the flaky check counts a recognized-failure row as a failure.
+
+- A TAP test point whose name reads like a runner summary (`ok 1 - 1 failed, 2 passed in 0.5s`) was counted as a summary, adding passes or failures that never ran. `keel test` now reads summary shapes only outside TAP test-point and diagnostic lines.
+- A multi-module Maven build was counted from its last `Tests run:` line only, so every module but the last was dropped. `keel test` now adds up the total that follows each module's `Results:` (or older surefire's `Results :`) heading, and falls back to the last line when the output has no heading.
+
+- `tsc --noEmit` is clean again on main: the hook environment list in `codex/lib/install.ts` and the unreadable plugin-record cases in `tests/hooks/model-assign.test.ts` are typed as string pairs, so their destructured values are `string`, not `string | undefined`. A red `tsc` refused `keel precheck` for every gated diff.
+
+### Removed
+
+- DESIGN §6 no longer lists context per turn, share of turns over 200k and review time per risk class as secondary metrics; none was ever measured, and §10 records them as removed.
+
+### Security
+
+- Approval and promote evidence are now signed with a Secure Enclave key that needs the owner's Touch ID. ship-gate, `keel evidence show` and activation accept an approval only when its signature verifies against the root-owned public key under `/Library/Application Support/keel/` (docs/DESIGN.md 5.6a). Until this change, any process running as the owner's user could write approval evidence ship-gate accepted, whatever spelling git-guard judged: `node -e` importing the writers module, a script file, a renamed CLI entry point, or python writing the file. Editing a genuine approval also passed, whether it moved `heads` to a later chain head or extended `expires_at`. So did rewriting the review it approved.
+- Approval evidence also pins the digest of every review link in its chain (`chains`), so a review rewritten after approval no longer matches.
+
 ## [1.1.10] - 2026-11-21
 
 ### Changed

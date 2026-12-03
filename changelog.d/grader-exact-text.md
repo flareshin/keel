@@ -1,1 +1,0 @@
-- C-authoring-agents grader accepts "exact text" and "exact wording" as a research agent asking for key numbers as exact quotes; a live r4 run that asked for "the exact text from the page" was scored as missing the item.

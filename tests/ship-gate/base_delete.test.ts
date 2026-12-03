@@ -21,7 +21,8 @@ function feature(t: TestContext, registry: string[]): [Sandbox, Repo] {
 function assertDeniedAsABaseDelete(run: Run, command: string, base: string): void {
   assert.equal(run.rc, DENIED, command + '\n' + run.stderr);
   assert.ok(run.stderr.includes('[F-irreversible]'), command + '\n' + run.stderr);
-  assert.ok(run.stderr.includes(`this push deletes ${base}, the integration base`), command + '\n' + run.stderr);
+  assert.ok(run.stderr.includes(`this push deletes ${base}, the integration base, which is never deleted by a push; review and test evidence cannot lift this. `
+    + 'Delete it on the hosting service yourself if that is really meant'), command + '\n' + run.stderr);
 }
 
 function assertPassed(run: Run, command: string): void {

@@ -27,6 +27,8 @@ const LENS_REVIEW = 'lens-review';
 const GATE_SMOKE = 'smoke';
 const PATHS_SHOWN = 8;
 const COMMIT_ABBREVIATION = 10;
+const NEVER_DELETED_BY_A_PUSH = 'is never deleted by a push; review and test evidence cannot lift this. '
+  + 'Delete it on the hosting service yourself if that is really meant';
 
 export interface Reason {
   ruleId: string;
@@ -529,19 +531,11 @@ function shown(items: string[]): string {
 }
 
 export function productionDeleteReason(production: string): Reason {
-  return {
-    ruleId: F_IRREVERSIBLE,
-    text: `this push deletes ${production}, and production is never deleted by a push; review and test evidence cannot lift this. `
-      + `Delete it on the hosting service yourself if that is really meant`,
-  };
+  return { ruleId: F_IRREVERSIBLE, text: `this push deletes ${production}, and production ${NEVER_DELETED_BY_A_PUSH}` };
 }
 
 export function baseDeleteReason(base: string): Reason {
-  return {
-    ruleId: F_IRREVERSIBLE,
-    text: `this push deletes ${base}, the integration base, which is never deleted by a push; review and test evidence cannot lift this. `
-      + `Delete it on the hosting service yourself if that is really meant`,
-  };
+  return { ruleId: F_IRREVERSIBLE, text: `this push deletes ${base}, the integration base, which ${NEVER_DELETED_BY_A_PUSH}` };
 }
 
 export function productionPushReason(production: string): Reason {

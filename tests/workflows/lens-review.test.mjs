@@ -1228,6 +1228,15 @@ test('lensReview_refusesABoundRootPrecheck_whoseSurvivorsWereDecidedFromAnotherP
   }
 })
 
+test('lensReview_refusesARootReview_whosePreparedSurvivorsCameFromAPrecheckItWasNotGiven', async () => {
+  const prepared = withSurvivorsDecidedFrom(boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [] }), precheckText())
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, prepared })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'args.prepared decided the survivors from a precheck, but args.precheck is missing: pass the same precheck text as args.precheck')
+  assert.deepEqual(labels(rt), [])
+})
+
 test('lensReview_refusesABoundRootPrecheck_whoseSurvivorDecisionIsMalformed', async () => {
   for (const survivors of [{ open: [7], refused_dispositions: [] }, { open: OPEN_SURVIVOR, refused_dispositions: [] }, { open: [], refused_dispositions: null }]) {
     const { result } = await runWithPrecheck(precheckText(), boundPrepared(binding(), survivors))

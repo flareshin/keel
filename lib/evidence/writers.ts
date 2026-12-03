@@ -236,21 +236,26 @@ function checkObjects(repoRoot: string, claim: JsonObject): void {
 
 function resolveSince(repoKey: string, claim: JsonObject): ReviewEvidence | null {
   if (claim['since'] === null) return null;
-  for (const review of store.loadReviews(repoKey).reverse()) {
-    if (review.root_run_id === claim['root_run_id'] && review.reviewed_tree === claim['since']) return review;
-  }
-  throw new Refused(`no review of root ${claim['root_run_id']} reviewed tree ${claim['since']}`);
+  const review = findSinceReview(repoKey, claim['root_run_id'], claim['since']);
+  if (review === null) throw new Refused(`no review of root ${claim['root_run_id']} reviewed tree ${claim['since']}`);
+  return review;
+}
+
+export function findSinceReview(repoKey: string, rootRunId: string, since: string): ReviewEvidence | null {
+  return store.loadReviews(repoKey).reverse().find((review) => review.root_run_id === rootRunId && review.reviewed_tree === since) ?? null;
 }
 
 function checkDeltaBar(claim: JsonObject, sinceReview: ReviewEvidence | null): void {
   if (sinceReview === null) return;
-  const sinceNeedsFixes = sinceReview.verdict === NEEDS_FIXES;
-  if (claim[FIX_DELTA] === true && !sinceNeedsFixes) {
-    throw new Refused(`${FIX_DELTA} claims the high-only bar, but the review at since ${claim['since']} is ${sinceReview.verdict}, not ${NEEDS_FIXES}`);
-  }
-  if (claim[FIX_DELTA] !== true && sinceNeedsFixes && claim['review_kind'] === LENS_REVIEW) {
+  if (claim[FIX_DELTA] === true) checkFollowsNeedsFixes(sinceReview);
+  if (claim[FIX_DELTA] !== true && sinceReview.verdict === NEEDS_FIXES && claim['review_kind'] === LENS_REVIEW) {
     throw new Refused(`the review at since ${claim['since']} is ${NEEDS_FIXES}: a delta after it is a fix delta and must carry its prior findings (${FIX_DELTA})`);
   }
+}
+
+export function checkFollowsNeedsFixes(sinceReview: ReviewEvidence): void {
+  if (sinceReview.verdict === NEEDS_FIXES) return;
+  throw new Refused(`${FIX_DELTA} claims the high-only bar, but the review at since ${sinceReview.reviewed_tree} is ${sinceReview.verdict}, not ${NEEDS_FIXES}: run a plain delta without priorFindings`);
 }
 
 export function sameReview(repoKey: string, runId: string, reviewedTree: string): ReviewEvidence | null {

@@ -217,8 +217,10 @@ a fix cannot skip its prior findings by running as a plain delta. The flag is pe
 run and the check per repo, so a multi-repo delta whose repos' `since` reviews
 differ in verdict runs as two deltas under the same `rootRunId`, one per side.
 `keel review prepare` refuses `priorFindings` after a review that is not
-NEEDS_FIXES before any audit runs. A `write-review` refusal reaches the author
-only as a K1 warn in the fires log: the chain head stays at the parent, which
+NEEDS_FIXES before any audit runs; a lens-review call without `prepared` skips
+that check, and only `write-review` refuses it at the end. A `write-review`
+refusal is logged as a K1 warn in the fires log, and ship-gate at Stop then
+blocks the turn with it: the chain head stays at the parent, which
 `keel evidence check` shows. The check covers the precondition only: the
 `priorFindings` text is still the caller's, and new code that rides inside a
 real fix delta is judged at the high-only bar.

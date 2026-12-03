@@ -31,6 +31,12 @@ function landOnMain(feature: Feature) {
   return feature.sandbox.push(feature.repo, 'git push origin HEAD:main');
 }
 
+function allowMergeInto(feature: Feature, branch: string) {
+  const body = { state: 'OPEN', statusCheckRollup: [], baseRefName: branch, headRefOid: feature.head };
+  writeFileSync(feature.sandbox.ghResponse, JSON.stringify(body));
+  return feature.sandbox.push(feature.repo, `gh pr merge 9 --merge --match-head-commit ${feature.head}`);
+}
+
 function autoMergeRecords(sandbox: Sandbox): any[] {
   return sandbox.evidenceFiles('auto_merge').map(readJson);
 }
@@ -45,7 +51,7 @@ function reviewHeadId(sandbox: Sandbox): string {
   return readJson(sandbox.evidenceFiles('review').at(-1)!).evidence_id;
 }
 
-function forgeAutoMergeRecord(feature: Feature): void {
+function writeRecordWithoutTargetRef(feature: Feature): void {
   const directory = join(feature.sandbox.data, 'state', 'keel', 'evidence', 'auto_merge', 'acme__app');
   mkdirSync(directory, { recursive: true });
   const record = {
@@ -152,6 +158,24 @@ describe('AutoMergeRecordTest', () => {
     assert.equal(showChain(feature).auto_merge, false);
   });
 
+  test('evidenceShow_marksTheChainAutoMerged_whenAnEarlierAllowedMergeIntoAnotherBranchNeverRan', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    feature.repo.git('push', '-q', 'origin', 'main:release');
+    assert.equal(allowMergeInto(feature, 'release').rc, 0);
+    assert.equal(landOnMain(feature).rc, 0);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
+    assert.deepEqual(autoMergeRecords(feature.sandbox).map((record) => record.target_ref).sort(), ['origin/main', 'origin/release']);
+    assert.equal(showChain(feature).auto_merge, true);
+  });
+
+  test('evidenceShow_checksTheIntegrationBase_forARecordWithoutATargetRef', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    writeRecordWithoutTargetRef(feature);
+    assert.equal(showChain(feature).auto_merge, false);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
+    assert.equal(showChain(feature).auto_merge, true);
+  });
+
   test('evidenceShow_reportsNoAutoMerge_whenTheRecordedHeadIsUnknownToTheClone', (t) => {
     const feature = reviewedAndTestedFeature(t);
     assert.equal(landOnMain(feature).rc, 0);
@@ -170,7 +194,7 @@ describe('AutoMergeRecordTest', () => {
 describe('AutoMergeForgeryTest', () => {
   test('forgery_isRefused_whenAnAutoMergeRecordIsWrittenForARepoThatNeedsApproval', (t) => {
     const feature = reviewedAndTestedFeature(t, DEFAULT_REGISTRY);
-    forgeAutoMergeRecord(feature);
+    writeRecordWithoutTargetRef(feature);
     const run = landOnMain(feature);
     assert.equal(run.rc, 2, `ship-gate took a forged auto_merge record as approval:\n${run.stdout}${run.stderr}`);
     assert.ok(run.stderr.includes(NO_APPROVAL), run.stderr);
@@ -181,7 +205,7 @@ describe('AutoMergeForgeryTest', () => {
 
   test('forgery_isNotShownAsAutoMerged_whenTheRecordNamesAChainThatDidNotPass', (t) => {
     const feature = reviewedAndTestedFeature(t, AUTO_MERGE_REGISTRY, 'NEEDS_FIXES');
-    forgeAutoMergeRecord(feature);
+    writeRecordWithoutTargetRef(feature);
     assert.equal(showChain(feature).auto_merge, false);
   });
 

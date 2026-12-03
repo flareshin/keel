@@ -49,8 +49,8 @@ export function landingWithoutApproval(outgoing: OutgoingToTarget, decision: Dec
 
 export function record(landing: Landing): store.Evidence | null {
   const chains = stringifySorted(landing.chains);
-  const recorded = store.load(KIND, landing.repo)
-    .some((evidence) => evidence['head'] === landing.head && stringifySorted(evidence['chains']) === chains);
+  const recorded = store.load(KIND, landing.repo).some((evidence) =>
+    evidence['head'] === landing.head && evidence['target_ref'] === landing.target_ref && stringifySorted(evidence['chains']) === chains);
   return recorded ? null : store.write(KIND, landing, landing.repo);
 }
 

@@ -32,6 +32,9 @@ const UNVERIFIED_NON_BLOCKING = { verdict: 'UNVERIFIED', evidence: 'not verified
 const NOT_VERIFIED_VERDICTS = ['UNVERIFIED_LOW', UNVERIFIED_NON_BLOCKING.verdict]
 const PRE_EXISTING = 'pre-existing'
 const NEEDS_FIXES_ROUND_CAP = 3
+const SCORE_VERSION = 2
+const SCORE_MAX = 100
+const SCORE_PENALTY = { high: 22, medium: 11, low: 1 }
 const AUTHOR_TEXT_ARGS = ['readingGuide', 'guardrails', 'precheck']
 const KNOWN_ARGS = ['diffs', 'lenses', 'guardrails', 'requirement', 'readingGuide', 'precheck', 'priorFindings', 'runId', 'rootRunId', 'maxFindingsPerLens', 'model', 'effort', 'mechanicalModel', 'auditMode', 'prepared']
 const AUTHOR_CLAIMS = [
@@ -125,7 +128,8 @@ if (audit.error) return failed(audit.error)
 const outcome = judge(audit, lensSet, reviewed.length, priorNeedsFixesRounds, PRIOR_FINDINGS ? FIX_DELTA_BLOCKING_IMPACT : BLOCKING_IMPACT)
 log(`${outcome.verdict}: ${outcome.blocking.length} merge-blocking, ${outcome.nonBlocking.length} non-blocking, ${outcome.unverified.length} unverified, ${outcome.failedLenses.length} lens(es) not run, ${audit.refuted.length} refuted`)
 const evidenceLines = reviewed.map((target) => buildEvidenceLine(target, runId, rootRunId, findNoTestReason(audit, target)))
-const expectedReport = buildReport(outcome, audit, reviewed, evidenceLines, precheck)
+const score = scoreNewCode(outcome, runId === rootRunId)
+const expectedReport = buildReport(outcome, score, audit, reviewed, evidenceLines, precheck)
 
 phase('Report')
 const handBack = await handBackWithOneRetry(expectedReport, evidenceLines)
@@ -144,6 +148,7 @@ return {
   nonBlocking: outcome.nonBlocking,
   preExisting: outcome.preExisting,
   needsFixesRound: outcome.needsFixesRound,
+  score,
   effort,
   unverified: outcome.unverified,
   refutedCount: audit.refuted.length,
@@ -608,9 +613,48 @@ function findNoTestReason(audit, target) {
     .map(toOneLine)[0]
 }
 
-function buildReport(outcome, audit, reviewed, evidenceLines, precheck) {
+function scoreNewCode(outcome, isRootReview) {
+  const round = isRootReview ? 'root' : 'delta'
+  if (outcome.unverified.length || outcome.failedLenses.length) return { version: SCORE_VERSION, round, value: null, lenses: null }
+  const newFindings = [...outcome.blocking, ...outcome.nonBlocking]
+  const lenses = outcome.lensesFired.map((key) => ({ lens: key, ...scoreFindings(newFindings.filter((f) => f.lens === key)) }))
+  return { version: SCORE_VERSION, round, ...scoreFindings(newFindings), lenses }
+}
+
+function scoreFindings(findings) {
+  const counts = Object.fromEntries(Object.keys(SCORE_PENALTY).map((impact) => [impact, findings.filter((f) => f.impact === impact).length]))
+  const penalty = Object.entries(counts).reduce((sum, [impact, count]) => sum + SCORE_PENALTY[impact] * count, 0)
+  return { value: Math.max(0, SCORE_MAX - penalty), ...counts }
+}
+
+function describeScore(score) {
+  const scope = `score v${score.version}, ${score.round} review`
+  if (score.value === null) return `Score: n/a (the review is incomplete; ${scope})\nLens scores: n/a`
+  const lensScores = score.lenses.map((l) => `${toOneLine(l.lens)} ${l.value} (${l.high}/${l.medium}/${l.low})`).join(', ')
+  return `Score: ${score.value}/${SCORE_MAX} for the new code (high ${score.high}, medium ${score.medium}, low ${score.low}; ${scope})\nLens scores (high/medium/low): ${lensScores}`
+}
+
+function describeScoreBreakdown(score, outcome, audit) {
+  const title = `Score breakdown (${SCORE_MAX} minus ${SCORE_PENALTY.high} per high, ${SCORE_PENALTY.medium} per medium, ${SCORE_PENALTY.low} per low finding in the new code)`
+  if (score.value === null) return `${title}: n/a (the review is incomplete)`
+  const newFindings = [...outcome.blocking, ...outcome.nonBlocking]
+  const lensLines = score.lenses.map((l) => {
+    const deductions = newFindings.filter((f) => f.lens === l.lens).sort(byPenaltyDescending)
+      .map((f) => `\n  -${SCORE_PENALTY[f.impact]} ${toOneLine(f.lens)}/${toOneLine(f.id)} [${toOneLine(f.impact)}]: ${toOneLine(f.summary)}`)
+    return `- ${toOneLine(l.lens)} ${l.value}: ${deductions.length ? `${deductions.length} deduction(s)${deductions.join('')}` : 'nothing deducted'}`
+  })
+  const notDeducted = `Not deducted: ${outcome.preExisting.length} pre-existing, ${audit.refuted.length} refuted`
+  return `${title}:\n${lensLines.join('\n')}\n${notDeducted}`
+}
+
+function byPenaltyDescending(a, b) {
+  return SCORE_PENALTY[b.impact] - SCORE_PENALTY[a.impact]
+}
+
+function buildReport(outcome, score, audit, reviewed, evidenceLines, precheck) {
   return [
     `VERDICT: ${outcome.verdict}`,
+    describeScore(score),
     `Diff: ${reviewed.map((target) => `${target.repo_root}: ${toOneLine(target.diff_stat).trim() || '0 files changed'}`).join('; ')}`,
     ...(precheck ? [`Precheck: ${toOneLine(describePrecheck(precheck))}`] : describeUnsupportedPrecheck(reviewed[0])),
     `Lenses fired: ${toOneLine(outcome.lensesFired.join(', '))}`,
@@ -620,6 +664,7 @@ function buildReport(outcome, audit, reviewed, evidenceLines, precheck) {
     describeFindings('Unverified (the verifier failed; re-verify before any PASS)', outcome.unverified),
     `Lenses that did not run (re-run the review): ${outcome.failedLenses.length ? toOneLine(outcome.failedLenses.join(', ')) : 'none'}`,
     `Refuted: ${audit.refuted.length}`,
+    describeScoreBreakdown(score, outcome, audit),
     ...(outcome.needsFixesRound >= NEEDS_FIXES_ROUND_CAP && outcome.verdict === 'NEEDS_FIXES' ? [describeStepBack(outcome.needsFixesRound)] : []),
     ...(outcome.verdict === 'PASS' ? [describeApproval()] : []),
     describeLensNotes(audit.lensNotes || []),

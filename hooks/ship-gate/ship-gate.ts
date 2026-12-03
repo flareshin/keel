@@ -135,10 +135,10 @@ const RECURSION_LEAVING_SUBMODULES_UNPUSHED: ReadonlySet<string> = new Set(["che
 const CONFIG_VARIABLE_PREFIX = "GIT_CONFIG";
 const REMOTE_EDITS: ReadonlySet<string> = new Set(["set-url", "add", "rename"]);
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-const TAG_PREFIX = "refs/tags/";
 const HEAD = "HEAD";
 const K1 = verify.K1;
 const RISK = verify.RISK;
+const TAG_REF_PREFIX = pushDestination.TAG_REF_PREFIX;
 const PLAIN_BRANCH_NAME = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
 const RUN_FROM_THE_CLONE = "run it from inside the clone it pushes or merges (`cd <clone>` or `git -C <clone>`), then retry";
 
@@ -1113,7 +1113,7 @@ function createTheSource(repoRoot: string, repoKey: string, source: string): str
   const clone = shlexQuote(repoRoot);
   if (RUN_TIME_WORD_RE.test(source)) return `${readAsWritten(source)}; name the branch in the command (\`git push origin <branch>\`)`;
   if (gitcmd.isObjectId(source)) return fetchTheMissingCommit(repoRoot, repoKey, source, "push a commit that exists");
-  const tag = source.startsWith(TAG_PREFIX) ? source.slice(TAG_PREFIX.length) : null;
+  const tag = source.startsWith(TAG_REF_PREFIX) ? source.slice(TAG_REF_PREFIX.length) : null;
   if (tag !== null && PLAIN_BRANCH_NAME.test(tag)) {
     return `no tag ${tag} is in ${repoRoot}; create it first (\`git -C ${clone} tag ${shlexQuote(tag)}\`)`;
   }
@@ -1151,8 +1151,8 @@ function recursesIntoSubmodules(recursion: string): boolean {
 }
 
 function pushesTag(repoRoot: string, spec: Refspec): boolean {
-  if (spec.destination !== null) return spec.destination.startsWith(TAG_PREFIX);
-  return spec.source.startsWith(TAG_PREFIX) || gitcmd.refExists(repoRoot, TAG_PREFIX + spec.source);
+  if (spec.destination !== null) return spec.destination.startsWith(TAG_REF_PREFIX);
+  return spec.source.startsWith(TAG_REF_PREFIX) || gitcmd.refExists(repoRoot, TAG_REF_PREFIX + spec.source);
 }
 
 function judgeMerge(merge: Merge, repoRoot: string, repoKey: string | null, row: GatedRepo | null, report: Report, hint: string): void {

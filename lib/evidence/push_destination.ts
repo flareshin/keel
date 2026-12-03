@@ -6,9 +6,9 @@ export type PushedRef = { source: string; destination: string | null };
 
 export type PushTarget = { remote: string | null; namesRefspecs: boolean; spec: PushedRef };
 
+export const TAG_REF_PREFIX = 'refs/tags/';
 const CURRENT_BRANCH_NAMES: ReadonlySet<string> = new Set(['HEAD', '@']);
 const BRANCH_REF_PREFIXES = ['refs/heads/', 'heads/'];
-const TAG_REF_PREFIX = 'refs/tags/';
 const UPSTREAM_PUSH_MODES: ReadonlySet<string> = new Set(['upstream', 'tracking']);
 const DEFAULT_PUSH_MODE = 'simple';
 

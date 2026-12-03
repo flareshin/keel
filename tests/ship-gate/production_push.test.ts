@@ -27,7 +27,8 @@ function assertDeniedAsAProductionPush(run: Run, command: string): void {
 function assertDeniedAsAProductionDelete(run: Run, command: string): void {
   assert.equal(run.rc, DENIED, command + '\n' + run.stderr);
   assert.ok(run.stderr.includes('[F-irreversible]'), command + '\n' + run.stderr);
-  assert.ok(run.stderr.includes('production is never deleted by a push'), command + '\n' + run.stderr);
+  assert.ok(run.stderr.includes('this push deletes production, and production is never deleted by a push; review and test evidence cannot lift this. '
+    + 'Delete it on the hosting service yourself if that is really meant'), command + '\n' + run.stderr);
 }
 
 describe('ProductionPushTest', () => {

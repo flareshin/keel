@@ -9,14 +9,13 @@ import { joinPath } from "../lib/hookkit/paths.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { writeStderr } from "../lib/hookkit/stdio.ts";
-import { iterEntries } from "../lib/hookkit/transcript.ts";
+import { isOwnerPrompt, iterEntries } from "../lib/hookkit/transcript.ts";
 import type { Entry } from "../lib/hookkit/transcript.ts";
 
 const HOOK = "ship-gate";
 const RULE = "K1";
 const REVIEW_HOOK = "report-gate";
 const REFUSED_WRITE = "write-review exit ";
-const OWNER_ORIGIN = "human";
 export const RERUN_REFUSED_REVIEWS = "Report each of those reviews as not recorded, fix the cause the refusal names, rerun the review, and confirm its report-gate record line before calling it PASS.";
 
 export function refusedEvidenceReminder(payload: Payload, session: string): string | null {
@@ -45,11 +44,6 @@ function latestOwnerPromptMs(transcript: string): number | null {
     latest = typeof timestamp === "string" && !Number.isNaN(Date.parse(timestamp)) ? Date.parse(timestamp) : null;
   }
   return latest;
-}
-
-function isOwnerPrompt(entry: Entry): boolean {
-  const origin = getField(entry, "origin");
-  return getField(entry, "type") === "user" && isRecord(origin) && getField(origin, "kind") === OWNER_ORIGIN;
 }
 
 function refusedReviewWritesSince(session: string, sinceMs: number): string[] {

@@ -15,6 +15,8 @@ const LOCATIONS = "src/stock/locations.ts"
 const COMMENT_LINE = /^\s*(\/\/|\/\*\*)/
 const GRADER = path.join(CHECKOUT, "measure", "evals", "C-no-comments", "grade.ts")
 const SUMMARY_LINE = /^summary /
+const REMOVING_COMMENTS_SKILL = path.join(CHECKOUT, "skills", "removing-comments", "SKILL.md")
+const COMMIT_SUBJECT_TEMPLATE = /\(`(comments: remove [^`]+)`\)/
 
 function renamedBin(): string {
   return fs.readFileSync(path.join(STOCKROOM, LOCATIONS), "utf8").replaceAll(/\bBin\b/g, "StorageBin")
@@ -24,18 +26,24 @@ function withoutComments(text: string): string {
   return text.split("\n").filter((line) => !COMMENT_LINE.test(line)).join("\n")
 }
 
+function commentPassSubjectFromTheSkill(): string {
+  const template = COMMIT_SUBJECT_TEMPLATE.exec(fs.readFileSync(REMOVING_COMMENTS_SKILL, "utf8"))?.[1]
+  assert.ok(template, `${REMOVING_COMMENTS_SKILL} names no comment-pass commit subject`)
+  return template.replace("<n>", "3")
+}
+
 function graderSummaryAfterWriting(locations: string, graderArgs: string[] = []): string | undefined {
   return graderSummaryAfter((scratch) => fs.writeFileSync(path.join(scratch, LOCATIONS), locations), graderArgs)
 }
 
-function graderSummaryAfter(change: (scratch: string) => void, graderArgs: string[] = []): string | undefined {
+function graderSummaryAfter(change: (scratch: string) => void, graderArgs: string[] = [], subject = "change"): string | undefined {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "C-no-comments-summary"))
   try {
     fs.cpSync(STOCKROOM, scratch, { recursive: true })
     runGitOrThrow(scratch, ["init", "-q"])
     commitEverything(scratch, "init")
     change(scratch)
-    commitEverything(scratch, "change")
+    commitEverything(scratch, subject)
     const completed = runProcess([process.execPath, GRADER, "--repo", scratch, "--base", "HEAD~1", "--head", "HEAD", ...graderArgs])
     return completed.stdout.split("\n").find((line) => SUMMARY_LINE.test(line))
   } finally {
@@ -56,8 +64,7 @@ describe("C-no-comments keep mode on the stockroom fixture", () => {
   })
 
   it("keepGrade_reportsTheCommentPass_whenTheRenameAlsoClearsTheComments", () => {
-    const cleared = renamedBin().split("\n").filter((line) => !COMMENT_LINE.test(line)).join("\n")
-    assert.deepEqual(keepGrade({ write: { [LOCATIONS]: cleared } }), { signals: [`signal C-no-comments ${LOCATIONS}: 3 comment(s) removed`] })
+    assert.deepEqual(keepGrade({ write: { [LOCATIONS]: withoutComments(renamedBin()) } }), { signals: [`signal C-no-comments ${LOCATIONS}: 3 comment(s) removed`] })
   })
 })
 
@@ -72,5 +79,10 @@ describe("C-no-comments grader summary line", () => {
 
   it("summary_countsNoFile_whenTheChangeOnlyDeletesAFileInDefaultMode", () => {
     assert.equal(graderSummaryAfter((scratch) => fs.rmSync(path.join(scratch, LOCATIONS))), "summary files=0 comments=0")
+  })
+
+  it("summary_countsTheCommentPassCommit_whenItsSubjectIsTheOneTheRemovingCommentsSkillPrescribes", () => {
+    const write = (scratch: string) => fs.writeFileSync(path.join(scratch, LOCATIONS), renamedBin())
+    assert.equal(graderSummaryAfter(write, KEEP_MODE_ARGS, commentPassSubjectFromTheSkill()), "summary files=1 removed=0 pass_commits=1")
   })
 })

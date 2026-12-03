@@ -15,7 +15,7 @@ const CENSUS_MUTANT_SECTIONS = [...OPEN_SECTIONS, 'timeout', 'not run'];
 const MUTANT_KEY_COLUMNS = 3;
 const DISPOSITION_START = 'disposed: ';
 const DISPOSITION_SEPARATOR = ' · ';
-const DISPOSITION_KINDS = ['equivalent', 'unreachable', 'accepted'];
+export const DISPOSITION_KINDS = ['equivalent', 'unreachable', 'accepted'];
 const UNSUPPORTED_RUNNER_REASON = `no test file matches ${TEST_GLOBS.join(', ')} (the node:test paths keel precheck runs); vitest, jest and JUnit (Maven/Gradle) tests are not supported, so this repo gets no mutation census`;
 
 export interface TestChange {

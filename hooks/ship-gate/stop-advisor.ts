@@ -4,14 +4,13 @@ import { FireLog } from "../lib/hookkit/fires.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { writeStderr } from "../lib/hookkit/stdio.ts";
-import { contentOf, iterEntries } from "../lib/hookkit/transcript.ts";
+import { contentOf, isOwnerPrompt, iterEntries } from "../lib/hookkit/transcript.ts";
 import type { Entry } from "../lib/hookkit/transcript.ts";
 
 const HOOK = "ship-gate";
 const RULE = "K1";
 const ADVISOR_TOOL = "advisor";
 const ADVISOR_ATTACHMENT = "advisor_tool";
-const OWNER_ORIGIN = "human";
 const SUBSTANTIVE_TOOL_CALLS = 6;
 export const CALL_ADVISOR = "Call advisor() now, weigh its advice, then finish the turn.";
 
@@ -57,11 +56,6 @@ function advisorAvailability(entry: Entry): boolean | null {
   const attachment = getField(entry, "attachment");
   if (!isRecord(attachment) || getField(attachment, "type") !== ADVISOR_ATTACHMENT) return null;
   return getField(attachment, "available") === true;
-}
-
-function isOwnerPrompt(entry: Entry): boolean {
-  const origin = getField(entry, "origin");
-  return getField(entry, "type") === "user" && isRecord(origin) && getField(origin, "kind") === OWNER_ORIGIN;
 }
 
 function countWork(turn: TurnWork, entry: Entry): void {

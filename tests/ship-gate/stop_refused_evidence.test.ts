@@ -144,6 +144,15 @@ describe('StopRefusedEvidenceTest', () => {
     assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
   });
 
+  test('stop_stillBlocks_whenAFiresLineWithInvalidUtf8ComesBeforeTheRefusal', (t) => {
+    const sandbox = sandboxFor(t);
+    mkdirSync(join(sandbox.data, 'logs'), { recursive: true });
+    const refusalLine = Buffer.from(JSON.stringify(fire('2026-12-01T10:05:00Z', REFUSAL)) + '\n');
+    writeFileSync(join(sandbox.data, 'logs', 'keel-fires.jsonl'), Buffer.concat([Buffer.from([0xff, 0x0a]), refusalLine]));
+    const reason = blockReason(stop(sandbox, [ownerPrompt()]));
+    assert.ok(reason.includes('fix_delta claims the high-only bar'), reason);
+  });
+
   test('stop_blocks_whenTheRefusalHasTheOwnersPromptTimestamp', (t) => {
     const sandbox = sandboxFor(t);
     writeFires(sandbox, [fire(PROMPT_TS, REFUSAL)]);

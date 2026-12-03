@@ -6,6 +6,8 @@ import { trimSpace } from "./text.ts";
 
 export type Entry = Record<string, unknown>;
 
+const OWNER_ORIGIN = "human";
+
 export function textOf(content: unknown): string | null {
   if (typeof content === "string") return content;
   if (isRecord(content)) {
@@ -47,6 +49,11 @@ function messageOf(entry: Entry): Entry {
 export function roleOf(entry: Entry): unknown {
   const role = textOrEmpty(getField(messageOf(entry), "role"), "message.role");
   return role !== "" ? role : getField(entry, "type");
+}
+
+export function isOwnerPrompt(entry: Entry): boolean {
+  const origin = getField(entry, "origin");
+  return getField(entry, "type") === "user" && isRecord(origin) && getField(origin, "kind") === OWNER_ORIGIN;
 }
 
 export function contentOf(entry: Entry): unknown {

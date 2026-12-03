@@ -1,12 +1,14 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { chmodSync, rmSync } from "node:fs"
+import { chmodSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { after, describe, it } from "node:test"
-import { bindPrecheck, DELETED_BLOB, precheckRequirement, precheckTreeOf, undisposedSurvivors } from "../../lib/precheck/binding.ts"
+import { bindPrecheck, DELETED_BLOB, DISPOSITION_KINDS, precheckRequirement, precheckTreeOf, undisposedSurvivors } from "../../lib/precheck/binding.ts"
 import { committedRepo, writeFiles } from "./fixture.ts"
 
 const KEEL = join(import.meta.dirname, "..", "..", "bin", "keel")
+const LENS_REVIEW = join(import.meta.dirname, "..", "..", "workflows", "lens-review.js")
+const DISPOSITION_FORMAT_KINDS = /const DISPOSITION_FORMAT = 'disposed: <mutant> · ([a-z|]+) · <reason>'/
 const TREE = "4f1c9e2a7b3d58e60c1f9a2b7d4e3c5a6b8d9e0f"
 
 describe("bindPrecheck", () => {
@@ -268,5 +270,13 @@ describe("undisposedSurvivors", () => {
     const text = census(`disposed: ${UNREACHED} · unreachable · b is always false here`, rerun(REVIEWED, "still survived", `  ${SURVIVOR}  ran: tests/b.test.ts`))
 
     assert.deepEqual(undisposedSurvivors(text, REVIEWED).open, [`${SURVIVOR}  ran: tests/a.test.ts  coverage unknown`])
+  })
+})
+
+describe("disposition kinds", () => {
+  it("lensReviewDispositionFormat_namesExactlyTheKindsUndisposedSurvivorsAccepts", () => {
+    const kinds = DISPOSITION_FORMAT_KINDS.exec(readFileSync(LENS_REVIEW, "utf8"))?.[1]
+    assert.ok(kinds, `${LENS_REVIEW} has no DISPOSITION_FORMAT line`)
+    assert.deepEqual(kinds.split("|"), DISPOSITION_KINDS)
   })
 })

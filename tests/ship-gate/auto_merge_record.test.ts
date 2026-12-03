@@ -226,6 +226,7 @@ describe('AutoMergeForgeryTest', () => {
     const run = landOnMain(feature);
     assert.equal(run.rc, 2, `ship-gate took a forged auto_merge record as approval:\n${run.stdout}${run.stderr}`);
     assert.ok(run.stderr.includes(NO_APPROVAL), run.stderr);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
     const chain = showChain(feature);
     assert.equal(chain.approved, false);
     assert.equal(chain.auto_merge, false);
@@ -234,6 +235,7 @@ describe('AutoMergeForgeryTest', () => {
   test('forgery_isNotShownAsAutoMerged_whenTheRecordNamesAChainThatDidNotPass', (t) => {
     const feature = reviewedAndTestedFeature(t, AUTO_MERGE_REGISTRY, 'NEEDS_FIXES');
     writeRecordWithoutTargetRef(feature);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
     assert.equal(showChain(feature).auto_merge, false);
   });
 

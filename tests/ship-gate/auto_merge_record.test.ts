@@ -35,8 +35,8 @@ function autoMergeRecords(sandbox: Sandbox): any[] {
   return sandbox.evidenceFiles('auto_merge').map(readJson);
 }
 
-function showChain(feature: Feature): any {
-  const run = feature.sandbox.keel(['evidence', 'show', '--repo', feature.repo.path, '--root', ROOT]);
+function showChain(feature: Feature, root = ROOT): any {
+  const run = feature.sandbox.keel(['evidence', 'show', '--repo', feature.repo.path, '--root', root]);
   assert.equal(run.rc, 0, run.stderr);
   return run.json.chains[0];
 }
@@ -132,6 +132,17 @@ describe('AutoMergeRecordTest', () => {
     const chain = showChain(feature);
     assert.equal(chain.auto_merge, true);
     assert.equal(chain.approved, false);
+  });
+
+  test('evidenceShow_reportsNoAutoMerge_forAChainTheLandedRecordDoesNotName', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    assert.equal(landOnMain(feature).rc, 0);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
+    feature.repo.branch('later');
+    feature.repo.commit({ 'src/later.py': 'print(2)\n' });
+    feature.sandbox.review(feature.repo, { runId: 'rv-later-0001' });
+    assert.equal(showChain(feature).auto_merge, true);
+    assert.equal(showChain(feature, 'rv-later-0001').auto_merge, false);
   });
 
   test('evidenceShow_reportsNoAutoMerge_whenTheAllowedPushNeverReachedMain', (t) => {

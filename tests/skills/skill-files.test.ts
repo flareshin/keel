@@ -20,7 +20,6 @@ const CODE = /```[\s\S]*?```|`[^`\n]*`/g;
 const DESIGN = join(KEEL_HOME, "docs", "DESIGN.md");
 const README = join(KEEL_HOME, "README.md");
 const CHECKED_LAYOUT_ROWS = ["bin/", "lib/", "measure/", "skills/", "workflows/", "agents/", "docs/"];
-const LAYOUT_BLOCK = /^## Layout\n\n```\n([\s\S]*?)^```/m;
 const LAYOUT_COLUMN_GAP = /\s{2,}/;
 const ENTRY_NOTE = /\s*\(.*\)$/;
 const LEDGER_HEADER = "id\tscope\ttype\tstatement\tlayer\tenforced_at\twhy_not_stronger\tjustification\tincidents\tmetric\treview_by\tgrace_until\tstatus";
@@ -61,7 +60,7 @@ function fencedBlockAfter(text: string, labelLine: string): string | null {
 }
 
 function layoutListings(readme: string): Map<string, string[]> {
-  const block = LAYOUT_BLOCK.exec(readme)?.[1] ?? "";
+  const block = fencedBlockAfter(readme, "## Layout\n") ?? "";
   const listings = new Map<string, string[]>();
   for (const line of splitlines(block)) {
     const [row = "", listing = ""] = line.split(LAYOUT_COLUMN_GAP);

@@ -127,7 +127,7 @@ function main(argv: string[]): number {
   }
   const started = new Date()
   const rawDir = createRawDir(plan, started)
-  const results = runPlan(plan, rawDir)
+  const results = runPlanThenRemoveTheEmptyVault(plan, rawDir)
   saveConfig(rawDir, plan, results, started)
   return gradeAndWrite(plan, rawDir, results, { run_ts: utcSeconds(started), ...savedProvenance(rawDir) }, {})
 }
@@ -270,6 +270,14 @@ function createRawDir(plan: Plan, started: Date): string {
   fs.mkdirSync(rawDir, { recursive: true })
   saveConfig(rawDir, plan, [], started)
   return rawDir
+}
+
+function runPlanThenRemoveTheEmptyVault(plan: Plan, rawDir: string): RunResult[] {
+  try {
+    return runPlan(plan, rawDir)
+  } finally {
+    if (plan.emptyVaultDir !== null) fs.rmSync(plan.emptyVaultDir, { recursive: true, force: true })
+  }
 }
 
 function runPlan(plan: Plan, rawDir: string): RunResult[] {

@@ -123,13 +123,30 @@ describe('AutoMergeRecordTest', () => {
     assert.equal(run.rc, 2, `a landing went through with no auto_merge record:\n${run.stdout}${run.stderr}`);
   });
 
-  test('evidenceShow_marksTheChainAutoMergedButNotApproved_afterAnAllowedLanding', (t) => {
+  test('evidenceShow_marksTheChainAutoMergedButNotApproved_afterTheAllowedLandingReachesMain', (t) => {
     const feature = reviewedAndTestedFeature(t);
     assert.equal(showChain(feature).auto_merge, false);
     assert.equal(landOnMain(feature).rc, 0);
+    feature.repo.git('push', '-q', 'origin', 'HEAD:main');
     const chain = showChain(feature);
     assert.equal(chain.auto_merge, true);
     assert.equal(chain.approved, false);
+  });
+
+  test('evidenceShow_reportsNoAutoMerge_whenTheAllowedPushNeverReachedMain', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    assert.equal(landOnMain(feature).rc, 0);
+    assert.equal(autoMergeRecords(feature.sandbox).length, 1);
+    assert.equal(showChain(feature).auto_merge, false);
+  });
+
+  test('evidenceShow_reportsNoAutoMerge_whenTheRecordedHeadIsUnknownToTheClone', (t) => {
+    const feature = reviewedAndTestedFeature(t);
+    assert.equal(landOnMain(feature).rc, 0);
+    const reader = feature.sandbox.clone('acme', 'app', 'reader');
+    const run = feature.sandbox.keel(['evidence', 'show', '--repo', reader.path, '--root', ROOT]);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.chains[0].auto_merge, false);
   });
 
   test('evidenceShow_reportsNoAutoMerge_forARepoTheRegistryDoesNotGate', (t) => {

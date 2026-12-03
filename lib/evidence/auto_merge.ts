@@ -1,6 +1,7 @@
 import { stringifySorted } from '../../measure/lib/measurekit/json.ts';
 import { buildChains } from './chain.ts';
 import type { Chain } from './chain.ts';
+import * as gitcmd from './gitcmd.ts';
 import * as registry from './registry.ts';
 import type { GatedRepo } from './registry.ts';
 import * as store from './store.ts';
@@ -48,11 +49,26 @@ export function record(landing: Landing): store.Evidence | null {
   return recorded ? null : store.write(KIND, landing, landing.repo);
 }
 
-export function autoMerged(chain: Chain, repoKey: string, row: GatedRepo | null): boolean {
+export function autoMerged(chain: Chain, repoKey: string, row: GatedRepo | null, repoRoot: string): boolean {
   if (row === null || !registry.mergesWithoutApproval(row) || chain.head.verdict !== verify.PASS) return false;
   const head = stringifySorted(chainHead(chain));
   return store.load(KIND, repoKey).some((evidence) =>
-    Array.isArray(evidence['chains']) && evidence['chains'].some((named: unknown) => stringifySorted(named) === head));
+    Array.isArray(evidence['chains']) && evidence['chains'].some((named: unknown) => stringifySorted(named) === head)
+    && reachedTarget(evidence, row, repoRoot));
+}
+
+function reachedTarget(evidence: store.Evidence, row: GatedRepo, repoRoot: string): boolean {
+  const target = evidence['promote'] === true ? registry.productionBranch(row) : row.integrationBase;
+  const landed = evidence['head'];
+  if (target === null || typeof landed !== 'string') return false;
+  const targetRef = `refs/remotes/origin/${target}`;
+  if (!gitcmd.refExists(repoRoot, targetRef)) return false;
+  try {
+    return gitcmd.isAncestor(repoRoot, landed, targetRef);
+  } catch (error) {
+    if (error instanceof gitcmd.MissingCommit) return false;
+    throw error;
+  }
 }
 
 function chainHead(chain: Chain): ChainHead {

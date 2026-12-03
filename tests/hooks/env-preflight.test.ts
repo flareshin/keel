@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts";
-import { assertBulletIdsSeeded, assertFired, bash, ENV_PREFLIGHT, HookSandbox } from "./helpers.ts";
+import { assertBulletIdsSeeded, assertFired, bash, ENV_PREFLIGHT, HookSandbox, KEEL_HOME } from "./helpers.ts";
 import type { HookResult } from "./helpers.ts";
 
 const PIN_17 = "JAVA_HOME=$(/usr/libexec/java_home -v 17)";
@@ -226,5 +226,50 @@ describe("JdkMapGlobTest", () => {
     sandbox.write(join(sandbox.overlay, "stack-data", "spring-maven", "jdk.tsv"), "origin_glob\tjdk\nacmecorp/[z-a]\t17\n");
     assertPassed(check("mvn -q test"));
     assertFired(sandbox, "S-jdk", "error", "env-preflight");
+  });
+});
+
+describe("ObserveModeTest", () => {
+  function givenKeelLedger(edit: (line: string) => string): void {
+    const ledger = readFileSync(join(KEEL_HOME, "ledger.tsv"), "utf8");
+    const edited = ledger.split("\n").map((line) => (line.startsWith("S-jdk\t") ? edit(line) : line)).join("\n");
+    const home = join(sandbox.root, "keel-home");
+    sandbox.write(join(home, "ledger.tsv"), edited);
+    sandbox.env["KEEL_HOME"] = home;
+  }
+
+  function observeSJdk(line: string): string {
+    return line.replace(/\tactive$/, "\tobserve");
+  }
+
+  function outcomesOf(ruleId: string): string[] {
+    return sandbox.fires().filter((fire) => fire.rule_id === ruleId).map((fire) => fire.outcome);
+  }
+
+  it("mvn_passesAndLogsOneWouldDeny_whenTheSJdkRowObserves", () => {
+    givenKeelLedger(observeSJdk);
+    assertPassed(check("mvn -q test"));
+    const [fire] = assertFired(sandbox, "S-jdk", "would-deny", "env-preflight");
+    assert.equal(fire?.repo, "acmecorp/billing");
+    assert.equal(fire?.detail, "mvn without JDK 17");
+    assert.deepEqual(outcomesOf("S-jdk"), ["would-deny"]);
+  });
+
+  it("mvn_logsAWouldDenyPerUnpinnedBuild_whenTheSJdkRowObserves", () => {
+    givenKeelLedger(observeSJdk);
+    assertPassed(check(`mvn -q test && ${PIN_17} mvn verify && mvn package`));
+    assert.deepEqual(outcomesOf("S-jdk"), ["would-deny", "pass", "would-deny"]);
+  });
+
+  it("mvn_denied_whenTheSJdkRowIsActive", () => {
+    givenKeelLedger((line) => line);
+    assertDenied(check("mvn -q test"));
+    assert.deepEqual(outcomesOf("S-jdk"), ["deny"]);
+  });
+
+  it("mvn_denied_whenTheKeelLedgerIsMalformed", () => {
+    givenKeelLedger((line) => observeSJdk(line).split("\t").slice(0, 5).join("\t"));
+    assertDenied(check("mvn -q test"));
+    assert.deepEqual(outcomesOf("S-jdk"), ["deny"]);
   });
 });

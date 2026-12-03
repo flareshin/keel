@@ -1,5 +1,7 @@
-import { overlayPath } from "../../../hooks/lib/hookkit/env.ts";
+import { keelHome, overlayDir, overlayPath } from "../../../hooks/lib/hookkit/env.ts";
 import { FireLog } from "../../../hooks/lib/hookkit/fires.ts";
+import { observedRuleIds } from "../../../measure/lib/measurekit/ledger.ts";
+import { WOULD_DENY } from "../../../measure/lib/measurekit/fireslog.ts";
 import { readTsv } from "../../../hooks/lib/hookkit/overlay.ts";
 import * as protocol from "../../../hooks/lib/hookkit/protocol.ts";
 import type { Payload } from "../../../hooks/lib/hookkit/protocol.ts";
@@ -113,7 +115,12 @@ function checkMavenJdk(payload: Payload, fires: FireLog): number {
     if (required === null) continue;
     const [repoKey, major] = required;
     if (!pinsJdk(build, major)) {
-      fires.append(RULE, "deny", { repo: repoKey, detail: `mvn without JDK ${major}` });
+      const detail = `mvn without JDK ${major}`;
+      if (observedRuleIds(keelHome(), overlayDir()).has(RULE)) {
+        fires.append(RULE, WOULD_DENY, { repo: repoKey, detail });
+        continue;
+      }
+      fires.append(RULE, "deny", { repo: repoKey, detail });
       const retry = retryCommand(commandLine, build, major, cwd);
       return protocol.deny(denyMessage(build, major, repoKey, retry));
     }

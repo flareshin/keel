@@ -78,6 +78,20 @@ describe('PrepareTest', () => {
     assert.equal('precheck_survivors' in delta, false);
   });
 
+  test('prepareCli_recordsThePrecheckTextItDecidedTheSurvivorsFrom_besideTheSurvivors', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('tests/a.test.ts', 'export {}\n');
+    for (const name of ['a', 'b', 'c']) repo.write(`lib/${name}.ts`, `export const ${name} = 1\n`);
+    const root = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }]).diff_outputs[0]);
+    const census = `precheck tree ${root.snapshot_tree}\nblobs     none\nsurvived\n  lib/a.ts:1:24  boundary  1 → 0  ran: tests/a.test.ts`;
+
+    const decided = JSON.parse(preparedByCli(box, [{ repo: repo.path, base }], { precheck: census }).diff_outputs[0]);
+    const delta = JSON.parse(preparedByCli(box, [{ repo: repo.path, base, since: root.snapshot_tree }], { precheck: census }).diff_outputs[0]);
+
+    assert.equal(decided.survivors_precheck, census);
+    assert.equal('survivors_precheck' in delta, false);
+  });
+
   test('prepareCli_keepsTheTargetWithoutSurvivors_whenThePrecheckHasNoTreeHeader', (t) => {
     const { box, repo, base } = setUp(t);
     repo.write('lib/a.ts', 'export const a = 1\n');

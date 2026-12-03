@@ -386,8 +386,10 @@ test('lensReview_refusesTheCensusThatKeelPrecheckRunPrinted_untilEachSurvivorIsD
   const openLines = JSON.parse(open.diff_outputs[0]).precheck_survivors.open
   const dispositions = openLines.map((line) => `disposed: ${line.replace(/  (?:ran|coverage|test)\b.*$/, '')} · accepted · the added pick(false) test is meant to observe it`)
 
+  const disposed = `${census.trimEnd()}\n${dispositions.join('\n')}`
   const refused = await review(census)
-  const result = await review(`${census.trimEnd()}\n${dispositions.join('\n')}`)
+  const result = await review(disposed)
+  const staleRun = await createRuntime({ respond: shellResponder(box) }).run('lens-review', { diffs: [{ repo, base: 'main' }], precheck: census, auditMode: 'split', prepared: cliPrepared(box, { diffs: [{ repo, base: 'main' }], precheck: disposed }) })
 
   assert.match(census, /\nsurvived|\nno test reaches/)
   assert.ok(openLines.length > 0)
@@ -396,6 +398,8 @@ test('lensReview_refusesTheCensusThatKeelPrecheckRunPrinted_untilEachSurvivorIsD
   assert.equal(result.verdict, 'PASS', result.error)
   assert.equal(result.precheck.status, 'bound', result.precheck.reason)
   assert.equal(result.precheck.survivors, 'no-rerun')
+  assert.equal(staleRun.verdict, 'ERROR')
+  assert.match(staleRun.error, /^args\.prepared decided the survivors from a different precheck than args\.precheck/)
 })
 
 test('lensReview_dropsTheCensusAsStale_whenKeelPrecheckRunStoppedAtARedBaseline', NEEDS_TYPESCRIPT, async () => {

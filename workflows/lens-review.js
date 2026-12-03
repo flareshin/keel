@@ -302,9 +302,12 @@ function findMissingPrecheck(target) {
 }
 
 function findUndisposedSurvivors(precheck, target) {
-  if (DIFFS[0].since || precheck?.status !== 'bound') return null
+  if (DIFFS[0].since) return null
+  if (A.precheck === undefined && target.survivors_precheck !== undefined) return 'args.prepared decided the survivors from a precheck, but args.precheck is missing: pass the same precheck text as args.precheck'
+  if (precheck?.status !== 'bound') return null
   const survivors = target.precheck_survivors
   if (!isSurvivorsShaped(survivors)) return 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed'
+  if (target.survivors_precheck !== A.precheck) return 'args.prepared decided the survivors from a different precheck than args.precheck: run keel review prepare with this request, this precheck included, and pass its output as args.prepared'
   const { open, refused_dispositions: refused } = survivors
   if (open.length === 0 && refused.length === 0) return null
   return [

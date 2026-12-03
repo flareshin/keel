@@ -78,7 +78,9 @@ naming the reviewed tree nor named by a valid disposition line. A mutant the rer
 left not run, timed out or invalid is not killed. A disposition that names no census
 mutant, or has another kind or an empty reason, is refused too. The refusal lists
 each open mutant line and each refused disposition. `keel review prepare` decides
-this as `precheck_survivors`, so such a review needs `prepared`; a census `not run`
+this as `precheck_survivors` and records the precheck text it read as
+`survivors_precheck`, so such a review needs `prepared` made from the same text as
+its `precheck` argument, and is refused when the two differ or the argument is missing; a census `not run`
 line (the time budget ran out) is not refused and stays a reported line. A stale
 precheck is dropped as before, and a delta review reuses the root precheck without
 this check. Dispositions are author claims: the tests and contract lenses check each

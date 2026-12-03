@@ -42,7 +42,7 @@ function withPrecheckBinding(target: JsonObject, precheckTree: string): JsonObje
 function withUndisposedSurvivors(target: JsonObject, precheck: string): JsonObject {
   const binding = target['precheck_binding'];
   if (!binding) return target;
-  return { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) } };
+  return { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) }, survivors_precheck: precheck };
 }
 
 function withPrecheckRequirement(target: JsonObject): JsonObject {

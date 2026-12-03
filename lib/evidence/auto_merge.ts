@@ -16,19 +16,24 @@ export interface ChainHead {
   review_evidence_id: string;
 }
 
+export interface OutgoingToTarget extends Outgoing {
+  targetRef: string;
+}
+
 export interface Landing {
   [key: string]: unknown;
   repo: string;
   head: string;
   base: string;
   promote: boolean;
+  target_ref: string;
   chains: ChainHead[];
   tests_evidence_id: string | null;
   source: string;
   session_id: string;
 }
 
-export function landingWithoutApproval(outgoing: Outgoing, decision: Decision, sessionId: string): Landing | null {
+export function landingWithoutApproval(outgoing: OutgoingToTarget, decision: Decision, sessionId: string): Landing | null {
   if (!decision.ok || decision.rootRunIds.length === 0 || !registry.mergesWithoutApproval(outgoing.row)) return null;
   if (!outgoing.promote && !outgoing.needsApproval) return null;
   const landed = buildChains(store.loadReviews(outgoing.repoKey)).filter((chain) => decision.rootRunIds.includes(chain.rootRunId));
@@ -38,7 +43,7 @@ export function landingWithoutApproval(outgoing: Outgoing, decision: Decision, s
   if (unapproved.length === 0) return null;
   return {
     repo: outgoing.repoKey, head: outgoing.head, base: outgoing.mergeBase, promote: outgoing.promote,
-    chains: unapproved.map(chainHead), tests_evidence_id: decision.testsEvidenceId, source: WRITER, session_id: sessionId,
+    target_ref: outgoing.targetRef, chains: unapproved.map(chainHead), tests_evidence_id: decision.testsEvidenceId, source: WRITER, session_id: sessionId,
   };
 }
 
@@ -58,13 +63,11 @@ export function autoMerged(chain: Chain, repoKey: string, row: GatedRepo | null,
 }
 
 function reachedTarget(evidence: store.Evidence, row: GatedRepo, repoRoot: string): boolean {
-  const target = evidence['promote'] === true ? registry.productionBranch(row) : row.integrationBase;
   const landed = evidence['head'];
-  if (target === null || typeof landed !== 'string') return false;
-  const targetRef = `refs/remotes/origin/${target}`;
-  if (!gitcmd.refExists(repoRoot, targetRef)) return false;
+  const target = evidence['target_ref'] ?? `origin/${row.integrationBase}`;
+  if (typeof landed !== 'string' || typeof target !== 'string') return false;
   try {
-    return gitcmd.isAncestor(repoRoot, landed, targetRef);
+    return gitcmd.isAncestor(repoRoot, landed, `refs/remotes/${target}`);
   } catch (error) {
     if (error instanceof gitcmd.MissingCommit) return false;
     throw error;

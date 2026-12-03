@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import * as gitcmd from '../../lib/evidence/gitcmd.ts';
+import { logReviewScore } from '../../lib/evidence/scores.ts';
 import { KEEL, KEEL_HOME, Sandbox, expireEvidence, readJson } from './helpers.ts';
 import type { Repo, ReviewOptions, Run } from './helpers.ts';
 import { loadScaledMs } from '../load.ts';
@@ -957,5 +958,85 @@ describe('KeelHomeCommandTest', () => {
   test('keelHome_exits2_whenGivenArguments', (t) => {
     const run = new Sandbox(t).keel(['home', 'extra']);
     assert.equal(run.rc, 2);
+  });
+});
+
+function scoresLog(sandbox: Sandbox): any[] {
+  const path = join(sandbox.data, 'logs', 'keel-review-scores.jsonl');
+  if (!existsSync(path)) return [];
+  return readFileSync(path, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+}
+
+describe('ScoreLogTest', () => {
+  test('writeReview_logsTheScoreAndItsCounts_whenTheReportCarriesAScoreLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = 'VERDICT: PASS\n\nScore: 87/100 for the new code (high 0, medium 1, low 1; score v1, root review)\n\nMerge-blocking: none';
+    const run = writeWithReport(sandbox, repo, 'PASS', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.score, 87);
+    const logged = scoresLog(sandbox).map((r) => [r.evidence_id, r.repo, r.run_id, r.verdict, r.paths, r.score, r.high, r.medium, r.low, r.score_version, r.round]);
+    assert.deepEqual(logged, [[run.json.evidence_id, 'acme/app', 'rv-root-0001', 'PASS', 2, 87, 0, 1, 1, 1, 'root']]);
+    assert.equal(scoresLog(sandbox)[0].lenses, null);
+  });
+
+  test('writeReview_logsEachLensScore_whenTheReportCarriesALensScoresLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = [
+      'VERDICT: PASS', '',
+      'Score: 87/100 for the new code (high 0, medium 1, low 1; score v1, root review)',
+      'Lens scores (high/medium/low): contract 90 (0/1/0), writing-readable-code 97 (0/0/1), rule-checks 100 (0/0/0)',
+    ].join('\n');
+    assert.equal(writeWithReport(sandbox, repo, 'PASS', report).rc, 0);
+    assert.deepEqual(scoresLog(sandbox)[0].lenses, [
+      { lens: 'contract', score: 90, high: 0, medium: 1, low: 0 },
+      { lens: 'writing-readable-code', score: 97, high: 0, medium: 0, low: 1 },
+      { lens: 'rule-checks', score: 100, high: 0, medium: 0, low: 0 },
+    ]);
+  });
+
+  test('writeReview_logsANullScore_whenTheReviewWasIncomplete', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = 'VERDICT: NEEDS_FIXES\n\nScore: n/a (the review is incomplete; score v1, delta review)\n\nMerge-blocking: none';
+    const run = writeWithReport(sandbox, repo, 'NEEDS_FIXES', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.deepEqual(scoresLog(sandbox).map((r) => [r.score, r.high, r.round]), [[null, null, 'delta']]);
+  });
+
+  test('writeReview_logsNoScore_whenTheReportHasNoScoreLine', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const run = writeWithReport(sandbox, repo, 'PASS', 'VERDICT: PASS\n\nMerge-blocking: none');
+    assert.equal(run.rc, 0, run.stderr);
+    assert.equal(run.json.score, null);
+    assert.deepEqual(scoresLog(sandbox), []);
+  });
+
+  test('writeReview_stillWritesEvidence_whenTheScoreLogCannotBeWritten', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    writeFileSync(join(sandbox.data, 'logs'), 'not a directory');
+    const report = 'VERDICT: PASS\n\nScore: 97/100 for the new code (high 0, medium 0, low 1; score v1, root review)\n\nMerge-blocking: none';
+    const run = writeWithReport(sandbox, repo, 'PASS', report);
+    assert.equal(run.rc, 0, run.stderr);
+    assert.match(run.json.score_error, /EEXIST|ENOTDIR/);
+    assert.equal(run.json.score, undefined);
+    assert.equal(sandbox.evidenceFiles('review').length, 1);
+  });
+
+  test('logReviewScore_returnsNullAndLogsNothing_whenTheReportHasNoScoreLine', () => {
+    const review = { evidenceId: 'review-x', repo: 'acme/app', rootRunId: 'rv-root-0001', runId: 'rv-root-0001', verdict: 'PASS', paths: 1 };
+    assert.strictEqual(logReviewScore('VERDICT: PASS\n\nMerge-blocking: none', review), null);
+  });
+
+  test('writeReview_logsTheScoreOnce_whenTheSameReviewIsWrittenTwice', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = feature(sandbox);
+    const report = 'VERDICT: PASS\n\nScore: 100/100 for the new code (high 0, medium 0, low 0; score v1, root review)';
+    assert.equal(writeWithReport(sandbox, repo, 'PASS', report).rc, 0);
+    assert.equal(writeWithReport(sandbox, repo, 'PASS', report).rc, 0);
+    assert.equal(scoresLog(sandbox).length, 1);
   });
 });

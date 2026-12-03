@@ -7,7 +7,8 @@ const NEEDS_FIXES = 'NEEDS_FIXES';
 const BLOCKING_HEADING = 'Merge-blocking';
 const BLOCK_END = /\n(?:Non-blocking|Pre-existing|Optional|Adjusted|Refuted|KEEL-EVIDENCE)/;
 const ITEM_START = /^(?=- \[)/m;
-const ITEM_HEAD = /^- \[(high|medium)(?:, [^\]\n]*)?\] ([a-z0-9-]+)\/(\S+?): ([^\n]*)(?:\n {2}At: ([^\n]*?)(?: - [^\n]*)?$)?/m;
+export const FINDING_LENS_AND_ID = String.raw`([a-z0-9-]+)\/(\S+?): `;
+const ITEM_HEAD = new RegExp(String.raw`^- \[(high|medium)(?:, [^\]\n]*)?\] ${FINDING_LENS_AND_ID}([^\n]*)(?:\n {2}At: ([^\n]*?)(?: - [^\n]*)?$)?`, 'm');
 export const KEEL_EVIDENCE_LINE = new RegExp(`(?<![^\\n])[${SPACE_CHARS}]*KEEL-EVIDENCE: (\\{[^\\n]*\\})[${SPACE_CHARS}]*(?=\\n|$)`, 'gu');
 export const NO_LOCATION = /^N\/A\b/;
 

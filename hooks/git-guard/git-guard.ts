@@ -103,6 +103,10 @@ const UNREPLAYABLE_STAGING_TEXT =
   "This call pushes, and it also commits files staged in a way the hook cannot replay (a step other than a git add before the commit, interactive or patch staging, " +
   "a run-time expansion or unresolved directory in the staging command, or a staging command that fails), so the secret and path checks " +
   "cannot see what it would push; commit first, then push in a separate call.";
+const UNKNOWN_REPOSITORY_TEXT =
+  "The hook cannot tell which repository this commit lands in, so it cannot check that repository's commit rules; " +
+  "run it in its own call as git -C <dir> commit with a literal directory.";
+const COMMIT_IN_A_NAMED_REPOSITORY = "Run `git -C <dir> commit` in its own call, with a literal directory.";
 const PUSH_IN_A_SEPARATE_CALL = "Commit in one call, then push in a separate call.";
 const PUSH_WORD_RE = /\bpush\b/u;
 const PR_BODY_FILE_LONG_OPTION = "--body-file";
@@ -243,8 +247,10 @@ function nextStepFor(payload: Payload, violations: readonly Violation[]): string
   const runOrAsk = mayHoldKnownValue(command)
     ? protocol.ASK_USER
     : protocol.runYourself(`cd ${shlexQuote(protocol.cwdOrProcessDirectory(payload))} && ${command}`);
-  const onlyUnreplayableStaging = violations.every((violation) => violation.text === UNREPLAYABLE_STAGING_TEXT);
-  return onlyUnreplayableStaging ? `${PUSH_IN_A_SEPARATE_CALL}\n${runOrAsk}` : runOrAsk;
+  const onlyText = new Set(violations.map((violation) => violation.text)).size === 1 ? violations[0]?.text : undefined;
+  if (onlyText === UNREPLAYABLE_STAGING_TEXT) return `${PUSH_IN_A_SEPARATE_CALL}\n${runOrAsk}`;
+  if (onlyText === UNKNOWN_REPOSITORY_TEXT) return `${COMMIT_IN_A_NAMED_REPOSITORY}\n${runOrAsk}`;
+  return runOrAsk;
 }
 
 function commandOf(toolArgs: Payload): string {
@@ -735,7 +741,7 @@ function checkCommit(
   const toplevel = findToplevel(repoDirectory);
   if (toplevel === null) {
     const repoUnknown = !plainCallText || isUnresolved(repoDirectory) || earlierSteps.length > 0;
-    return repoUnknown ? [...violations, unreplayableStagingViolation(null)] : violations;
+    return repoUnknown ? [...violations, proceduralViolation(null, UNKNOWN_REPOSITORY_TEXT)] : violations;
   }
   const repoKey = findRepoKey(toplevel);
   const staging = sameCallStaging(args, repoDirectory, earlierSteps, toplevel, plainCallText);
@@ -745,11 +751,11 @@ function checkCommit(
 function stagedContentViolations(staging: readonly StagingCommand[] | null, toplevel: string, repoKey: string | null): Violation[] {
   if (staging !== null && staging.length === 0) return indexViolations(toplevel, repoKey, {});
   const found = staging === null ? null : checkAgainstIndexCopy(toplevel, staging, (env) => indexViolations(toplevel, repoKey, env));
-  return found ?? [unreplayableStagingViolation(repoKey), ...indexViolations(toplevel, repoKey, {})];
+  return found ?? [proceduralViolation(repoKey, UNREPLAYABLE_STAGING_TEXT), ...indexViolations(toplevel, repoKey, {})];
 }
 
-function unreplayableStagingViolation(repoKey: string | null): Violation {
-  return { ruleId: F_SECRETS, repo: repoKey, kind: PROCEDURAL_KIND, text: UNREPLAYABLE_STAGING_TEXT };
+function proceduralViolation(repoKey: string | null, text: string): Violation {
+  return { ruleId: F_SECRETS, repo: repoKey, kind: PROCEDURAL_KIND, text };
 }
 
 function indexViolations(toplevel: string, repoKey: string | null, env: NodeJS.ProcessEnv): Violation[] {

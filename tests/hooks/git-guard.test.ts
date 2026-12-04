@@ -1630,6 +1630,12 @@ describe("SameCallStagingTest", () => {
     assert.ok(result.stderr.includes(PROCEDURAL), result.stderr);
   }
 
+  function assertRepositoryUnknown(command: string, cwd?: string): void {
+    const result = guard(command, cwd);
+    assertDenied(result, "F-secrets");
+    assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
+  }
+
   function assertDeniedOnlyWithAPush(command: string, cwd?: string): void {
     assertPassed(guard(command, cwd));
     assertProceduralDenied(guard(`${command}\ngit push`, cwd));
@@ -1670,7 +1676,7 @@ describe("SameCallStagingTest", () => {
     assertSecretDenied(guard("git add -A && git commit -m wip", repo), "leak.txt");
   });
 
-  it("commit_denied_whenAddChainedAfterCdIntoRepo", () => {
+  it("commit_deniedOnlyWithAPush_whenAddChainedAfterCdIntoRepo", () => {
     assertDeniedOnlyWithAPush(`cd ${repo}; git add leak.txt; git commit -m wip`);
   });
 
@@ -1701,7 +1707,7 @@ describe("SameCallStagingTest", () => {
     assertPassed(guard(`cd ${link}/sub && git add inner.txt && git commit -m wip`));
   });
 
-  it("commit_denied_whenDotDotAfterASymlinkLeadsLogicallyAndPhysicallyToDifferentDirectories", () => {
+  it("commit_deniedOnlyWithAPush_whenDotDotAfterASymlinkLeadsLogicallyAndPhysicallyToDifferentDirectories", () => {
     const other = sandbox.makeRepo("example", "other");
     sandbox.write(join(other, "both.txt"), "nothing secret\n");
     sandbox.write(join(repo, "both.txt"), SECRET_LINE);
@@ -1738,23 +1744,20 @@ describe("SameCallStagingTest", () => {
     assertSecretDenied(guard("cd ~ && git add leak.txt && git commit -m wip"), "leak.txt");
   });
 
-  it("commit_denied_whenTheLeadingTildeIsQuotedOrNamesAnotherUserOrDirectoryStack", () => {
+  it("commit_deniedOnlyWithAPush_whenTheLeadingTildeIsQuotedOrNamesAnotherUserOrDirectoryStack", () => {
     sandbox.env["HOME"] = join(sandbox.root, "work");
     assertDeniedOnlyWithAPush('cd "~/example/app" && git add clean.txt && git commit -m wip');
     assertDeniedOnlyWithAPush("cd '~'/example/app && git add clean.txt && git commit -m wip");
-    assertDeniedOnlyWithAPush("cd ~nobody/example/app && git add clean.txt && git commit -m wip");
-    assertDeniedOnlyWithAPush("cd ~+ && git add clean.txt && git commit -m wip", repo);
-    assertDeniedOnlyWithAPush("cd ~- && git add clean.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenCdpathIsSetAndTheLeadingCdOperandIsRelative", () => {
+  it("commit_deniedOnlyWithAPush_whenCdpathIsSetAndTheLeadingCdOperandIsRelative", () => {
     sandbox.env["CDPATH"] = join(sandbox.root, "work");
     assertDeniedOnlyWithAPush("cd example/app && git add clean.txt && git commit -m wip", join(sandbox.root, "work"));
     assertSecretDenied(guard("cd ./example/app && git add leak.txt && git commit -m wip", join(sandbox.root, "work")), "leak.txt");
     assertSecretDenied(guard(`cd ${repo} && git add leak.txt && git commit -m wip`), "leak.txt");
   });
 
-  it("commit_denied_whenTheLeadingCdIsNotAPlainAndChainedLiteral", () => {
+  it("commit_deniedOnlyWithAPush_whenTheLeadingCdIsNotAPlainAndChainedLiteral", () => {
     const sub = join(repo, "sub");
     sandbox.write(join(sub, "inner.txt"), "nothing secret\n");
     sandbox.write(join(repo, "-", "clean.txt"), "nothing secret\n");
@@ -1763,19 +1766,15 @@ describe("SameCallStagingTest", () => {
     assertDeniedOnlyWithAPush(`cd ${repo} && cd sub && git add inner.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush(`git status && cd ${repo} && git add clean.txt && git commit -m wip`, repo);
     assertDeniedOnlyWithAPush(`cd ${repo} ${sub} && git add clean.txt && git commit -m wip`);
-    assertDeniedOnlyWithAPush("cd - && git add clean.txt && git commit -m wip", repo);
-    assertDeniedOnlyWithAPush(`cd -P ${repo} && git add clean.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush("cd +1 && git add clean.txt && git commit -m wip", repo);
     assertDeniedOnlyWithAPush(`cd ${repo} || git add clean.txt && git commit -m wip`, repo);
     assertDeniedOnlyWithAPush(`cd ${repo}\ngit add clean.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush(`FOO=1 cd ${repo} && git add clean.txt && git commit -m wip`);
-    assertDeniedOnlyWithAPush(`builtin cd ${repo} && git add clean.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush(`env cd ${repo} && git add clean.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush(`command cd ${repo} && git add clean.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush(`cd ${repo} > /dev/null && git add clean.txt && git commit -m wip`);
     assertDeniedOnlyWithAPush(`cd ${repo} && python3 gen.py && git add -A && git commit -m wip`);
     assertDeniedOnlyWithAPush(`cd ${repo} && git status && git add clean.txt && git commit -m wip`);
-    assertDeniedOnlyWithAPush(`cd ${join(sandbox.root, "work", "missing")} && git add clean.txt && git commit -m wip`, repo);
   });
 
   it("commit_deniedWithASeparateCallStep_whenOnlyTheStagingCannotBeReplayed", () => {
@@ -1794,13 +1793,13 @@ describe("SameCallStagingTest", () => {
     assert.ok(result.stderr.includes("Commit in one call, then push in a separate call.\n"), result.stderr);
   });
 
-  it("commit_denied_whenCdDashReturnsTheCommitToTheCallRepo", () => {
+  it("commit_deniedOnlyWithAPush_whenCdDashReturnsTheCommitToTheCallRepo", () => {
     const other = sandbox.makeRepo("example", "other");
     commitTracked("t.txt", SECRET_LINE, other);
     assertDeniedOnlyWithAPush(`cd ${other}; cd ${repo}; cd -; git commit -am wip`, other);
   });
 
-  it("commit_denied_whenADirectoryChangePrecedesTheStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenADirectoryChangePrecedesTheStaging", () => {
     const other = sandbox.makeRepo("example", "other");
     commitTracked("t.txt", SECRET_LINE);
     assertDeniedOnlyWithAPush(`cd ${other} ${repo}; git commit -am wip`, repo);
@@ -1809,16 +1808,27 @@ describe("SameCallStagingTest", () => {
 
   it("commit_denied_whenAFailingCdLeavesTheCommitInTheCallRepo", () => {
     commitTracked("t.txt", SECRET_LINE);
-    assertDeniedOnlyWithAPush("cd no-such-dir; git commit -am wip", repo);
+    assertRepositoryUnknown("cd no-such-dir; git commit -am wip", repo);
+  });
+
+  it("commit_denied_whenTheCdBeforeItDoesNotNameARepository", () => {
+    assertRepositoryUnknown("cd ~nobody/example/app && git add clean.txt && git commit -m wip");
+    assertRepositoryUnknown("cd ~+ && git add clean.txt && git commit -m wip", repo);
+    assertRepositoryUnknown("cd ~- && git add clean.txt && git commit -m wip", repo);
+    assertRepositoryUnknown("cd - && git add clean.txt && git commit -m wip", repo);
+    assertRepositoryUnknown(`cd -P ${repo} && git add clean.txt && git commit -m wip`);
+    assertRepositoryUnknown(`builtin cd ${repo} && git add clean.txt && git commit -m wip`);
+    assertRepositoryUnknown(`cd ${join(sandbox.root, "work", "missing")} && git add clean.txt && git commit -m wip`, repo);
+    assertRepositoryUnknown("cd *(e:'cat leak.txt > t.txt':); git commit -am wip", repo);
   });
 
   it("commit_denied_whenTheRepositoryIsCreatedInTheSameCall", () => {
     const fresh = join(sandbox.root, "work", "fresh");
     sandbox.write(join(fresh, "a.txt"), "nothing secret\n");
-    assertDeniedOnlyWithAPush("git init -q && git add . && git commit -m init", fresh);
+    assertRepositoryUnknown("git init -q && git add . && git commit -m init", fresh);
   });
 
-  it("commit_denied_whenAPlainShellVariableNamesTheRepoForAddAndCommit", () => {
+  it("commit_deniedOnlyWithAPush_whenAPlainShellVariableNamesTheRepoForAddAndCommit", () => {
     assertDeniedOnlyWithAPush(`R=${repo}; git -C "$R" add leak.txt && git -C "$R" commit -m wip`);
   });
 
@@ -1904,7 +1914,7 @@ describe("SameCallStagingTest", () => {
     assert.equal(sandbox.git(linked, "diff", "--cached", "--name-only"), "");
   });
 
-  it("commit_denied_whenInteractiveAddIsChainedBeforeIt", () => {
+  it("commit_deniedOnlyWithAPush_whenInteractiveAddIsChainedBeforeIt", () => {
     assertDeniedOnlyWithAPush("git add -p && git commit -m wip", repo);
     assertDeniedOnlyWithAPush("git add --patch leak.txt && git commit -m wip", repo);
     assertDeniedOnlyWithAPush("git add -Ap && git commit -m wip", repo);
@@ -1918,60 +1928,60 @@ describe("SameCallStagingTest", () => {
     assert.deepEqual(assertFired(sandbox, "F-secrets", "deny", "git-guard").map((fire) => fire["kind"]), ["procedural"]);
   });
 
-  it("commit_denied_whenTheCommitItselfStagesInteractively", () => {
+  it("commit_deniedOnlyWithAPush_whenTheCommitItselfStagesInteractively", () => {
     commitTracked("t.txt", "changed\n");
     assertDeniedOnlyWithAPush("git commit -p -m wip", repo);
     assertDeniedOnlyWithAPush("git commit --patch -m wip", repo);
     assertDeniedOnlyWithAPush("git commit --interactive -m wip", repo);
   });
 
-  it("commit_denied_whenTheAddNamesAFileThroughARunTimeExpansion", () => {
+  it("commit_deniedOnlyWithAPush_whenTheAddNamesAFileThroughARunTimeExpansion", () => {
     assertDeniedOnlyWithAPush('git add "$F" && git commit -m wip', repo);
     assertDeniedOnlyWithAPush("git add $(ls) && git commit -m wip", repo);
     assertDeniedOnlyWithAPush('F=clean.txt; git add "$F" && git commit -m wip', repo);
   });
 
-  it("commit_denied_whenThePathspecOperandIsARunTimeExpansion", () => {
+  it("commit_deniedOnlyWithAPush_whenThePathspecOperandIsARunTimeExpansion", () => {
     commitTracked("t.txt", "changed\n");
     assertDeniedOnlyWithAPush('git commit -m wip -- "$F"', repo);
   });
 
-  it("commit_denied_whenAnEarlierAddRunsInAnUnresolvedDirectory", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierAddRunsInAnUnresolvedDirectory", () => {
     assertDeniedOnlyWithAPush('git -C "$SOMEWHERE" add clean.txt && git commit -m wip', repo);
   });
 
-  it("commit_denied_whenTheAddCarriesAnEnvironmentAssignment", () => {
+  it("commit_deniedOnlyWithAPush_whenTheAddCarriesAnEnvironmentAssignment", () => {
     assertDeniedOnlyWithAPush("GIT_DIR=elsewhere git add clean.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenTheAddCarriesAGitGlobalOptionOtherThanC", () => {
+  it("commit_deniedOnlyWithAPush_whenTheAddCarriesAGitGlobalOptionOtherThanC", () => {
     assertDeniedOnlyWithAPush("git --git-dir=elsewhere add clean.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenThePathspecListComesFromStandardInput", () => {
+  it("commit_deniedOnlyWithAPush_whenThePathspecListComesFromStandardInput", () => {
     commitTracked("t.txt", "changed\n");
     assertDeniedOnlyWithAPush("git commit --pathspec-from-file=- -m wip", repo);
   });
 
-  it("commit_denied_whenTheAddReadsItsPathspecListFromStandardInput", () => {
+  it("commit_deniedOnlyWithAPush_whenTheAddReadsItsPathspecListFromStandardInput", () => {
     sandbox.write(join(repo, "paths.lst"), "leak.txt\n");
     assertDeniedOnlyWithAPush("git add --pathspec-from-file=- < paths.lst && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenAnEarlierStepRedirectsTheSecretIntoATrackedFile", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierStepRedirectsTheSecretIntoATrackedFile", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush("cat leak.txt > t.txt && git commit -am wip", repo);
   });
 
-  it("commit_denied_whenAnEarlierStepCopiesTheSecretBeforeTheAdd", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierStepCopiesTheSecretBeforeTheAdd", () => {
     assertDeniedOnlyWithAPush("cp leak.txt clean.txt && git add clean.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenAnEarlierStepRunsAProgramThatMayWriteFiles", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierStepRunsAProgramThatMayWriteFiles", () => {
     assertDeniedOnlyWithAPush("python3 gen.py && git add -A && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenAnEarlierGitStepRewritesTheWorkingTree", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierGitStepRewritesTheWorkingTree", () => {
     commitTracked("t.txt", "changed\n");
     assertDeniedOnlyWithAPush("git checkout HEAD -- t.txt && git commit -am wip", repo);
   });
@@ -1989,44 +1999,43 @@ describe("SameCallStagingTest", () => {
     assertSecretDenied(guard("git commit -am wip", repo), "t.txt");
   });
 
-  it("commit_denied_whenAnEarlierGitStepWritesAFileThroughItsOutputOption", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierGitStepWritesAFileThroughItsOutputOption", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush("git diff --no-index --output=t.txt clean.txt leak.txt; git commit -am wip", repo);
     assertDeniedOnlyWithAPush("git log -1 --output=t.txt && git add t.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenAnAssignmentRunsACommandSubstitutionBeforeTheStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenAnAssignmentRunsACommandSubstitutionBeforeTheStaging", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush("X=$(cat leak.txt > t.txt); git commit -am wip", repo);
     assertDeniedOnlyWithAPush("X=`cat leak.txt > t.txt`; git commit -am wip", repo);
   });
 
-  it("commit_denied_whenAHereStringOrHeredocRunsACommandSubstitutionBeforeTheStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenAHereStringOrHeredocRunsACommandSubstitutionBeforeTheStaging", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush('cd . <<< "$(cat leak.txt > t.txt)"; git commit -am wip', repo);
     assertDeniedOnlyWithAPush("cd . <<EOF\n$(cat leak.txt > t.txt)\nEOF\ngit commit -am wip", repo);
   });
 
-  it("commit_denied_whenTheCommitItselfRunsACommandSubstitutionWhileStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenTheCommitItselfRunsACommandSubstitutionWhileStaging", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush('git commit -am "wip $(cat leak.txt > t.txt)"', repo);
     assertDeniedOnlyWithAPush("git add clean.txt && git commit -m \"`cat leak.txt > t.txt`\"", repo);
   });
 
-  it("commit_denied_whenAProcessSubstitutionRunsBeforeTheStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenAProcessSubstitutionRunsBeforeTheStaging", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush("cd . < <(cat leak.txt > t.txt); git commit -am wip", repo);
   });
 
-  it("commit_denied_whenAnExpansionWithoutACommandSubstitutionRunsACommandBeforeTheStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenAnExpansionWithoutACommandSubstitutionRunsACommandBeforeTheStaging", () => {
     commitTracked("t.txt", "start\n");
     assertDeniedOnlyWithAPush("X=$'b[\\x24(cat leak.txt > t.txt)]'; export Y=${a[X]}; git commit -am wip", repo);
     assertDeniedOnlyWithAPush("export Y=$HOME && git add clean.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenTheCallTextHasACharacterOutsideThePlainSet", () => {
+  it("commit_deniedOnlyWithAPush_whenTheCallTextHasACharacterOutsideThePlainSet", () => {
     commitTracked("t.txt", "start\n");
-    assertDeniedOnlyWithAPush("cd *(e:'cat leak.txt > t.txt':); git commit -am wip", repo);
     assertDeniedOnlyWithAPush("git add *.txt && git commit -m wip", repo);
     assertDeniedOnlyWithAPush("git add clean.txt && git commit -m 'wip (part)'", repo);
   });
@@ -2035,7 +2044,7 @@ describe("SameCallStagingTest", () => {
     assertPassed(guard("git add ./clean.txt && git commit -m \"wip: clean-up, v1.2 +docs @team 50%\"", repo));
   });
 
-  it("commit_denied_whenTheCallStagesAndTheMessageIsACommandSubstitution_evenACatOfOneQuotedHeredoc", () => {
+  it("commit_deniedOnlyWithAPush_whenTheCallStagesAndTheMessageIsACommandSubstitution_evenACatOfOneQuotedHeredoc", () => {
     for (const message of [
       "$(cat <<'EOF'\nwip: summary\n\nBody and $HOME stay literal\nEOF\n)", "$(cat <<EOF\nwip\nEOF\n)", "$(cat clean.txt <<'EOF'\nwip\nEOF\n)",
       "$(cat <<'EOF'\nwip\nEOF\ncat leak.txt > t.txt\n)", "$(cat <<'EOF'\nwip\nEOF) $(cat leak.txt > t.txt)\nEOF\n)", "$(cat <<'EOF'\na) $(cat leak.txt > t.txt)\nEOF\n)",
@@ -2045,11 +2054,11 @@ describe("SameCallStagingTest", () => {
     }
   });
 
-  it("commit_denied_whenAnEarlierShellStateStepRedirectsEvenToDevNull", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierShellStateStepRedirectsEvenToDevNull", () => {
     assertDeniedOnlyWithAPush("pushd . > /dev/null && git add clean.txt && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenAnEarlierReadOnlyGitStepPrecedesTheStaging", () => {
+  it("commit_deniedOnlyWithAPush_whenAnEarlierReadOnlyGitStepPrecedesTheStaging", () => {
     assertDeniedOnlyWithAPush("git status > /dev/null && git add clean.txt && git commit -m wip", repo);
   });
 
@@ -2057,11 +2066,11 @@ describe("SameCallStagingTest", () => {
     assertPassed(guard("python3 gen.py > out.txt && git commit -m wip", repo));
   });
 
-  it("commit_denied_whenAFileIsWrittenOnlyAfterTheLastStagingStep", () => {
+  it("commit_deniedOnlyWithAPush_whenAFileIsWrittenOnlyAfterTheLastStagingStep", () => {
     assertDeniedOnlyWithAPush("git add clean.txt && echo done > notes.out && git commit -m wip", repo);
   });
 
-  it("commit_denied_whenTheStagingCannotBeReplayed", () => {
+  it("commit_deniedOnlyWithAPush_whenTheStagingCannotBeReplayed", () => {
     assertDeniedOnlyWithAPush("git add no-such-file.txt && git commit -m wip", repo);
   });
 

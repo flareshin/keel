@@ -152,7 +152,20 @@ describe('ProductionPushTest', () => {
     assert.throws(() => gatedRepos(), (error: Error) => error instanceof RegistryError && error.message.includes('production must differ from integration_base'));
   });
 
-  for (const [label, cell] of [['a refs/heads/ ref', 'refs/heads/production'], ['a heads/ ref', 'heads/production'], ['an empty cell', ''], ['a padded name', ' production'], ['a glob', 'prod*']]) {
+  for (const [label, cell] of [
+    ['a refs/heads/ ref', 'refs/heads/production'],
+    ['a heads/ ref', 'heads/production'],
+    ['a tag ref', 'refs/tags/production'],
+    ['an empty cell', ''],
+    ['a padded name', ' production'],
+    ['a refspec', 'main:production'],
+    ['a glob', 'prod*'],
+    ['a one-character glob', 'prod?'],
+    ['a character set', 'prod[12]'],
+    ['an ancestor', 'production~1'],
+    ['a parent', 'production^'],
+    ['a backslash', 'prod\\uction'],
+  ]) {
     test(`registry_refusesAProductionCellThatIsNotAPlainBranchName_${label}`, (t) => {
       const sandbox = new Sandbox(t, [`acme/app\tcode\tmain\tacme\trequired\tfalse\tfalse\t${cell}`]);
       sandbox.patchProcessEnv(t);

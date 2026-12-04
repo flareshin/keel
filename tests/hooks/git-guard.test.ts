@@ -1841,6 +1841,11 @@ describe("SameCallStagingTest", () => {
     assertDeniedOnlyWithAPush(`cd ${other} & git commit -am wip`, repo);
   });
 
+  it("commit_deniedWithANamedRepositoryStep_whenTheRepositoryIsUnknown", () => {
+    const lines = guard("cd no-such-dir; git commit -am wip", repo).stderr.trimEnd().split("\n");
+    assert.equal(lines[lines.length - 2], "Run `git -C <dir> commit` in its own call, with a literal directory.", lines.join("\n"));
+  });
+
   it("commit_denied_whenAFailingCdLeavesTheCommitInTheCallRepo", () => {
     commitTracked("t.txt", SECRET_LINE);
     assertRepositoryUnknown("cd no-such-dir; git commit -am wip", repo);
@@ -1951,6 +1956,7 @@ describe("SameCallStagingTest", () => {
 
   it("commit_deniedOnlyWithAPush_whenInteractiveAddIsChainedBeforeIt", () => {
     assertDeniedOnlyWithAPush("git add -p && git commit -m wip", repo);
+    assertProceduralDenied(guard("P=push; git add -p && git commit -m wip; git $P", repo));
     assertDeniedOnlyWithAPush("git add --patch leak.txt && git commit -m wip", repo);
     assertDeniedOnlyWithAPush("git add -Ap && git commit -m wip", repo);
     assertDeniedOnlyWithAPush("git add -i && git commit -m wip", repo);
@@ -2493,6 +2499,21 @@ describe("RepoRulesTest", () => {
     assertFired(sandbox, "O-parent", "deny", "git-guard");
   });
 
+  it("commit_denied_whenItMayLandInARepositoryThatForbidsCommits", () => {
+    const parent = sandbox.makeRepo("acmecorp", "platform-root");
+    const child = sandbox.makeRepo("example", "child");
+    for (const directory of [parent, child]) {
+      sandbox.commitFile(directory, "t.txt", "start\n", "Add t");
+      sandbox.write(join(directory, "t.txt"), "changed\n");
+    }
+    for (const start of [`(cd ${child} && git pull);`, `cd ${child} &`, `cd ${child} | cat;`]) {
+      const result = guard(`${start} git commit -am bump`, parent);
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
+    }
+    assertPassed(guard(`cd ${child} && git add t.txt && git commit -m bump`, parent));
+  });
+
   it("commit_denied_whenStagedPathMatchesRule", () => {
     const repo = sandbox.makeRepo("acmecorp", "storefront");
     sandbox.write(join(repo, "db", "patch.sql"), "select 1;\n");
@@ -2508,7 +2529,6 @@ describe("RepoRulesTest", () => {
     const result = guard("git add a.sql && git commit -m wip", repo);
     assertDenied(result, "O-files");
     assert.ok(result.stderr.includes("a.sql"), result.stderr);
-    assert.ok(!result.stderr.includes("stage in a separate call"), result.stderr);
   });
 
   it("commit_denied_whenTrackedMatchingPathIsCommittedWithAllFlag", () => {

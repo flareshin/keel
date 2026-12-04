@@ -26,7 +26,7 @@ import type { CodeChange } from "./notebook.ts";
 import { findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
-import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
+import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommand, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
 import { pushRemoteMirror } from "../../lib/evidence/gitcmd.ts";
 import { mayLandOn, pushTargets } from "../../lib/evidence/push_destination.ts";
 import * as registry from "../../lib/evidence/registry.ts";
@@ -428,9 +428,9 @@ function checkBash(command: string, cwd: string): Violation[] {
 }
 
 function mayPush(step: Step): boolean {
-  const index = gitSubcommandIndex(step.argv);
-  const commits = index !== null && step.argv[index] === "commit";
-  return !commits && step.argv.some((word) => PUSH_WORD_RE.test(word));
+  const subcommand = gitSubcommand(step.argv);
+  if (subcommand === "commit") return false;
+  return RUN_TIME_WORD_RE.test(subcommand ?? "") || step.argv.some((word) => PUSH_WORD_RE.test(word));
 }
 
 function checkCommentWrites(call: readonly Step[]): Violation[] {
@@ -746,13 +746,23 @@ function checkCommit(
   }
   const repoKey = findRepoKey(toplevel);
   const staging = sameCallStaging(args, repoDirectory, earlierSteps, toplevel, plainCallText);
-  return [...violations, ...stagedContentViolations(staging, toplevel, repoKey)];
+  return [...violations, ...stagedContentViolations(staging, toplevel, repoKey, earlierSteps)];
 }
 
-function stagedContentViolations(staging: readonly StagingCommand[] | null, toplevel: string, repoKey: string | null): Violation[] {
+function stagedContentViolations(
+  staging: readonly StagingCommand[] | null, toplevel: string, repoKey: string | null, earlierSteps: readonly Step[],
+): Violation[] {
   if (staging !== null && staging.length === 0) return indexViolations(toplevel, repoKey, {});
   const found = staging === null ? null : checkAgainstIndexCopy(toplevel, staging, (env) => indexViolations(toplevel, repoKey, env));
-  return found ?? [proceduralViolation(repoKey, UNREPLAYABLE_STAGING_TEXT), ...indexViolations(toplevel, repoKey, {})];
+  if (found !== null) return found;
+  const text = mayLandWhereCommitsAreForbidden(earlierSteps, toplevel) ? UNKNOWN_REPOSITORY_TEXT : UNREPLAYABLE_STAGING_TEXT;
+  return [proceduralViolation(repoKey, text), ...indexViolations(toplevel, repoKey, {})];
+}
+
+function mayLandWhereCommitsAreForbidden(earlierSteps: readonly Step[], toplevel: string): boolean {
+  const directories = new Set(earlierSteps.map((step) => step.directory));
+  return [...directories].map(findToplevel).some((visited) =>
+    visited !== null && visited !== toplevel && repoRuleViolations(findRepoKey(visited), [], [ACTION_DENY_COMMIT]).length > 0);
 }
 
 function proceduralViolation(repoKey: string | null, text: string): Violation {

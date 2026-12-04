@@ -11,7 +11,7 @@ import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { basename, environmentValue, expandUser, joinPath, normalizePath } from "../lib/hookkit/paths.ts";
 import { editTarget, FieldTypeError, getField, isNonEmptyString, isRecord, jsonTypeName, textField } from "../lib/hookkit/fields.ts";
-import { arraysEqual, partition, SPACE_CHARS, SPACE_CLASS, splitlines, testCaseFolded, trimSpace, truncate, WORD_BOUNDARY } from "../lib/hookkit/text.ts";
+import { arraysEqual, partition, SPACE_CHARS, SPACE_CLASS, testCaseFolded, trimSpace, truncate, WORD_BOUNDARY } from "../lib/hookkit/text.ts";
 import { compareCodePoints } from "../../measure/lib/measurekit/json.ts";
 import { PROCEDURAL_KIND, WOULD_DENY } from "../../measure/lib/measurekit/fireslog.ts";
 import { observedRuleIds } from "../../measure/lib/measurekit/ledger.ts";
@@ -27,7 +27,7 @@ import { HOOK_GIT_TIMEOUT_SECONDS, findRepoKey, findToplevel, git, gitOutputOrNu
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
 import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommand, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
-import { addedLines } from "../../measure/lib/measurekit/boundary.ts";
+import { ADDED_TEXT_DIFF_ARGS, ADDED_TEXT_FLAGS, diffTextLines } from "../../measure/lib/measurekit/boundary.ts";
 import { pushRemoteMirror } from "../../lib/evidence/gitcmd.ts";
 import { mayLandOn, pushTargets } from "../../lib/evidence/push_destination.ts";
 import * as registry from "../../lib/evidence/registry.ts";
@@ -119,8 +119,9 @@ const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "mer
 const UNPUSHED = ["--not", "--remotes"];
 const PUSHED_DIFF_ARGS = [
   "-c", "core.quotePath=false", "-c", "log.showRoot=true",
-  "log", "-p", "--remerge-diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=d", "--format=",
+  "log", "-p", "--remerge-diff", ...ADDED_TEXT_FLAGS, "--format=",
 ];
+const COMMITS_AS_PUSHED = { GIT_NO_REPLACE_OBJECTS: "1" };
 const STDIN_PATH = "-";
 const KEEL_CLI_NAMES: ReadonlySet<string> = new Set(["keel", "keel.ts"]);
 const LINK_TOOL_RE = /\/bin\/link(?:\.ts)?$/iu;
@@ -766,17 +767,21 @@ function mayLandWhereCommitsAreForbidden(earlierSteps: readonly Step[], toplevel
     visited !== null && visited !== toplevel && repoRuleViolations(findRepoKey(visited), [], [ACTION_DENY_COMMIT]).length > 0);
 }
 
+function nulSeparated(names: string): string[] {
+  return names.split("\0").filter((name) => name !== "");
+}
+
 function proceduralViolation(repoKey: string | null, text: string): Violation {
   return { ruleId: F_SECRETS, repo: repoKey, kind: PROCEDURAL_KIND, text };
 }
 
 function indexViolations(toplevel: string, repoKey: string | null, env: NodeJS.ProcessEnv): Violation[] {
-  const staged = splitlines(gitOutputOrNull(["diff", "--cached", "--name-only"], toplevel, env) || "");
+  const staged = nulSeparated(gitOutputOrNull(["diff", "--cached", "--name-only", "-z"], toplevel, env) ?? "");
   return [
     ...repoRuleViolations(repoKey, staged, [ACTION_DENY_COMMIT, ACTION_DENY_PATH]),
     ...scanStagedSecrets(toplevel, repoKey, env),
     ...knownValueViolations(
-      () => addedLines(gitTextOrRaise(["diff", "--cached", "-U0", "--no-color"], toplevel, env), ""), repoKey),
+      () => diffTextLines(gitTextOrRaise([...ADDED_TEXT_DIFF_ARGS, "--cached"], toplevel, env)), repoKey),
   ];
 }
 
@@ -1017,19 +1022,19 @@ function checkPushRange(toplevel: string, repoKey: string | null, revisions: rea
       text: `AI-tool attribution in a commit message of ${label}; reword it (last commit: \`git commit --amend\`) before pushing.`,
     });
   }
-  const names = trimSpace(gitOutputOrNull(["log", "--name-only", "--pretty=", ...revisions], toplevel) || "").split(new RegExp(`${SPACE_CLASS}+`));
-  const paths = [...new Set(names.filter((name) => name !== ""))].sort(compareCodePoints);
+  const names = nulSeparated(gitOutputOrNull(["log", "--name-only", "-z", "--pretty=", ...revisions], toplevel) ?? "");
+  const paths = [...new Set(names)].sort(compareCodePoints);
   return [...violations, ...repoRuleViolations(repoKey, paths, [ACTION_DENY_PATH]), ...pushedSecretViolations(toplevel, repoKey, revisions, label)];
 }
 
 function pushedSecretViolations(toplevel: string, repoKey: string | null, revisions: readonly string[], label: string): Violation[] {
-  if (gitTextOrRaise(["rev-list", "--min-parents=3", "--max-count=1", ...revisions], toplevel) !== "") {
+  if (gitTextOrRaise(["rev-list", "--min-parents=3", "--max-count=1", ...revisions], toplevel, COMMITS_AS_PUSHED) !== "") {
     return [{
       ruleId: F_SECRETS, repo: repoKey,
       text: `${label} holds a merge of three or more parents, which the secret scan cannot read. Merge the branches one at a time.`,
     }];
   }
-  const pushed = gitTextOrRaise([...PUSHED_DIFF_ARGS, ...revisions], toplevel);
+  const pushed = gitTextOrRaise([...PUSHED_DIFF_ARGS, ...revisions], toplevel, COMMITS_AS_PUSHED);
   if (pushed === "") return [];
   const hits = boundaryHits(["--diff", "--generic-only"], { cwd: toplevel, input: pushed }, BOUNDARY_TIMEOUT_SECONDS);
   const violations = hits === null ? [] : [{
@@ -1037,7 +1042,7 @@ function pushedSecretViolations(toplevel: string, repoKey: string | null, revisi
     text: `Commits of ${label} add lines that match a secret or private-address pattern: ${protocol.listed(hits)}. `
       + "Rewrite the commit that adds them; a later commit that removes them still publishes them.",
   }];
-  return [...violations, ...knownValueViolations(() => addedLines(pushed, ""), repoKey)];
+  return [...violations, ...knownValueViolations(() => diffTextLines(pushed), repoKey)];
 }
 
 export function scanStagedSecrets(
@@ -1095,7 +1100,8 @@ function commandTextSecretViolations(shown: string, text: string): Violation[] {
 
 function knownValueViolations(readLines: () => Iterable<knownvalues.Line>, repoKey: string | null = null): Violation[] {
   const hits = knownValueHits(readLines);
-  return hits.length === 0 ? [] : [secretsViolation(hits.map((hit) => hit.describe()), repoKey)];
+  const withoutValues = (text: string): string => hits.reduce((shown, hit) => shown.replaceAll(hit.known.value, "<value>"), text);
+  return hits.length === 0 ? [] : [secretsViolation(hits.map((hit) => withoutValues(hit.describe())), repoKey)];
 }
 
 function knownValueHits(readLines: () => Iterable<knownvalues.Line>): knownvalues.Hit[] {

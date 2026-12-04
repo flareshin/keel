@@ -12,7 +12,11 @@ const SWITCHABLE_GENERIC_RULES: readonly string[] = ["private-ipv4-10", "private
 const ZERO_SHA_PATTERN = /^0+$/
 const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 const FILE_HEADER = "diff --git "
-const DIFF_ARGS = ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames"]
+export const ADDED_TEXT_FLAGS: readonly string[] = [
+  "--text", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=d",
+  "--submodule=short", "--src-prefix=a/", "--dst-prefix=b/",
+]
+export const ADDED_TEXT_DIFF_ARGS: readonly string[] = ["-c", "core.quotePath=false", "diff", ...ADDED_TEXT_FLAGS]
 const CHANGED_NAMES_ARGS = ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d"]
 const PATH_NAME_LINE = 0
 const IGNORE_CASE_PREFIX = "(?i)"
@@ -169,7 +173,7 @@ function* diffLines(repo: string, diffTarget: string[], labelPrefix: string, blo
   const names = runGitOrThrow(repo, [...CHANGED_NAMES_ARGS, ...diffTarget]).split("\0").filter((name) => name !== "")
   for (const name of names) yield [labelPrefix + name, PATH_NAME_LINE, name]
   const verbatim = names.find((name) => isVerbatimLicense(name, licenseBlob, () => runGitOrThrow(repo, ["rev-parse", "--verify", `${blobPrefix}${name}`])))
-  for (const scanLine of addedLines(runGitOrThrow(repo, [...DIFF_ARGS, ...diffTarget]), labelPrefix)) {
+  for (const scanLine of addedLines(runGitOrThrow(repo, [...ADDED_TEXT_DIFF_ARGS, ...diffTarget]), labelPrefix)) {
     if (verbatim === undefined || scanLine[0] !== labelPrefix + verbatim) yield scanLine
   }
 }
@@ -209,7 +213,8 @@ export function* addedLines(diffText: string, labelPrefix: string): Generator<Sc
     if (inHunk && line.startsWith("-")) {
       oldLeft--
     } else if (inHunk && line.startsWith("+")) {
-      if (path !== null) for (const part of line.slice(1).replace(/\r$/, "").split("\r")) yield [labelPrefix + path, nextNewLine, part]
+      const text = line.slice(1).replaceAll("\0", "").replace(/\r$/, "")
+      if (path !== null) for (const part of text.split("\r")) yield [labelPrefix + path, nextNewLine, part]
       nextNewLine++
       newLeft--
     } else if (inHunk && line.startsWith(" ")) {

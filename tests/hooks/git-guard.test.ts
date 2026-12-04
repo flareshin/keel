@@ -1446,6 +1446,11 @@ describe("PushedSecretsTest", () => {
     delete sandbox.env["KEEL_BOUNDARY"];
   });
 
+  function knowThePassword(): void {
+    sandbox.write(join(sandbox.home, "prod.env"), `DB_PASSWORD=${PASSWORD}\n`);
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+  }
+
   it("push_deniedWithFSecrets_whenAnUnpushedCommitAddsASecret", () => {
     sandbox.commitFile(repo, "conf.txt", `x\n${FAKE_KEY}\n`, "Add conf");
     for (const command of ["git push", "git push -u origin feat", "git push origin HEAD:main", "git push --all origin"]) {
@@ -1468,8 +1473,7 @@ describe("PushedSecretsTest", () => {
   });
 
   it("push_denied_whenAnUnpushedCommitAddsAKnownValue", () => {
-    sandbox.write(join(sandbox.home, "prod.env"), `DB_PASSWORD=${PASSWORD}\n`);
-    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+    knowThePassword();
     sandbox.commitFile(repo, "conf.txt", `${PASSWORD}\n`, "Add conf");
     const result = guard("git push -u origin feat", repo);
     assertDenied(result, "F-secrets");
@@ -1478,8 +1482,7 @@ describe("PushedSecretsTest", () => {
   });
 
   it("push_denied_whenAKnownValueFollowsAControlCharacter", () => {
-    sandbox.write(join(sandbox.home, "prod.env"), `DB_PASSWORD=${PASSWORD}\n`);
-    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+    knowThePassword();
     sandbox.commitFile(repo, "conf.txt", `a\r${PASSWORD}\nb\f${PASSWORD}\n`, "Add conf");
     const result = guard("git push -u origin feat", repo);
     assertDenied(result, "F-secrets");
@@ -1531,6 +1534,90 @@ describe("PushedSecretsTest", () => {
     sandbox.commitFile(repo, ".gitattributes", "*.txt diff=hidden\n", "Add attributes");
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     assertDenied(guard("git push origin feat", repo), "F-secrets");
+  });
+
+  const HIDING_SETTINGS: ReadonlyArray<[name: string, attributes: string, settings: ReadonlyArray<[key: string, value: string]>]> = [
+    ["theBinaryAttribute", "*.txt binary", []],
+    ["theNoDiffAttribute", "*.txt -diff", []],
+    ["aBinaryDiffDriver", "*.txt diff=hidden", [["diff.hidden.binary", "true"]]],
+    ["aTextconvDriver", "*.txt diff=hidden", [["diff.hidden.textconv", "true"]]],
+    ["anExternalDriver", "*.txt diff=hidden", [["diff.hidden.command", "true"]]],
+    ["anExternalDiff", "", [["diff.external", "true"]]],
+    ["aLowBigFileThreshold", "", [["core.bigFileThreshold", "1"]]],
+    ["forcedColor", "", [["color.ui", "always"]]],
+    ["wideHunkContext", "", [["diff.context", "9"], ["diff.interHunkContext", "9"]]],
+    ["noPathPrefix", "", [["diff.noprefix", "true"]]],
+    ["mnemonicPathPrefixes", "", [["diff.mnemonicPrefix", "true"]]],
+  ];
+
+  for (const [name, attributes, settings] of HIDING_SETTINGS) {
+    it(`commitAndPush_denied_whenGitHidesTheTextWith_${name}`, () => {
+      sandbox.commitFile(repo, ".gitattributes", `${attributes}\n`, "Add attributes");
+      for (const [key, value] of settings) sandbox.git(repo, "config", key, value);
+      for (const [file, secret] of [["key.txt", FAKE_KEY], ["password.txt", PASSWORD]] as const) {
+        knowThePassword();
+        sandbox.write(join(repo, file), `a\n${secret}\n`);
+        sandbox.git(repo, "add", file);
+        const commit = guard("git commit -m 'Add it'", repo);
+        assertDenied(commit, "F-secrets");
+        assert.ok(commit.stderr.includes(`${file}:2 `), commit.stderr);
+        sandbox.git(repo, "commit", "-q", "-m", "Add it");
+        const push = guard("git push origin feat", repo);
+        assertDenied(push, "F-secrets");
+        assert.ok(push.stderr.includes(`${file}:2 `), push.stderr);
+      }
+    });
+  }
+
+  it("commitAndPush_denied_whenAUtf16FileHoldsASecret", () => {
+    writeFileSync(join(repo, "key.txt"), Buffer.from(`a\n${FAKE_KEY}\n`, "utf16le"));
+    sandbox.git(repo, "add", "key.txt");
+    assertDenied(guard("git commit -m 'Add it'", repo), "F-secrets");
+    sandbox.git(repo, "commit", "-q", "-m", "Add it");
+    assertDenied(guard("git push origin feat", repo), "F-secrets");
+  });
+
+  it("push_denied_whenAReplacementCommitHidesTheSecret", () => {
+    sandbox.commitFile(repo, "clean.txt", "clean\n", "Clean");
+    const clean = sandbox.git(repo, "rev-parse", "HEAD").trim();
+    sandbox.git(repo, "reset", "-q", "--hard", "HEAD~1");
+    sandbox.commitFile(repo, "key.txt", `${FAKE_KEY}\n`, "Add it");
+    sandbox.git(repo, "replace", "HEAD", clean);
+    assertDenied(guard("git push origin feat", repo), "F-secrets");
+  });
+
+  it("commitAndPush_deniedWithoutPrintingTheValue_whenAFileNameHoldsAKnownValue", () => {
+    knowThePassword();
+    sandbox.write(join(repo, `${PASSWORD} copy.txt`), `${PASSWORD}\n`);
+    sandbox.git(repo, "add", ".");
+    const commit = guard("git commit -m 'Add it'", repo);
+    sandbox.git(repo, "commit", "-q", "-m", "Add it");
+    for (const result of [commit, guard("git push origin feat", repo)]) {
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("holds the value of DB_PASSWORD"), result.stderr);
+      assert.ok(!result.stderr.includes(PASSWORD), result.stderr);
+    }
+  });
+
+  it("commit_passes_whenItDeletesAFileWhoseNameHoldsAKnownValue", () => {
+    sandbox.commitFile(repo, `${PASSWORD}.txt`, "", "Add it");
+    sandbox.git(repo, "push", "-q", "origin", "feat");
+    knowThePassword();
+    sandbox.git(repo, "rm", "-q", `${PASSWORD}.txt`);
+    assertPassed(guard("git commit -m 'Remove it'", repo));
+  });
+
+  it("commitAndPush_denied_whenAForbiddenPathHoldsASpaceOrANonAsciiLetter", () => {
+    sandbox.write(join(sandbox.overlay, "git-guard", "repo-rules.tsv"),
+      "origin_glob\taction\tpattern\trule_id\tmessage\nexample/*\tdeny-path\tprivate*.sql\tO-files\tNo SQL.\n");
+    for (const file of ["private notes.sql", "private\u00e9.sql"]) {
+      sandbox.write(join(repo, file), "x\n");
+      sandbox.git(repo, "add", ".");
+      assertDenied(guard("git commit -m 'Add it'", repo), "O-files");
+      sandbox.git(repo, "commit", "-q", "-m", "Add it");
+      assertDenied(guard("git push origin feat", repo), "O-files");
+      sandbox.git(repo, "reset", "-q", "--hard", "HEAD~1");
+    }
   });
 
   it("push_deniedFailClosed_andLogsGitsReason_whenThePushedDiffFails", () => {

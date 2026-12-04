@@ -1497,6 +1497,33 @@ describe("PushedSecretsTest", () => {
     assertDenied(guard("git push origin main", repo), "F-secrets");
   });
 
+  it("push_denied_whenAnOctopusMergeAddsASecret", () => {
+    for (const branch of ["one", "two"]) {
+      sandbox.git(repo, "checkout", "-q", "-b", branch, "main");
+      sandbox.commitFile(repo, `${branch}.txt`, "x\n", `Add ${branch}`);
+    }
+    sandbox.git(repo, "checkout", "-q", "main");
+    sandbox.commitFile(repo, "b.txt", "b\n", "Add b");
+    sandbox.git(repo, "merge", "-q", "--no-commit", "--no-ff", "one", "two");
+    sandbox.write(join(repo, "b.txt"), `b\n${FAKE_KEY}\n`);
+    sandbox.git(repo, "commit", "-q", "-a", "-m", "Merge both");
+    const result = guard("git push origin main", repo);
+    assertDenied(result, "F-secrets");
+    assert.ok(result.stderr.includes("merge of three or more parents"), result.stderr);
+  });
+
+  it("push_denied_whenGitConfigHidesTheRootCommitOrTheFileText", () => {
+    sandbox.git(repo, "config", "log.showRoot", "false");
+    sandbox.git(repo, "config", "diff.hidden.textconv", "true");
+    sandbox.git(repo, "checkout", "-q", "--orphan", "fresh");
+    sandbox.commitFile(repo, "root.txt", `${FAKE_KEY}\n`, "Root");
+    assertDenied(guard("git push origin fresh", repo), "F-secrets");
+    sandbox.git(repo, "checkout", "-q", "feat");
+    sandbox.commitFile(repo, ".gitattributes", "*.txt diff=hidden\n", "Add attributes");
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    assertDenied(guard("git push origin feat", repo), "F-secrets");
+  });
+
   it("push_deniedFailClosed_whenBoundaryErrors", () => {
     sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
     sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary-broken", { exitCode: 2 });

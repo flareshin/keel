@@ -1,11 +1,12 @@
 import { describeError } from "../lib/hookkit/errors.ts";
-import { getField, isRecord } from "../lib/hookkit/fields.ts";
+import { editTarget, getField, isRecord } from "../lib/hookkit/fields.ts";
 import { FireLog } from "../lib/hookkit/fires.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { writeStderr } from "../lib/hookkit/stdio.ts";
 import { contentOf, isOwnerPrompt, iterEntries } from "../lib/hookkit/transcript.ts";
 import type { Entry } from "../lib/hookkit/transcript.ts";
+import { commandWritesFiles, isScratchPath, SCRATCH_PREFIXES } from "../lib/hookkit/writes.ts";
 
 const HOOK = "ship-gate";
 const RULE = "K1";
@@ -17,6 +18,7 @@ export const CALL_ADVISOR = "Call advisor() now, weigh its advice, then finish t
 interface TurnWork {
   toolCalls: number;
   fileEdits: number;
+  bashWrites: number;
   advisorCalled: boolean;
 }
 
@@ -31,9 +33,9 @@ export function advisorReminder(payload: Payload, session: string): string | nul
     return null;
   }
   if (work === null) return null;
-  const detail = `${work.toolCalls} tool calls, ${work.fileEdits} file edits`;
+  const detail = `${work.fileEdits} file edits, ${work.bashWrites} Bash commands that can write files`;
   new FireLog(HOOK, session).append(RULE, "block", { detail });
-  const summary = `this turn did substantive work (${detail}) without an advisor call`;
+  const summary = `no advisor call in this turn (${detail})`;
   const bullets: protocol.Bullet[] = [[RULE, "The advisor is available in this session and was not called since the owner's latest prompt."]];
   return protocol.formatMessage(HOOK, summary, bullets, CALL_ADVISOR);
 }
@@ -45,11 +47,15 @@ function unadvisedTurn(transcript: string): TurnWork | null {
     if (getField(entry, "isSidechain") === true) continue;
     const availability = advisorAvailability(entry);
     if (availability !== null) advisorAvailable = availability;
-    if (isOwnerPrompt(entry)) turn = { toolCalls: 0, fileEdits: 0, advisorCalled: false };
+    if (isOwnerPrompt(entry)) turn = { toolCalls: 0, fileEdits: 0, bashWrites: 0, advisorCalled: false };
     else if (turn !== null && getField(entry, "type") === "assistant") countWork(turn, entry);
   }
   if (!advisorAvailable || turn === null || turn.advisorCalled) return null;
-  return turn.fileEdits > 0 || turn.toolCalls >= SUBSTANTIVE_TOOL_CALLS ? turn : null;
+  return mayHaveChangedFiles(turn) ? turn : null;
+}
+
+function mayHaveChangedFiles(turn: TurnWork): boolean {
+  return turn.fileEdits > 0 || (turn.bashWrites > 0 && turn.toolCalls >= SUBSTANTIVE_TOOL_CALLS);
 }
 
 function advisorAvailability(entry: Entry): boolean | null {
@@ -69,6 +75,18 @@ function countWork(turn: TurnWork, entry: Entry): void {
     if (kind === "server_tool_use" && name === ADVISOR_TOOL) turn.advisorCalled = true;
     if (kind !== "tool_use") continue;
     turn.toolCalls += 1;
-    if (protocol.FILE_EDIT_TOOLS.has(name.toLowerCase())) turn.fileEdits += 1;
+    const input = getField(block, "input");
+    const toolArgs = isRecord(input) ? input : {};
+    if (editsFile(name.toLowerCase(), toolArgs)) turn.fileEdits += 1;
+    if (writesThroughBash(name.toLowerCase(), toolArgs)) turn.bashWrites += 1;
   }
+}
+
+function editsFile(tool: string, toolArgs: Record<string, unknown>): boolean {
+  return protocol.FILE_EDIT_TOOLS.has(tool) && !isScratchPath(editTarget(toolArgs).path);
+}
+
+function writesThroughBash(tool: string, toolArgs: Record<string, unknown>): boolean {
+  const command = getField(toolArgs, "command");
+  return tool === "bash" && typeof command === "string" && commandWritesFiles(command, SCRATCH_PREFIXES);
 }

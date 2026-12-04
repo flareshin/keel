@@ -100,10 +100,11 @@ const CD_OPTION_PREFIXES: readonly string[] = ["-", "+"];
 const CDPATH_SKIPPING_PREFIXES: readonly string[] = ["/", HOME_OPERAND, "./", "../"];
 const CDPATH_SKIPPING_OPERANDS: ReadonlySet<string> = new Set([".", ".."]);
 const UNREPLAYABLE_STAGING_TEXT =
-  "This call stages files in a way the hook cannot replay (a step other than a git add before the commit, interactive or patch staging, " +
+  "This call pushes, and it also commits files staged in a way the hook cannot replay (a step other than a git add before the commit, interactive or patch staging, " +
   "a run-time expansion or unresolved directory in the staging command, or a staging command that fails), so the secret and path checks " +
-  "cannot see them; use git -C <dir> instead of cd, or stage in a separate call, then commit.";
-const STAGE_IN_A_SEPARATE_CALL = "Stage with `git -C <dir> add <files>`, then commit in a separate call.";
+  "cannot see what it would push; commit first, then push in a separate call.";
+const PUSH_IN_A_SEPARATE_CALL = "Commit in one call, then push in a separate call.";
+const PUSH_WORD_RE = /\bpush\b/u;
 const PR_BODY_FILE_LONG_OPTION = "--body-file";
 const PR_BODY_FILE_OPTIONS: ReadonlySet<string> = new Set(["-F", PR_BODY_FILE_LONG_OPTION]);
 const PR_BODY_FILE_SHORT_FLAG = "F";
@@ -243,7 +244,7 @@ function nextStepFor(payload: Payload, violations: readonly Violation[]): string
     ? protocol.ASK_USER
     : protocol.runYourself(`cd ${shlexQuote(protocol.cwdOrProcessDirectory(payload))} && ${command}`);
   const onlyUnreplayableStaging = violations.every((violation) => violation.text === UNREPLAYABLE_STAGING_TEXT);
-  return onlyUnreplayableStaging ? `${STAGE_IN_A_SEPARATE_CALL}\n${runOrAsk}` : runOrAsk;
+  return onlyUnreplayableStaging ? `${PUSH_IN_A_SEPARATE_CALL}\n${runOrAsk}` : runOrAsk;
 }
 
 function commandOf(toolArgs: Payload): string {
@@ -415,7 +416,14 @@ function checkBash(command: string, cwd: string): Violation[] {
   ];
   const plainCallText = PLAIN_CALL_TEXT_RE.test(command.replace(LEADING_HOME_CD_RE, "cd "));
   call.forEach((step, index) => violations.push(...checkGitOrPr(step, call, index, callHeredocs, plainCallText)));
-  return unique(violations);
+  const found = unique(violations);
+  return call.some(mayPush) ? found : found.filter((violation) => violation.text !== UNREPLAYABLE_STAGING_TEXT);
+}
+
+function mayPush(step: Step): boolean {
+  const index = gitSubcommandIndex(step.argv);
+  const commits = index !== null && step.argv[index] === "commit";
+  return !commits && step.argv.some((word) => PUSH_WORD_RE.test(word));
 }
 
 function checkCommentWrites(call: readonly Step[]): Violation[] {

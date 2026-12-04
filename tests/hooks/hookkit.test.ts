@@ -876,12 +876,6 @@ describe("KnownValuesTest", () => {
     const hits = knownvalues.find(knownvalues.numberedLines("r.md", "ok\nuse pw-abcdef here\n"), values);
     assert.equal(hits[0]?.describe(), "r.md:2 holds the value of password (app.yml)");
   });
-
-  it("addedLines_numberLinesPerHunk_andSkipDeletedFiles", () => {
-    const diff = "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -3,0 +4,2 @@\n+four\n+five\n@@ -10 +12 @@\n-old\n+twelve\n" +
-      "diff --git a/gone b/gone\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n";
-    assert.deepEqual(Array.from(knownvalues.addedLines(diff)), [["x.py", 4, "four"], ["x.py", 5, "five"], ["x.py", 12, "twelve"]]);
-  });
 });
 
 describe("RepoKeyTest", () => {

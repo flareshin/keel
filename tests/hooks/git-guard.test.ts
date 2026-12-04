@@ -1477,6 +1477,15 @@ describe("PushedSecretsTest", () => {
     assert.ok(!result.stderr.includes(PASSWORD), result.stderr);
   });
 
+  it("push_denied_whenAKnownValueFollowsAControlCharacter", () => {
+    sandbox.write(join(sandbox.home, "prod.env"), `DB_PASSWORD=${PASSWORD}\n`);
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+    sandbox.commitFile(repo, "conf.txt", `a\r${PASSWORD}\nb\f${PASSWORD}\n`, "Add conf");
+    const result = guard("git push -u origin feat", repo);
+    assertDenied(result, "F-secrets");
+    assert.ok(result.stderr.includes("conf.txt:1 holds the value") && result.stderr.includes("conf.txt:2 holds the value"), result.stderr);
+  });
+
   it("push_passes_whenTheSecretReachedARemoteBefore_andAMergeBringsItIn", () => {
     sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
     sandbox.git(repo, "checkout", "-q", "main");

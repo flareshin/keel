@@ -23,10 +23,11 @@ import { readStdin } from "../lib/hookkit/stdio.ts";
 import { addedComments, withStraightQuotes } from "./comments.ts";
 import { notebookCellChange } from "./notebook.ts";
 import type { CodeChange } from "./notebook.ts";
-import { findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
+import { HOOK_GIT_TIMEOUT_SECONDS, findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
 import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommand, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
+import { addedLines } from "../../measure/lib/measurekit/boundary.ts";
 import { pushRemoteMirror } from "../../lib/evidence/gitcmd.ts";
 import { mayLandOn, pushTargets } from "../../lib/evidence/push_destination.ts";
 import * as registry from "../../lib/evidence/registry.ts";
@@ -775,7 +776,7 @@ function indexViolations(toplevel: string, repoKey: string | null, env: NodeJS.P
     ...repoRuleViolations(repoKey, staged, [ACTION_DENY_COMMIT, ACTION_DENY_PATH]),
     ...scanStagedSecrets(toplevel, repoKey, env),
     ...knownValueViolations(
-      () => knownvalues.addedLines(gitTextOrRaise(["diff", "--cached", "-U0", "--no-color"], toplevel, env)), repoKey),
+      () => addedLines(gitTextOrRaise(["diff", "--cached", "-U0", "--no-color"], toplevel, env), ""), repoKey),
   ];
 }
 
@@ -1036,7 +1037,7 @@ function pushedSecretViolations(toplevel: string, repoKey: string | null, revisi
     text: `Commits of ${label} add lines that match a secret or private-address pattern: ${protocol.listed(hits)}. `
       + "Rewrite the commit that adds them; a later commit that removes them still publishes them.",
   }];
-  return [...violations, ...knownValueViolations(() => knownvalues.addedLines(pushed), repoKey)];
+  return [...violations, ...knownValueViolations(() => addedLines(pushed, ""), repoKey)];
 }
 
 export function scanStagedSecrets(
@@ -1427,7 +1428,7 @@ function readCommitOption(arg: string): CommitOption {
 }
 
 function gitTextOrRaise(args: readonly string[], toplevel: string, env?: NodeJS.ProcessEnv): string {
-  const result = git(args, toplevel, env);
+  const result = run(["git", "-C", toplevel, ...args], HOOK_GIT_TIMEOUT_SECONDS, { env, keepsCarriageReturns: true });
   if (result.returncode !== 0) throw new GuardError(`git failed: ${truncate(trimSpace(result.stderr), 120)} (git ${args.join(" ")})`);
   return result.stdout;
 }

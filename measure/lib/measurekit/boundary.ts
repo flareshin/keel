@@ -161,7 +161,7 @@ export function* rangeLines(repo: string, commitRange: string, licenseBlob: stri
 }
 
 export function* diffTextLines(diffText: string): Generator<ScanLine> {
-  for (const line of splitLines(diffText)) if (line.startsWith(FILE_HEADER)) yield [line, PATH_NAME_LINE, line]
+  for (const line of diffText.split("\n")) if (line.startsWith(FILE_HEADER)) yield [line, PATH_NAME_LINE, line]
   yield* addedLines(diffText, "")
 }
 
@@ -203,21 +203,25 @@ export function* addedLines(diffText: string, labelPrefix: string): Generator<Sc
   let nextNewLine = 0
   let oldLeft = 0
   let newLeft = 0
-  for (const line of splitLines(diffText)) {
+  for (const line of diffText.split("\n")) {
     const inHunk = oldLeft > 0 || newLeft > 0
     const header = inHunk ? null : HUNK_HEADER.exec(line)
     if (inHunk && line.startsWith("-")) {
       oldLeft--
     } else if (inHunk && line.startsWith("+")) {
-      if (path !== null) yield [labelPrefix + path, nextNewLine, line.slice(1)]
+      if (path !== null) for (const part of line.slice(1).replace(/\r$/, "").split("\r")) yield [labelPrefix + path, nextNewLine, part]
       nextNewLine++
+      newLeft--
+    } else if (inHunk && line.startsWith(" ")) {
+      nextNewLine++
+      oldLeft--
       newLeft--
     } else if (header) {
       oldLeft = Number(header[1] ?? 1)
       nextNewLine = Number(header[2])
       newLeft = Number(header[3] ?? 1)
     } else if (!inHunk && line.startsWith("+++ ")) {
-      const target = line.slice(4)
+      const target = line.slice(4).replace(/\t$/, "")
       path = target === "/dev/null" ? null : target.startsWith("b/") ? target.slice(2) : target
     }
   }

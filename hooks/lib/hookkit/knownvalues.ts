@@ -13,7 +13,6 @@ const SECRET_KEY_RE = /pass|pwd|secret|token|key|credential|auth/iu;
 const KEY_VALUE_RE = new RegExp(
   `^${SPACE}*(?:export${SPACE}+)?["']?([A-Za-z_][${WORD_CHARS}.-]*)["']?${SPACE}*[:=]${SPACE}*["']?([^\\n]+?)["']?${SPACE}*,?${SPACE}*$`, "u");
 const TRAILING_COMMENT_RE = new RegExp(`${SPACE}+#[^\\n]*$`, "u");
-const HUNK_RE = new RegExp(`^@@ -[^${SPACE_CHARS}]+ \\+([0-9]+)`, "u");
 
 export type Line = readonly [path: string, number: number, text: string];
 
@@ -66,27 +65,6 @@ export function find(lines: Iterable<Line>, values: readonly KnownValue[]): Hit[
 export function* numberedLines(path: string, text: string): Generator<Line> {
   const lines = splitlines(text);
   for (const [index, line] of lines.entries()) yield [path, index + 1, line];
-}
-
-export function* addedLines(diff: string): Generator<Line> {
-  let path: string | null = null;
-  let number = 0;
-  let previous = "";
-  for (const raw of splitlines(diff)) {
-    const hunk = HUNK_RE.exec(raw);
-    if (raw.startsWith("+++ ") && previous.startsWith("--- ")) {
-      const named = raw.slice(4).split("\t")[0] ?? "";
-      path = named.startsWith("b/") ? named.slice(2) : named;
-    } else if (hunk) {
-      number = Number(hunk[1]);
-    } else if (raw.startsWith("+") && path) {
-      yield [path, number, raw.slice(1)];
-      number += 1;
-    } else if (raw.startsWith(" ")) {
-      number += 1;
-    }
-    previous = raw;
-  }
 }
 
 function fileValues(file: string): KnownValue[] {

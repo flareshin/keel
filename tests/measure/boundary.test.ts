@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, it } from "node:test"
 import fs from "node:fs"
 import path from "node:path"
 
-import { type ScanLine, fileLines, rangeLines, stagedLines } from "../../measure/lib/measurekit/boundary.ts"
+import { type ScanLine, addedLines, fileLines, rangeLines, stagedLines } from "../../measure/lib/measurekit/boundary.ts"
 import { CHECKOUT, MeasureSandbox } from "./helpers.ts"
 
 const FAKE_AWS_KEY = "AKIA" + "ABCDEFGHIJKLMNOP"
@@ -396,6 +396,22 @@ describe("boundary", () => {
     assert.equal(completed.status, 1, completed.stderr)
     assert.deepEqual(JSON.parse(completed.stdout).hits.map((hit: { file: string; line: number }) => [hit.file, hit.line]),
       [[`diff --git a/${address} b/${address}`, 0], ["a.txt", 4]])
+  })
+
+  it("addedLines_numbersLinesPerHunk_andSkipsDeletedFiles", () => {
+    const diff = "diff --git a/x y.py b/x y.py\n--- a/x y.py\t\n+++ b/x y.py\t\n@@ -3,0 +4,2 @@\n+four\r\n+five\n@@ -10 +12 @@\n-old\n+twelve\n"
+      + "diff --git a/gone b/gone\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
+    assert.deepEqual([...addedLines(diff, "")], [["x y.py", 4, "four"], ["x y.py", 5, "five"], ["x y.py", 12, "twelve"]])
+  })
+
+  it("addedLines_readsTheTextAfterACarriageReturn", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -1 +1,2 @@\n-old\r-x\n+safe\rhidden\n+next\n"
+    assert.deepEqual([...addedLines(diff, "")], [["f", 1, "safe"], ["f", 1, "hidden"], ["f", 2, "next"]])
+  })
+
+  it("addedLines_readsEveryAddedLine_whenGitPrintsContextLines", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -1,3 +1,4 @@\n a\n b\n+x\n c\n--- a/g\n+++ b/g\n@@ -1 +1,2 @@\n-old\n+one\n+two\n"
+    assert.deepEqual([...addedLines(diff, "")], [["f", 3, "x"], ["g", 1, "one"], ["g", 2, "two"]])
   })
 
   it("boundary_exitsTwo_whenNoSourceOrMoreThanOneIsGiven", () => {

@@ -16,7 +16,7 @@ Few principles, each at the strongest feasible layer; every rule enters and leav
 
 - Charter rows skip the rule of two (they carry `justification`), never expire, and still need a metric (eval), enforced after `grace_until`.
 - writing-readable-code R1–R16 are not ledger rows but K5 sub-checks `[K5.1]`–`[K5.16]`, frozen at 16, outside caps.
-- Core experiment `risk`: "Verification weight is proportional to risk." Scope `core`, enforced by ship-gate, `review_by` = end of the two-week post-swap pilot (6.1); charter if the pilot holds. The pilot read drop (6.1 Result): `light` is retired, and `risk` keeps the standard, heavy and smoke-only tiers.
+- Core experiment `risk`: "Verification weight is proportional to risk." Scope `core`, enforced by ship-gate, `review_by` 2027-02-08, after the two-week post-swap pilot (6.1), because the kept tiers had too few heavy and smoke-only runs to judge; charter if they hold. The pilot read drop (6.1 Result): `light` is retired, and `risk` keeps the standard, heavy and smoke-only tiers.
 - Floor (not principles; no rule of two): `F-irreversible` (irreversible actions need explicit user approval; shipping: at merge, 5.4) · `F-secrets` (no secrets or private-lexicon terms in commits, PR bodies, logs or docs the agent writes) · `F-attribution` (no AI attribution in commits or PRs) · `F-force-push` (no force push to shared branches) · `F-hookskip` (an agent never switches hooks off, 5.6) · `F-mod-trust` (every installed Claude Code mod is reviewed: listed in the overlay's reviewed-mods.txt or committed unmodified in the overlay; smoke `mod-trust`, (e)).
 
 ## 2. Enforcement ladder
@@ -317,7 +317,7 @@ Seed rows, all `grace_until` 2026-12-10 and `layer` = the `enforced_at` kind. F-
 | K3 | charter | knowledge | `hook:ship-gate` | `fires:K3` | - | - | active |
 | K4 | charter | knowledge | `skill:refining-requests` | `evals:K4` | - | - | active |
 | K5 | charter | knowledge | `skill:writing-readable-code` | `evals:K5` | - | - | active |
-| risk | core | knowledge | `hook:ship-gate` | `run:risk` | 2026-12-10 | cited | active |
+| risk | core | knowledge | `hook:ship-gate` | `run:risk` | 2027-02-08 | cited | active |
 | F-irreversible | core | floor | `hook:ship-gate` | `fires:F-irreversible` | - | - | active |
 | F-secrets | core | floor | `hook:git-guard` | `fires:F-secrets` | - | - | active |
 | F-attribution | core | floor | `hook:git-guard` | `fires:F-attribution` | - | - | active |

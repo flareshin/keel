@@ -116,6 +116,9 @@ const PR_BODY_FILE_SHORT_FLAG = "F";
 const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
+const NEW_REPOSITORY_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "new"]);
+const NEW_REPOSITORY_PUSH_OPTIONS: ReadonlySet<string> = new Set(["--push", "--push=true"]);
+const NEW_REPOSITORY_SOURCE_OPTIONS = ["--source", "-s"];
 const UNPUSHED = ["--not", "--remotes"];
 const PUSHED_DIFF_ARGS = [
   "-c", "core.quotePath=false", "-c", "log.showRoot=true",
@@ -703,7 +706,10 @@ function checkGitOrPr(
   step: Step, call: readonly Step[], index: number, callHeredocs: readonly string[], plainCallText: boolean,
 ): Violation[] {
   const heredocSubstitutionsInert = shownHeredocSubstitutionsAreParsedOnes(step, call);
-  if (step.name === "gh") return checkPrText(ghSubcommandArgv(step.argv), step, callHeredocs, heredocSubstitutionsInert);
+  if (step.name === "gh") {
+    const ghArgv = ghSubcommandArgv(step.argv);
+    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step)];
+  }
   const argv = step.argv;
   const position = gitSubcommandIndex(argv);
   if (position === null) return [];
@@ -713,6 +719,13 @@ function checkGitOrPr(
   }
   if (argv[position] === "push") return checkPush(argv.slice(position + 1), repoDirectory, pushConfigView(argv.slice(1, position), step));
   return [];
+}
+
+function checkNewRepositoryPush(ghArgv: readonly string[], step: Step): Violation[] {
+  const [, group, subcommand, ...args] = ghArgv;
+  if (group !== "repo" || !NEW_REPOSITORY_SUBCOMMANDS.has(subcommand ?? "") || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
+  const source = optionValues(args, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
+  return checkPush(["origin", "HEAD"], resolveDirectory(step.directory, source, step.expansion), pushConfigView([], step));
 }
 
 function checkPrText(

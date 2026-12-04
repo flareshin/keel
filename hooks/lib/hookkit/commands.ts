@@ -110,6 +110,8 @@ function dropOneWrapper(invocation: Invocation): void {
     invocation.argv = commandAfterOptions(invocation, rest, new Set(), new Set());
   } else if (name === "command" && !(rest.length > 0 && ["-v", "-V"].includes(rest[0] ?? ""))) {
     invocation.argv = commandAfterOptions(invocation, rest, COMMAND_FLAGS, new Set());
+  } else if (name === "builtin") {
+    invocation.argv = rest;
   } else if (name === "exec") {
     invocation.argv = execCommand(invocation, rest);
   } else if (name === "nice") {

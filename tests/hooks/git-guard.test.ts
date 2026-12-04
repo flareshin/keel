@@ -1461,6 +1461,14 @@ describe("PushedSecretsTest", () => {
     }
   });
 
+  it("newRepositoryPush_deniedOnlyWhenTheCommitsHoldASecret", () => {
+    const commands = ["gh repo create example/new --private --source=. --push", `cd /tmp; gh repo create new --push=true -s ${repo}`];
+    for (const command of commands) assertPassed(guard(command, repo));
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    for (const command of commands) assertDenied(guard(command, repo), "F-secrets");
+    assertPassed(guard("gh repo create example/new --private --source=.", repo));
+  });
+
   it("push_denied_whenALaterCommitRemovesTheSecret", () => {
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     sandbox.commitFile(repo, "conf.txt", "clean\n", "Clean conf");
@@ -2608,6 +2616,9 @@ describe("RepoRulesTest", () => {
       assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
     }
     assertPassed(guard(`cd ${child} && git add t.txt && git commit -m bump`, parent));
+    for (const start of [`eval "cd ${parent}"`, `eval 'eval "cd ${parent}"'`, `builtin cd ${parent}`]) {
+      assertDenied(guard(`${start}; git commit -am bump`, child), "O-parent");
+    }
   });
 
   it("commit_denied_whenStagedPathMatchesRule", () => {

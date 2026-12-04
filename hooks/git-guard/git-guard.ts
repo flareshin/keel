@@ -1418,7 +1418,7 @@ function readCommitOption(arg: string): CommitOption {
 
 function gitTextOrRaise(args: readonly string[], toplevel: string, env?: NodeJS.ProcessEnv): string {
   const result = git(args, toplevel, env);
-  if (result.returncode !== 0) throw new GuardError(`git ${args.join(" ")} failed: ${truncate(trimSpace(result.stderr), 120)}`);
+  if (result.returncode !== 0) throw new GuardError(`git failed: ${truncate(trimSpace(result.stderr), 120)} (git ${args.join(" ")})`);
   return result.stdout;
 }
 

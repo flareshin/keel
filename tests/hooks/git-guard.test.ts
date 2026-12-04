@@ -1524,6 +1524,14 @@ describe("PushedSecretsTest", () => {
     assertDenied(guard("git push origin feat", repo), "F-secrets");
   });
 
+  it("push_deniedFailClosed_andLogsGitsReason_whenThePushedDiffFails", () => {
+    sandbox.commitFile(repo, "a.txt", "lost text\n", "Add a");
+    const blob = sandbox.git(repo, "rev-parse", "HEAD:a.txt").trim();
+    rmSync(join(repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)));
+    assert.equal(guard("git push -u origin feat", repo).code, 2);
+    assert.ok(String(sandbox.fires().at(-1)?.detail).includes(blob), JSON.stringify(sandbox.fires().at(-1)));
+  });
+
   it("push_deniedFailClosed_whenBoundaryErrors", () => {
     sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
     sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary-broken", { exitCode: 2 });

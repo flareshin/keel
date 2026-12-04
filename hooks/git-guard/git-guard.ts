@@ -117,7 +117,8 @@ const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
 const UNPUSHED = ["--not", "--remotes"];
 const PUSHED_DIFF_ARGS = [
-  "-c", "core.quotePath=false", "log", "-p", "--remerge-diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", "--diff-filter=d", "--format=",
+  "-c", "core.quotePath=false", "-c", "log.showRoot=true",
+  "log", "-p", "--remerge-diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=d", "--format=",
 ];
 const STDIN_PATH = "-";
 const KEEL_CLI_NAMES: ReadonlySet<string> = new Set(["keel", "keel.ts"]);
@@ -1011,6 +1012,12 @@ function checkPushRange(toplevel: string, repoKey: string | null, revisions: rea
 }
 
 function pushedSecretViolations(toplevel: string, repoKey: string | null, revisions: readonly string[], label: string): Violation[] {
+  if (gitTextOrRaise(["rev-list", "--min-parents=3", "--max-count=1", ...revisions], toplevel) !== "") {
+    return [{
+      ruleId: F_SECRETS, repo: repoKey,
+      text: `${label} holds a merge of three or more parents, which the secret scan cannot read. Merge the branches one at a time.`,
+    }];
+  }
   const pushed = gitTextOrRaise([...PUSHED_DIFF_ARGS, ...revisions], toplevel);
   if (pushed === "") return [];
   const hits = boundaryHits(["--diff", "--generic-only"], { cwd: toplevel, input: pushed }, BOUNDARY_TIMEOUT_SECONDS);
@@ -1411,7 +1418,7 @@ function readCommitOption(arg: string): CommitOption {
 
 function gitTextOrRaise(args: readonly string[], toplevel: string, env?: NodeJS.ProcessEnv): string {
   const result = git(args, toplevel, env);
-  if (result.returncode !== 0) throw new GuardError(`git ${args[0]} failed: ${truncate(trimSpace(result.stderr), 120)}`);
+  if (result.returncode !== 0) throw new GuardError(`git ${args.join(" ")} failed: ${truncate(trimSpace(result.stderr), 120)}`);
   return result.stdout;
 }
 

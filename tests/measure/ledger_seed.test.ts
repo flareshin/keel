@@ -71,7 +71,7 @@ describe("seed ledger", () => {
 
   it("seedLedger_retiresTheRowsWithNoIncident_andCoreRegistersNoPreCompactHook", () => {
     const retired = SEED_IDS.filter((rowId) => seedRow(rowId)["status"] === "retired")
-    assert.deepEqual(retired, ["C-handoff", "C-review-command", "C-verbatim-fix"])
+    assert.deepEqual(retired, ["C-handoff", "C-review-command", "C-verbatim-fix", "C-authoring-agents", "C-improving-agents"])
     const core = JSON.parse(readText(path.join(CHECKOUT, "settings", "core.json")))
     assert.equal(core.hooks.PreCompact, undefined)
   })
@@ -80,7 +80,7 @@ describe("seed ledger", () => {
     const [, result] = box.runJson("smoke", ["--json-only"])
     const relevant = result.assertions.filter((item: { check: string }) => ["ledger-format", "id-unique", "caps"].includes(item.check))
     assert.deepEqual(relevant.filter((item: { status: string }) => item.status !== "PASS"), [])
-    assert.deepEqual(relevant.find((item: { scope: string; check: string }) => item.check === "caps" && item.scope === "core"), { check: "caps", scope: "core", status: "PASS", detail: "10/10" })
+    assert.deepEqual(relevant.find((item: { scope: string; check: string }) => item.check === "caps" && item.scope === "core"), { check: "caps", scope: "core", status: "PASS", detail: "8/10" })
   })
 
   it("seedLedger_isGraceUntilItsGraceDate_forRuleOfTwoAndMetricsWithNoFiresYet", () => {
@@ -98,16 +98,19 @@ describe("seed ledger", () => {
     }
   })
 
-  it("seedLedger_modTrustMetricCountsTheShippedCheck_whenTheLiveCheckoutHoldsIt", () => {
-    const metric = seedRow("F-mod-trust")?.["metric"] as string
-    const [repo, ref, file] = metric.slice("exists:".length).split(":") as [string, string, string]
-    const live = path.join(box.env["HOME"] as string, repo.slice("~/".length))
-    box.write(path.relative(box.root, path.join(live, file)), "shipped check\n")
-    box.git(live, "init", "-q")
-    box.commitAll(live)
-    const [completed, result] = box.runJson("run", ["F-mod-trust"])
-    assert.ok(fs.statSync(path.join(CHECKOUT, file)).isFile(), file)
-    assert.deepEqual([repo.slice(0, 2), ref], ["~/", "HEAD"])
-    assert.deepEqual([completed.status, result.status, result.count], [0, "PASS", 1])
-  })
+  for (const rowId of ["F-mod-trust", "F-force-push"]) {
+    it(`seedLedger_existsMetricCountsTheShippedFile_whenTheLiveCheckoutHoldsIt: ${rowId}`, () => {
+      const metric = seedRow(rowId)["metric"] as string
+      assert.ok(metric.startsWith("exists:"), metric)
+      const [repo, ref, file] = metric.slice("exists:".length).split(":") as [string, string, string]
+      const live = path.join(box.env["HOME"] as string, repo.slice("~/".length))
+      box.write(path.relative(box.root, path.join(live, file)), "shipped check\n")
+      box.git(live, "init", "-q")
+      box.commitAll(live)
+      const [completed, result] = box.runJson("run", [rowId])
+      assert.ok(fs.statSync(path.join(CHECKOUT, file)).isFile(), file)
+      assert.deepEqual([repo.slice(0, 2), ref], ["~/", "HEAD"])
+      assert.deepEqual([completed.status, result.status, result.count], [0, "PASS", 1])
+    })
+  }
 })

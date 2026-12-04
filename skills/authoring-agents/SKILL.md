@@ -13,14 +13,14 @@ Take the first form that can hold the work. Each later one costs more to keep.
 
 | Form | Use it when | Cost |
 |---|---|---|
-| A brief to an existing agent (`general-purpose`, `worker`, `Explore`) | one task, not recurring | nothing kept |
+| A brief to an existing agent (`general-purpose`, `Explore`, or `worker` where one is installed) | one task, not recurring | nothing kept |
 | A skill | a recurring situation with a recognisable trigger | its description is always loaded |
 | A script | a deterministic step agents hand-rolled and got wrong or slow | code and tests to keep |
 | A new agent definition | a bounded sub-task whose input is large and whose answer is small, or one that needs a fixed tool set, model or effort | a file to keep; it sees only its file and the brief |
 | A hook | a mechanical rule an agent must not be able to skip | runs on every matching call |
 | Always-on text (CLAUDE.md, ledger prose) | a short rule that applies to every run | paid on every turn; cut something to add it |
 
-A new agent is a bad trade when its output is as large as its input: the parent reads it all again. Pick `worker` before writing a new definition, with `effort: low` for fully specified mechanical work and `effort: high` for hard, well-scoped implementation.
+A new agent is a bad trade when its output is as large as its input: the parent reads it all again. Pick `worker`, or `general-purpose` where no `worker` is installed, before writing a new definition, with `effort: low` for fully specified mechanical work and `effort: high` for hard, well-scoped implementation.
 
 Split delegated work by context, not by problem type or by team. Give an agent a piece that needs little from the rest of the run and returns a compact result; one agent per kind of problem passes the same facts through several handoffs and loses detail at each.
 

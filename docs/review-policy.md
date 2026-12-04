@@ -288,10 +288,12 @@ Do not remove it without replacing that trusted registration path.
 Prepare the same request that the workflow will receive, for example in zsh:
 
 ```sh
-cat > /tmp/keel-review-request.json <<'JSON'
+review_dir=$(mktemp -d)
+cat > "$review_dir/request.json" <<'JSON'
 {"diffs":[{"repo":"/absolute/repository","base":"origin/develop"}],"requirement":"The requested behavior"}
 JSON
-"$KEEL_HOME/bin/keel" review prepare < /tmp/keel-review-request.json > /tmp/keel-review-prepared.json
+keel review prepare < "$review_dir/request.json" > "$review_dir/prepared.json"
+echo "$review_dir"
 ```
 
 Read both JSON files through the agent's file tool and call
@@ -329,8 +331,7 @@ run only `git merge --ff-only <full-sha>` into a clean live checkout when the
 exact commit binding, valid review provenance, final tests and the normal gate
 all pass. Branch names, read acknowledgements, older approvals lacking a commit
 binding, dirty/non-fast-forward targets and ordinary live edits stay blocked.
-The initial installation of this guard change remains owner-run under the old
-policy. Hook trust changes, if any, remain an owner action.
+Hook trust changes, if any, remain an owner action.
 
 
 ## Mechanical comment deletion

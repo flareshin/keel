@@ -1,7 +1,6 @@
 ---
 name: improving-agents
-description: Improving an agent definition or a reusable brief from evidence — diagnose the runs that went wrong, change one component, compare base and candidate on the same task, adopt only what helped. Trigger; you are about to rerun a subagent or rewrite its brief because its result was rejected, wrong or incomplete, and an earlier run of that agent or brief failed the same way; a subagent returned none, skipped a check or missed an item in two runs; "the worker keeps doing X", "improve this agent". Do NOT use for the first bad result of a brief (fix the brief and rerun), a recurring review finding a machine can decide (descending-findings), or writing a new agent (authoring-agents).
-disable-model-invocation: true
+description: Improving an agent definition or a reusable brief from evidence — change one component, compare base and candidate on the same task, adopt only what helped. Trigger; you are about to rerun a subagent or rewrite its brief and an earlier run of it failed the same way, a subagent skipped a check or missed an item in two runs, "the worker keeps doing X", "improve this agent". Do NOT use for the first bad result of a brief (fix it and rerun), a recurring review finding (descending-findings), or a new agent (authoring-agents).
 ---
 
 # Improving agents

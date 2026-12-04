@@ -1,6 +1,6 @@
 ---
 name: authoring-agents
-description: Choosing the form for delegated work and writing a subagent definition or an agent brief. Trigger; you are about to call `Agent` or a workflow `agent()` with a prompt of your own that runs past a one-line lookup, the same brief goes into a second dispatch, a new or edited `agents/*.md` file, "make an agent for X", "write a brief for the worker". Do NOT use for a quick lookup a few tool calls settle, the owner's loose one-line words (deepening-prompts), or a review dispatch.
+description: Choosing the form for delegated work and writing a subagent definition or an agent brief. Trigger; you are about to call `Agent` or a workflow `agent()` with a prompt of your own that runs past a one-line lookup, the same brief goes into a second dispatch, a new or edited `agents/*.md` file, "make an agent for X", "write a brief for the worker". Do NOT use for a quick lookup a few tool calls settle, an agent that keeps failing (improving-agents), the owner's loose one-line words (deepening-prompts), or a review dispatch.
 ---
 
 # Authoring agents

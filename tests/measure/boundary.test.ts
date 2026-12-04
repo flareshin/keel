@@ -398,6 +398,14 @@ describe("boundary", () => {
       [[`diff --git a/${address} b/${address}`, 0], ["a.txt", 4]])
   })
 
+  it("boundaryDiff_labelsTheHitWithItsFile_whenAFileHeaderTextFollowsACarriageReturn", () => {
+    const address = ["10", "1", "2", "3"].join(".")
+    const diff = `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -0,0 +4 @@\n+x\rdiff --git ${address}\n`
+    const completed = box.runMeasure("boundary", ["--diff", "--generic-only"], repo, diff)
+    assert.equal(completed.status, 1, completed.stderr)
+    assert.deepEqual(JSON.parse(completed.stdout).hits.map((hit: { file: string; line: number }) => [hit.file, hit.line]), [["a.txt", 4]])
+  })
+
   it("addedLines_numbersLinesPerHunk_andSkipsDeletedFiles", () => {
     const diff = "diff --git a/x y.py b/x y.py\n--- a/x y.py\t\n+++ b/x y.py\t\n@@ -3,0 +4,2 @@\n+four\r\n+five\n@@ -10 +12 @@\n-old\n+twelve\n"
       + "diff --git a/gone b/gone\n--- a/gone\n+++ /dev/null\n@@ -1 +0,0 @@\n-bye\n"
@@ -412,6 +420,11 @@ describe("boundary", () => {
   it("addedLines_readsEveryAddedLine_whenGitPrintsContextLines", () => {
     const diff = "--- a/f\n+++ b/f\n@@ -1,3 +1,4 @@\n a\n b\n+x\n c\n--- a/g\n+++ b/g\n@@ -1 +1,2 @@\n-old\n+one\n+two\n"
     assert.deepEqual([...addedLines(diff, "")], [["f", 3, "x"], ["g", 1, "one"], ["g", 2, "two"]])
+  })
+
+  it("addedLines_readsEveryAddedLine_whenBlankContextLinesHaveNoLeadingSpace", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n-a\n+A\n\n\n-b\n+B\n--- a/g\n+++ b/g\n@@ -1 +1,3 @@\n-old\n+one\n+two\n+three\n"
+    assert.deepEqual([...addedLines(diff, "")], [["f", 1, "A"], ["f", 4, "B"], ["g", 1, "one"], ["g", 2, "two"], ["g", 3, "three"]])
   })
 
   it("addedLines_readsTheAddedLine_afterAMissingNewlineMarker", () => {

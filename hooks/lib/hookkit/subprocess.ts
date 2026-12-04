@@ -25,7 +25,6 @@ export interface RunOptions {
   cwd?: string;
   input?: string;
   env?: NodeJS.ProcessEnv;
-  keepsCarriageReturns?: boolean;
 }
 
 export function run(command: readonly string[], timeoutSeconds: number, options: RunOptions = {}): CompletedProcess {
@@ -47,7 +46,7 @@ export function run(command: readonly string[], timeoutSeconds: number, options:
   const returncode = result.status ?? -(constants.signals[result.signal as keyof typeof constants.signals] ?? 0);
   return {
     returncode,
-    stdout: options.keepsCarriageReturns ? result.stdout : result.stdout.replace(NEWLINES, "\n"),
+    stdout: result.stdout.replace(NEWLINES, "\n"),
     stderr: result.stderr.replace(NEWLINES, "\n"),
   };
 }

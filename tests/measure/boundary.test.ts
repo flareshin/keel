@@ -414,6 +414,11 @@ describe("boundary", () => {
     assert.deepEqual([...addedLines(diff, "")], [["f", 3, "x"], ["g", 1, "one"], ["g", 2, "two"]])
   })
 
+  it("addedLines_readsTheAddedLine_afterAMissingNewlineMarker", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n"
+    assert.deepEqual([...addedLines(diff, "")], [["f", 1, "new"]])
+  })
+
   it("boundary_exitsTwo_whenNoSourceOrMoreThanOneIsGiven", () => {
     box.write("work/notes.txt", "clean\n")
     const none = box.runMeasure("boundary", ["--generic-only"], repo)

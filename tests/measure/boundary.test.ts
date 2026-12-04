@@ -388,6 +388,16 @@ describe("boundary", () => {
     assert.ok(result.scanned > 100)
   })
 
+  it("boundaryDiff_scansAddedLinesAndFileNames_ofTheDiffOnStdin", () => {
+    const address = ["10", "1", "2", "3"].join(".")
+    const diff = `diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +4 @@\n-old ${address}\n+new ${address}\n`
+      + `diff --git a/${address} b/${address}\nnew file mode 100644\n`
+    const completed = box.runMeasure("boundary", ["--diff", "--generic-only"], repo, diff)
+    assert.equal(completed.status, 1, completed.stderr)
+    assert.deepEqual(JSON.parse(completed.stdout).hits.map((hit: { file: string; line: number }) => [hit.file, hit.line]),
+      [[`diff --git a/${address} b/${address}`, 0], ["a.txt", 4]])
+  })
+
   it("boundary_exitsTwo_whenNoSourceOrMoreThanOneIsGiven", () => {
     box.write("work/notes.txt", "clean\n")
     const none = box.runMeasure("boundary", ["--generic-only"], repo)
@@ -395,7 +405,7 @@ describe("boundary", () => {
     assert.deepEqual([none.status, both.status], [2, 2])
     for (const usageError of [none, both]) {
       assert.ok(usageError.stderr.startsWith("usage: measure/boundary"), usageError.stderr)
-      assert.ok(usageError.stderr.includes("exactly one of --staged, --range, --paths"), usageError.stderr)
+      assert.ok(usageError.stderr.includes("exactly one of --staged, --range, --paths, --diff"), usageError.stderr)
     }
   })
 })

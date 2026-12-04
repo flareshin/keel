@@ -1,25 +1,28 @@
 #!/usr/bin/env node
+import fs from "node:fs"
+
 import * as env from "./lib/measurekit/env.ts"
-import { BoundaryUsageError, fileLines, loadRules, rangeLines, scan, stagedLines } from "./lib/measurekit/boundary.ts"
+import { BoundaryUsageError, diffTextLines, fileLines, loadRules, rangeLines, scan, stagedLines } from "./lib/measurekit/boundary.ts"
 import type { ScanLine } from "./lib/measurekit/boundary.ts"
 import { EXIT_NEGATIVE, EXIT_OK, EXIT_USAGE, flagOption, parseCommandLine, printJson, runMain, stringOption, usageError } from "./lib/measurekit/cli.ts"
 import type { CommandSpec, ParsedCommandLine } from "./lib/measurekit/cli.ts"
 
 const COMMAND: CommandSpec = {
   prog: "measure/boundary",
-  usage: "measure/boundary [-h] (--staged | --range A..B | --paths PATH [PATH ...]) [--generic-only]",
+  usage: "measure/boundary [-h] (--staged | --range A..B | --paths PATH [PATH ...] | --diff) [--generic-only]",
   description: "Public-boundary scan.",
   argumentHelp: [
     ["--staged", "lines added in the index of the current repo"],
     ["--range A..B", "commits A..B (A all zeros: commits of B not on any remote)"],
     ["--paths PATH [PATH ...]", "whole files, or directories (their tracked files inside a work tree)"],
+    ["--diff", "lines added by the git diff text on stdin"],
     ["--generic-only", "only keel's generic secret / private-IP rules, minus the address rules the overlay's boundary/generic-off.txt switches off"],
   ],
-  options: { staged: { type: "boolean" }, range: { type: "string" }, paths: { type: "string" }, "generic-only": { type: "boolean" } },
+  options: { staged: { type: "boolean" }, range: { type: "string" }, paths: { type: "string" }, diff: { type: "boolean" }, "generic-only": { type: "boolean" } },
 }
-const SOURCES = ["staged", "range", "paths"]
+const SOURCES = ["staged", "range", "paths", "diff"]
 
-type Source = { kind: "staged" } | { kind: "range"; range: string } | { kind: "paths"; paths: string[] }
+type Source = { kind: "staged" } | { kind: "range"; range: string } | { kind: "paths"; paths: string[] } | { kind: "diff" }
 
 function main(argv: string[]): number {
   const parsed = parseCommandLine(COMMAND, argv)
@@ -41,10 +44,11 @@ function main(argv: string[]): number {
 
 function selectedSource(parsed: ParsedCommandLine): Source {
   const given = SOURCES.filter((name) => parsed.values[name] !== undefined)
-  if (given.length !== 1) usageError(COMMAND, "give exactly one of --staged, --range, --paths")
+  if (given.length !== 1) usageError(COMMAND, "give exactly one of --staged, --range, --paths, --diff")
   const paths = pathsArgument(parsed)
   if (given[0] === "staged") return { kind: "staged" }
   if (given[0] === "range") return { kind: "range", range: stringOption(parsed, "range") as string }
+  if (given[0] === "diff") return { kind: "diff" }
   return { kind: "paths", paths }
 }
 
@@ -68,6 +72,7 @@ function pathsArgument(parsed: ParsedCommandLine): string[] {
 function linesOf(source: Source): Iterable<ScanLine> {
   if (source.kind === "staged") return stagedLines(process.cwd())
   if (source.kind === "range") return rangeLines(process.cwd(), source.range)
+  if (source.kind === "diff") return diffTextLines(fs.readFileSync(0, "utf8"))
   return fileLines(process.cwd(), source.paths)
 }
 

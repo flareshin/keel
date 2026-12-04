@@ -43,7 +43,7 @@ const HOOK = "ship-gate";
 const FIRES_DETAIL_LIMIT = 200;
 const F_IRREVERSIBLE = verify.F_IRREVERSIBLE;
 const DECISION_HINT = new RegExp(`${WORD_BOUNDARY}(git|gh|push|merge)${WORD_BOUNDARY}`, "u");
-const PUSH_OR_MERGE_WORD = new RegExp(`${WORD_BOUNDARY}(push|merge)${WORD_BOUNDARY}`, "u");
+const PUSH_OR_MERGE_WORD = new RegExp(`${WORD_BOUNDARY}(push|merge(?!-base${WORD_BOUNDARY}))${WORD_BOUNDARY}`, "u");
 const PUSH_OR_MERGE_WORDS: ReadonlySet<string> = new Set(["push", "merge"]);
 const PUSH_OR_MERGE_WITHOUT_THE_WORD = new RegExp(
   `${WORD_BOUNDARY}send-pack${WORD_BOUNDARY}|(?<![${WORD_CHARS}.-])merges(?![${WORD_CHARS}.-])|(?<![${WORD_CHARS}.])git/refs${WORD_BOUNDARY}`,

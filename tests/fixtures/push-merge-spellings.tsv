@@ -172,8 +172,8 @@ xargs /usr/libexec/git-core/git-push origin feature < /dev/null	deny	xargs runs 
 xargs git send-pack ../app.git feature < /dev/null	deny	xargs runs a plumbing push
 S=push; xargs git $S origin feature < /dev/null	deny	xargs runs a subcommand resolved at run time
 GP="$(git --exec-path)/git-push"; xargs $GP origin feature < /dev/null	deny	xargs runs a program path assigned earlier
-{ git diff --merge-base main -U0; git ls-files -z | xargs -0 -n1 sh -c '[ -f "$0" ] && git diff --no-index -U0 /dev/null "$0"; exit 0'; } | grep -E x	deny	an xargs sh -c script with a run-time name beside --merge-base
-keel="${KEEL_DATA_DIR:-$HOME/.claude}/bin/keel"; "$keel" evidence show --repo {repo} && git -C {repo} merge-base --is-ancestor main HEAD	deny	a run-time keel program beside merge-base, no exemption
+{ git diff --merge-base main -U0; git ls-files -z | xargs -0 -n1 sh -c '[ -f "$0" ] && git diff --no-index -U0 /dev/null "$0"; exit 0'; } | grep -E x	ignore	an xargs sh -c script with a run-time name beside --merge-base, which is no merge
+keel="${KEEL_DATA_DIR:-$HOME/.claude}/bin/keel"; "$keel" evidence show --repo {repo} && git -C {repo} merge-base --is-ancestor main HEAD	ignore	a run-time keel program beside merge-base, which is no merge
 root={repo} && base=$(git -C "$root" merge-base main HEAD) && tree=$(cd "${KEEL_DATA_DIR:-$HOME/.claude}" && bin/keel snapshot "$root" | jq -r .tree)	ignore	lens-review's working-tree prepare: a literal program after a cd, beside git merge-base
 GIT=git; S=push; $GIT $S origin feature	deny	command name and subcommand both resolved at run time
 sh -c 'GIT=git; S=push; $GIT $S origin feature'	deny	both resolved at run time inside an inline shell

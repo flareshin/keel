@@ -205,17 +205,17 @@ describe('CommandParsingTest', () => {
   });
 
   test('xargs_staysAttributable_whenItsInputLandsInArgumentsOfAGitReadOrOfAProgramThatCannotPush', () => {
-    assertNoActions(['git merge-base 74507119 6f1668e6 | xargs git log --oneline -1',
-      'git merge-base main HEAD | xargs -I{} git show {} --stat', 'git merge-base main HEAD | xargs -n 1 git cat-file -p',
-      'git merge-base main HEAD | xargs -0 -I % git -C /work rev-parse --short %',
-      "git diff --merge-base main --name-only | xargs grep -nE '(^|[^:\"`])//'",
+    assertNoActions(['echo merge | xargs git log --oneline -1',
+      'echo merge | xargs -I{} git show {} --stat', 'echo merge | xargs -n 1 git cat-file -p',
+      'echo merge | xargs -0 -I % git -C /work rev-parse --short %',
+      "echo merge | xargs grep -nE '(^|[^:\"`])//'",
       "echo push | xargs -I{} printf '%s `x`\\n' {}"]);
   });
 
   test('xargs_isUnattributableAndNamesWhereItsInputLands_whenTheInputDecidesTheProgramOrTheGitSubcommand', () => {
     for (const [command, why] of [
-      ['git merge-base main HEAD | xargs git', ': its input becomes the git subcommand'],
-      ['git merge-base main HEAD | xargs git -C /work', ': its input becomes the git subcommand'],
+      ['echo merge | xargs git', ': its input becomes the git subcommand'],
+      ['echo merge | xargs git -C /work', ': its input becomes the git subcommand'],
       ['echo push | xargs -I{} git {} origin feature', ': the git subcommand `{}` is resolved only at run time'],
       ['echo push | xargs -J % git % origin feature', ': the git subcommand `%` is resolved only at run time'],
       ['echo git | xargs -i {} push origin feature', ': the program `{}` is resolved only at run time'],
@@ -226,14 +226,14 @@ describe('CommandParsingTest', () => {
         ': the git option word `{}` is resolved only at run time'],
       ["echo x | xargs -I% git --git-dir=% log; echo push", ': the git option word `--git-dir=%` is resolved only at run time'],
       ['echo x | xargs git -c $X status; echo push', ': the git option word `$X` is resolved only at run time'],
-      ['git merge-base main HEAD | xargs -I {} $GP origin {}', ': the program `$GP` is resolved only at run time'],
+      ['echo merge | xargs -I {} $GP origin {}', ': the program `$GP` is resolved only at run time'],
       ['echo feature | xargs git push origin', ': its input becomes arguments of `git push`'],
       ['echo remote.origin.url /x | xargs git config; git push origin feature', ': its input becomes arguments of `git config`'],
-      ['git merge-base main HEAD | xargs git grep -O', ': its input becomes arguments of `git grep`'],
-      ["git merge-base main HEAD | xargs -I{} sh -c 'git log {}'", ': it runs `sh`'],
-      ['git merge-base main HEAD | xargs env $GIT log', ': `$GIT` is resolved only at run time'],
-      ['git merge-base main HEAD | xargs find . -exec git push origin {} \\;',': it runs `git`'],
-      ['git merge-base main HEAD | xargs --no-such-option git log', ': it runs `git`'],
+      ['echo merge | xargs git grep -O', ': its input becomes arguments of `git grep`'],
+      ["echo merge | xargs -I{} sh -c 'git log {}'", ': it runs `sh`'],
+      ['echo merge | xargs env $GIT log', ': `$GIT` is resolved only at run time'],
+      ['echo merge | xargs find . -exec git push origin {} \\;',': it runs `git`'],
+      ['echo merge | xargs --no-such-option git log', ': it runs `git`'],
       ['echo git push origin feature | xargs env', ': its input may become the command `env` runs'],
       ['echo git push origin feature | xargs timeout 60', ': its input may become the command `timeout` runs'],
       ['echo git | xargs -I{} sudo {} push origin feature', ': its input may become the command `sudo` runs'],
@@ -286,14 +286,24 @@ describe('CommandParsingTest', () => {
   });
 
   test('unwrappedProgram_staysAttributable_besideAPushOrMergeSpelling', () => {
-    assertNoActions(['git merge-base main HEAD && timeout 60 cat "$F"',
-      'base=$(git merge-base main HEAD) && nice -n 5 make -C "$DIR"',
-      'git merge-base main HEAD; env FOO=1 python3 "$SCRIPT"', 'git merge-base main HEAD; command -v git',
+    assertNoActions(['echo merge && timeout 60 cat "$F"',
+      'base=$(echo merge) && nice -n 5 make -C "$DIR"',
+      'echo merge; env FOO=1 python3 "$SCRIPT"', 'echo merge; command -v git',
       'cd /x/sg-push-spellings && timeout 120 ls hooks/git-guard',
-      'git merge-base main HEAD && timeout 60 grep git README',
-      'env LC_ALL=C grep -rn gh docs; git merge-base --is-ancestor main HEAD']);
+      'echo merge && timeout 60 grep git README',
+      'env LC_ALL=C grep -rn gh docs; echo merge']);
     for (const command of ['command -v git && git push origin feature', 'timeout 30 which git && git push origin feature']) {
       assert.equal(only(command).kind, 'push', command);
+    }
+  });
+
+  test('mergeBase_isNotAPushOrMergeSpelling_besideARunTimeName', () => {
+    assertNoActions(['base=$(git merge-base origin/main HEAD); $K/measure/boundary --range $base..HEAD',
+      'git diff --merge-base origin/main --name-only | xargs $LINT', 'git merge-base main HEAD | xargs git']);
+    assert.equal(mayPushOrMerge('git merge-base main HEAD'), false);
+    for (const command of ['git merge-base main HEAD; $GIT push origin feature', 'git merge-base main HEAD; $GH pr merge 7',
+      'git merge-base main HEAD; S=merge; $GH pr $S 7']) {
+      assert.equal(only(command).kind, 'unattributable', command);
     }
   });
 

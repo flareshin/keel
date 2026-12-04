@@ -38,6 +38,7 @@ import type { Step } from "../lib/hookkit/steps.ts";
 import type { ConfigSetting } from "../lib/hookkit/gitargs.ts";
 import { resolveDirectory } from "../lib/hookkit/variables.ts";
 import { fileWriteOf, operands, writeTargets } from "../lib/hookkit/writes.ts";
+import { runProcess } from "../../measure/lib/measurekit/subprocess.ts";
 import { TimeoutExpired } from "../../measure/lib/measurekit/timeout.ts";
 import { OSError, run } from "../lib/hookkit/subprocess.ts";
 import type { CompletedProcess, RunOptions } from "../lib/hookkit/subprocess.ts";
@@ -1447,7 +1448,9 @@ function readCommitOption(arg: string): CommitOption {
 }
 
 function gitTextOrRaise(args: readonly string[], toplevel: string, env?: NodeJS.ProcessEnv): string {
-  const result = run(["git", "-C", toplevel, ...args], HOOK_GIT_TIMEOUT_SECONDS, { env, keepsCarriageReturns: true });
+  const result = runProcess(["git", "-C", toplevel, ...args], {
+    env: { ...process.env, ...env }, timeoutSeconds: HOOK_GIT_TIMEOUT_SECONDS, stdin: "ignore",
+  });
   if (result.returncode !== 0) throw new GuardError(`git failed: ${truncate(trimSpace(result.stderr), 120)} (git ${args.join(" ")})`);
   return result.stdout;
 }

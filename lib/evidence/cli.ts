@@ -350,7 +350,7 @@ function evidenceGc(): number {
 export function show(repoPath: string, rootRunId: string | null): JsonObject {
   const repoRoot = gitcmd.toplevel(repoPath);
   const repoKey = repoRoot ? registry.originKey(repoRoot) : null;
-  if (repoKey === null) throw new writers.Usage(`${repoPath} is not a git repository with an origin remote`);
+  if (repoRoot === null || repoKey === null) throw new writers.Usage(`${repoPath} is not a git repository with an origin remote`);
   const row = registry.lookup(repoKey);
   const chains = [];
   for (const chain of buildChains(store.loadReviews(repoKey))) {
@@ -361,7 +361,7 @@ export function show(repoPath: string, rootRunId: string | null): JsonObject {
       review_kind: head.review_kind, paths: chain.reviewed.size,
       approved: verify.boundApproval(chain, repoKey) !== null,
       acked: verify.boundEvidence('ack', chain.rootRunId, repoKey, head.evidence_id) !== null,
-      auto_merge: autoMerge.autoMerged(chain, repoKey, row),
+      auto_merge: autoMerge.autoMerged(chain, repoKey, row, repoRoot),
     });
   }
   return {

@@ -261,7 +261,7 @@ class Report {
     this.fire(K1, "record", { detail, ...where });
   }
 
-  decide(outgoing: verify.Outgoing, summary: string, hint: string): void {
+  decide(outgoing: autoMerge.OutgoingToTarget, summary: string, hint: string): void {
     const decision = verify.judge(outgoing);
     const { repoKey: repo, head, mergeBase: base } = outgoing;
     const where = { head, base, risk: decision.riskClass, root_run_id: decision.rootRunId, files: decision.files, lines: decision.lines };
@@ -1312,10 +1312,10 @@ function resolveBase(repoRoot: string, row: GatedRepo): string {
 
 function outgoingOf(
   repoRoot: string, repoKey: string, row: GatedRepo, head: string, baseRef: string, needsApproval: boolean, promote: boolean,
-): verify.Outgoing {
+): autoMerge.OutgoingToTarget {
   const mergeBase = gitcmd.mergeBase(repoRoot, baseRef, head);
   if (mergeBase === null) throw new GateError(`no merge base between ${baseRef} and ${Array.from(head).slice(0, 10).join("")}`);
-  return { repoRoot, repoKey, row, head, mergeBase, needsApproval, promote };
+  return { repoRoot, repoKey, row, head, mergeBase, needsApproval, promote, targetRef: baseRef };
 }
 
 function fetchedCommit(repoRoot: string, sha: string, selector: string | null): string {

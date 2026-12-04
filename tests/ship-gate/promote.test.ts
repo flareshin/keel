@@ -71,6 +71,12 @@ function plan(develop: Develop) {
   return run.json;
 }
 
+function autoMergedChains(develop: Develop): string[] {
+  const run = develop.sandbox.keel(['evidence', 'show', '--repo', develop.repo.path]);
+  assert.equal(run.rc, 0, run.stderr);
+  return run.json.chains.filter((chain: any) => chain.auto_merge).map((chain: any) => chain.root_run_id).sort();
+}
+
 describe('PromoteTest', () => {
   test('promote_credits_develop_chains_forked_after_the_production_merge_base', (t) => {
     const develop = developAheadOfProduction(t);
@@ -126,6 +132,14 @@ describe('PromoteTest', () => {
     assert.equal(run.rc, 0, run.stderr);
     const records = develop.sandbox.evidenceFiles('auto_merge').map(readJson);
     assert.deepEqual(records.map((record) => [record.head, record.promote]), [[develop.head, true]]);
+  });
+
+  test('promote_into_an_auto_merge_repo_shows_as_auto_merged_only_once_production_holds_the_head', (t) => {
+    const develop = developAheadOfProduction(t, undefined, AUTO_MERGE_REGISTRY);
+    assert.equal(promote(develop).rc, 0);
+    assert.deepEqual(autoMergedChains(develop), []);
+    develop.repo.git('push', '-q', 'origin', `${develop.head}:${PRODUCTION}`);
+    assert.deepEqual(autoMergedChains(develop), ['rv-first-0001', 'rv-second-0001', 'rv-third-0001']);
   });
 
   test('promote_into_an_auto_merge_repo_leaves_no_auto_merge_record_when_the_owner_approved_the_promote', (t) => {

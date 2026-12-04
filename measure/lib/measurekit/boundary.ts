@@ -11,6 +11,7 @@ const GENERIC_OFF_FILE = ["boundary", "generic-off.txt"]
 const SWITCHABLE_GENERIC_RULES: readonly string[] = ["private-ipv4-10", "private-ipv4-172", "private-ipv4-192"]
 const ZERO_SHA_PATTERN = /^0+$/
 const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
+const FILE_HEADER = "diff --git "
 const DIFF_ARGS = ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames"]
 const CHANGED_NAMES_ARGS = ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d"]
 const PATH_NAME_LINE = 0
@@ -157,6 +158,11 @@ export function* rangeLines(repo: string, commitRange: string, licenseBlob: stri
     for (const line of splitLines(message)) yield [`${short}:message`, number++, line]
     yield* diffLines(repo, [firstParent(repo, commit), commit], short + ":", `${commit}:`, licenseBlob)
   }
+}
+
+export function* diffTextLines(diffText: string): Generator<ScanLine> {
+  for (const line of splitLines(diffText)) if (line.startsWith(FILE_HEADER)) yield [line, PATH_NAME_LINE, line]
+  yield* addedLines(diffText, "")
 }
 
 function* diffLines(repo: string, diffTarget: string[], labelPrefix: string, blobPrefix: string, licenseBlob: string): Generator<ScanLine> {

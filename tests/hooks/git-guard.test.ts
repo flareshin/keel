@@ -1436,6 +1436,101 @@ describe("WholeRepoPushTest", () => {
   });
 });
 
+describe("PushedSecretsTest", () => {
+  const FAKE_KEY = "AKIA" + "ABCDEFGHIJKLMNOP";
+  let repo: string;
+
+  beforeEach(() => {
+    repo = sandbox.makeRepo("example", "app");
+    sandbox.git(repo, "checkout", "-q", "-b", "feat");
+    delete sandbox.env["KEEL_BOUNDARY"];
+  });
+
+  it("push_deniedWithFSecrets_whenAnUnpushedCommitAddsASecret", () => {
+    sandbox.commitFile(repo, "conf.txt", `x\n${FAKE_KEY}\n`, "Add conf");
+    for (const command of ["git push", "git push -u origin feat", "git push origin HEAD:main", "git push --all origin"]) {
+      const result = guard(command, repo);
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("conf.txt:2 (generic:aws-access-key)"), result.stderr);
+      assert.ok(!result.stderr.includes(FAKE_KEY), result.stderr);
+    }
+  });
+
+  it("push_denied_whenALaterCommitRemovesTheSecret", () => {
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    sandbox.commitFile(repo, "conf.txt", "clean\n", "Clean conf");
+    assertDenied(guard("git push -u origin feat", repo), "F-secrets");
+  });
+
+  it("push_denied_whenAFileNameHoldsASecret", () => {
+    sandbox.commitFile(repo, `${FAKE_KEY}.txt`, "", "Add an empty file");
+    assertDenied(guard("git push -u origin feat", repo), "F-secrets");
+  });
+
+  it("push_denied_whenAnUnpushedCommitAddsAKnownValue", () => {
+    sandbox.write(join(sandbox.home, "prod.env"), `DB_PASSWORD=${PASSWORD}\n`);
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+    sandbox.commitFile(repo, "conf.txt", `${PASSWORD}\n`, "Add conf");
+    const result = guard("git push -u origin feat", repo);
+    assertDenied(result, "F-secrets");
+    assert.ok(result.stderr.includes("conf.txt:1 holds the value of DB_PASSWORD"), result.stderr);
+    assert.ok(!result.stderr.includes(PASSWORD), result.stderr);
+  });
+
+  it("push_passes_whenTheSecretReachedARemoteBefore_andAMergeBringsItIn", () => {
+    sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
+    sandbox.git(repo, "checkout", "-q", "main");
+    sandbox.commitFile(repo, "old.txt", `${FAKE_KEY}\n`, "Old");
+    sandbox.git(repo, "push", "-q", "origin", "main");
+    sandbox.git(repo, "checkout", "-q", "feat");
+    sandbox.git(repo, "merge", "-q", "--no-edit", "main");
+    assertPassed(guard("git push -u origin feat", repo));
+  });
+
+  it("push_denied_whenAMergeCommitItselfAddsASecret", () => {
+    sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
+    sandbox.git(repo, "checkout", "-q", "main");
+    sandbox.commitFile(repo, "b.txt", "b\n", "Add b");
+    sandbox.git(repo, "merge", "-q", "--no-commit", "--no-ff", "feat");
+    sandbox.write(join(repo, "b.txt"), `b\n${FAKE_KEY}\n`);
+    sandbox.git(repo, "commit", "-q", "-a", "-m", "Merge feat");
+    assertDenied(guard("git push origin main", repo), "F-secrets");
+  });
+
+  it("push_denied_whenAnOctopusMergeAddsASecret", () => {
+    for (const branch of ["one", "two"]) {
+      sandbox.git(repo, "checkout", "-q", "-b", branch, "main");
+      sandbox.commitFile(repo, `${branch}.txt`, "x\n", `Add ${branch}`);
+    }
+    sandbox.git(repo, "checkout", "-q", "main");
+    sandbox.commitFile(repo, "b.txt", "b\n", "Add b");
+    sandbox.git(repo, "merge", "-q", "--no-commit", "--no-ff", "one", "two");
+    sandbox.write(join(repo, "b.txt"), `b\n${FAKE_KEY}\n`);
+    sandbox.git(repo, "commit", "-q", "-a", "-m", "Merge both");
+    const result = guard("git push origin main", repo);
+    assertDenied(result, "F-secrets");
+    assert.ok(result.stderr.includes("merge of three or more parents"), result.stderr);
+  });
+
+  it("push_denied_whenGitConfigHidesTheRootCommitOrTheFileText", () => {
+    sandbox.git(repo, "config", "log.showRoot", "false");
+    sandbox.git(repo, "config", "diff.hidden.textconv", "true");
+    sandbox.git(repo, "checkout", "-q", "--orphan", "fresh");
+    sandbox.commitFile(repo, "root.txt", `${FAKE_KEY}\n`, "Root");
+    assertDenied(guard("git push origin fresh", repo), "F-secrets");
+    sandbox.git(repo, "checkout", "-q", "feat");
+    sandbox.commitFile(repo, ".gitattributes", "*.txt diff=hidden\n", "Add attributes");
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    assertDenied(guard("git push origin feat", repo), "F-secrets");
+  });
+
+  it("push_deniedFailClosed_whenBoundaryErrors", () => {
+    sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
+    sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary-broken", { exitCode: 2 });
+    assert.equal(guard("git push -u origin feat", repo).code, 2);
+  });
+});
+
 describe("SecretsTest", () => {
   let repo: string;
 

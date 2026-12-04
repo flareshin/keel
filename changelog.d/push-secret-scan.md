@@ -1,0 +1,2 @@
+### Added
+- git-guard scans what a `git push` publishes for secrets: the added lines of every commit not yet on a remote, against the generic patterns and the known values, and its file names against the generic patterns, so a secret that a later commit removed is still caught. A push that holds a merge of three or more parents is denied, since git prints no diff the scan can read for it. `measure/boundary --diff` scans a git diff given on stdin.

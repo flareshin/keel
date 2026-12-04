@@ -197,8 +197,8 @@ export class MeasureSandbox {
     return JSON.parse(lines[lines.length - 1] as string) as Record<string, unknown>
   }
 
-  runMeasure(tool: string, args: string[] = [], cwd?: string): Completed {
-    return spawnSync(process.execPath, [path.join(MEASURE_DIR, `${tool}.ts`), ...args], { encoding: "utf8", env: this.env, cwd: cwd ?? this.root })
+  runMeasure(tool: string, args: string[] = [], cwd?: string, input?: string): Completed {
+    return spawnSync(process.execPath, [path.join(MEASURE_DIR, `${tool}.ts`), ...args], { encoding: "utf8", env: this.env, cwd: cwd ?? this.root, input })
   }
 
   runJson(tool: string, args: string[] = [], cwd?: string): [Completed, any] {

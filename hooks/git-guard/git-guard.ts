@@ -39,7 +39,7 @@ import { resolveDirectory } from "../lib/hookkit/variables.ts";
 import { fileWriteOf, operands, writeTargets } from "../lib/hookkit/writes.ts";
 import { TimeoutExpired } from "../../measure/lib/measurekit/timeout.ts";
 import { OSError, run } from "../lib/hookkit/subprocess.ts";
-import type { CompletedProcess } from "../lib/hookkit/subprocess.ts";
+import type { CompletedProcess, RunOptions } from "../lib/hookkit/subprocess.ts";
 
 const HOOK = "git-guard";
 const K1 = "K1";
@@ -111,6 +111,10 @@ const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
 const UNPUSHED = ["--not", "--remotes"];
+const PUSHED_DIFF_ARGS = [
+  "-c", "core.quotePath=false", "-c", "log.showRoot=true",
+  "log", "-p", "--remerge-diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=d", "--format=",
+];
 const STDIN_PATH = "-";
 const KEEL_CLI_NAMES: ReadonlySet<string> = new Set(["keel", "keel.ts"]);
 const LINK_TOOL_RE = /\/bin\/link(?:\.ts)?$/iu;
@@ -990,31 +994,54 @@ function checkPushRange(toplevel: string, repoKey: string | null, revisions: rea
   }
   const names = trimSpace(gitOutputOrNull(["log", "--name-only", "--pretty=", ...revisions], toplevel) || "").split(new RegExp(`${SPACE_CLASS}+`));
   const paths = [...new Set(names.filter((name) => name !== ""))].sort(compareCodePoints);
-  return [...violations, ...repoRuleViolations(repoKey, paths, [ACTION_DENY_PATH])];
+  return [...violations, ...repoRuleViolations(repoKey, paths, [ACTION_DENY_PATH]), ...pushedSecretViolations(toplevel, repoKey, revisions, label)];
+}
+
+function pushedSecretViolations(toplevel: string, repoKey: string | null, revisions: readonly string[], label: string): Violation[] {
+  if (gitTextOrRaise(["rev-list", "--min-parents=3", "--max-count=1", ...revisions], toplevel) !== "") {
+    return [{
+      ruleId: F_SECRETS, repo: repoKey,
+      text: `${label} holds a merge of three or more parents, which the secret scan cannot read. Merge the branches one at a time.`,
+    }];
+  }
+  const pushed = gitTextOrRaise([...PUSHED_DIFF_ARGS, ...revisions], toplevel);
+  if (pushed === "") return [];
+  const hits = boundaryHits(["--diff", "--generic-only"], { cwd: toplevel, input: pushed }, BOUNDARY_TIMEOUT_SECONDS);
+  const violations = hits === null ? [] : [{
+    ruleId: F_SECRETS, repo: repoKey,
+    text: `Commits of ${label} add lines that match a secret or private-address pattern: ${protocol.listed(hits)}. `
+      + "Rewrite the commit that adds them; a later commit that removes them still publishes them.",
+  }];
+  return [...violations, ...knownValueViolations(() => knownvalues.addedLines(pushed), repoKey)];
 }
 
 export function scanStagedSecrets(
   toplevel: string, repoKey: string | null, env: NodeJS.ProcessEnv = {}, timeoutSeconds: number = BOUNDARY_TIMEOUT_SECONDS,
 ): Violation[] {
+  const hits = boundaryHits(["--staged", "--generic-only"], { cwd: toplevel, env }, timeoutSeconds);
+  if (hits === null) return [];
+  return [{
+    ruleId: F_SECRETS, repo: repoKey,
+    text: `Staged lines match a secret or private-address pattern: ${protocol.listed(hits)}. Unstage or redact them.`,
+  }];
+}
+
+function boundaryHits(args: readonly string[], options: RunOptions, timeoutSeconds: number): string[] | null {
   let result: CompletedProcess;
   try {
-    result = run([boundaryScanner(), "--staged", "--generic-only"], timeoutSeconds, { cwd: toplevel, env });
+    result = run([boundaryScanner(), ...args], timeoutSeconds, options);
   } catch (error) {
     if (!(error instanceof OSError || error instanceof TimeoutExpired)) throw error;
     throw new GuardError(`boundary scanner did not run: ${errorName(error)}`);
   }
-  if (result.returncode === BOUNDARY_EXIT_CLEAN) return [];
+  if (result.returncode === BOUNDARY_EXIT_CLEAN) return null;
   if (result.returncode !== BOUNDARY_EXIT_HITS) throw new GuardError(`boundary scanner exit ${result.returncode}`);
   const report = parseJson(result.stdout);
   if (!isRecord(report)) throw noGet(report);
-  const described = listOrEmpty(getField(report, "hits"), "hits").map((hit) => {
+  return listOrEmpty(getField(report, "hits"), "hits").map((hit) => {
     if (!isRecord(hit)) throw noGet(hit);
     return `${hitText(hit, "file")}:${hitText(hit, "line")} (${hitText(hit, "rule")})`;
   });
-  return [{
-    ruleId: F_SECRETS, repo: repoKey,
-    text: `Staged lines match a secret or private-address pattern: ${protocol.listed(described)}. Unstage or redact them.`,
-  }];
 }
 
 function hitText(hit: Record<string, unknown>, key: string): string {
@@ -1377,7 +1404,7 @@ function readCommitOption(arg: string): CommitOption {
 
 function gitTextOrRaise(args: readonly string[], toplevel: string, env?: NodeJS.ProcessEnv): string {
   const result = git(args, toplevel, env);
-  if (result.returncode !== 0) throw new GuardError(`git ${args[0]} failed: ${truncate(trimSpace(result.stderr), 120)}`);
+  if (result.returncode !== 0) throw new GuardError(`git ${args.join(" ")} failed: ${truncate(trimSpace(result.stderr), 120)}`);
   return result.stdout;
 }
 

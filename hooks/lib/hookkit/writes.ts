@@ -1,5 +1,5 @@
 import { basename, expandUser, expandVars, joinPath, normalizePath } from "./paths.ts";
-import { isDigits, partition, rstripChar, SPACE_CHARS, WORD_CHARS } from "./text.ts";
+import { isDigits, partition, rstripChar, SPACE_CHARS, trimCharacters, trimSpace, WORD_CHARS } from "./text.ts";
 import { unwrap } from "./commands.ts";
 import type { Redirect, SimpleCommand } from "./commands.ts";
 import { gitSubcommand } from "./gitargs.ts";
@@ -29,6 +29,8 @@ const INLINE_WRITE_RE = new RegExp(
   "u",
 );
 const SED_SCRIPT_OPTION_RE = /^-[a-zA-Z]*[ef]/;
+export const TEMP_PREFIXES: readonly string[] = ["/tmp/", "/private/tmp/", "/var/folders/"];
+export const SCRATCH_PREFIXES: readonly string[] = [...TEMP_PREFIXES, ...(process.env["TMPDIR"] ? [process.env["TMPDIR"]] : [])];
 
 export class WriteTargets {
   written: string[] = [];
@@ -74,6 +76,14 @@ export function commandWritesFiles(text: string, exceptUnder: readonly string[] 
     if (targets.unknown || expanded.some((path) => !exceptUnder.some((prefix) => path.startsWith(prefix)))) return true;
   }
   return false;
+}
+
+export function isScratchPath(path: string): boolean {
+  return path !== "" && SCRATCH_PREFIXES.some((prefix) => normalizeNamedPath(path).startsWith(prefix));
+}
+
+export function normalizeNamedPath(path: string): string {
+  return normalizePath(expandUser(trimCharacters(trimSpace(path), "'\"")));
 }
 
 function redirectTargets(command: SimpleCommand): string[] {

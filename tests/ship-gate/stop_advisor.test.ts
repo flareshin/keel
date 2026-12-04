@@ -23,10 +23,11 @@ const notification = (): Line => ({
 const compactSummary = (): Line => ({
   type: 'user', isCompactSummary: true, message: { role: 'user', content: 'This session is being continued' },
 });
-const toolCall = (name: string, sidechain = false): Line => ({
+const toolCall = (name: string, sidechain = false, input: Line = {}): Line => ({
   type: 'assistant', isSidechain: sidechain,
-  message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name, input: {} }] },
+  message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name, input }] },
 });
+const bash = (command: string): Line => toolCall('Bash', false, { command });
 const toolResult = (): Line => ({
   type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'ok' }] },
 });
@@ -64,15 +65,53 @@ describe('StopAdvisorTest', () => {
   test('stop_blocks_whenTheTurnEditedAFileWithoutCallingTheAdvisor', (t) => {
     const reason = blockReason(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), toolCall('Edit'), toolResult()]));
     assert.ok(reason.startsWith(`[${RULE}] ship-gate:`), reason);
-    assert.ok(reason.includes('advisor'), reason);
+    assert.ok(reason.includes('no advisor call in this turn (1 file edits, 0 Bash commands that can write files)'), reason);
   });
 
-  test('stop_blocks_whenTheTurnRanSixToolCallsWithoutEditingOrCallingTheAdvisor', (t) => {
-    blockReason(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), ...reads(6)]));
+  test('stop_isSilent_whenTheTurnOnlyReadFiles_howeverManyToolsItRan', (t) => {
+    const readOnlyCommands = [bash('git log --oneline -5'), bash('grep -rn advisor hooks | head'), bash('npm test 2>&1 | tail -5')];
+    assertSilent(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), ...reads(20), ...readOnlyCommands]));
   });
 
-  test('stop_isSilent_whenTheTurnRanFiveToolCallsAndEditedNothing', (t) => {
-    assertSilent(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), ...reads(5)]));
+  test('stop_isSilent_whenAShortTurnWroteAFileThroughBash', (t) => {
+    const command = 'echo done >> notes/worklog.md';
+    assertSilent(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), ...reads(4), bash(command), toolResult()]));
+  });
+
+  test('stop_blocks_whenABashCommandEditedAFileInATurnOfSixToolCalls', (t) => {
+    for (const command of ["sed -i '' s/a/b/ src/app.ts", "cat > src/app.ts <<'EOF'\nx\nEOF", "python3 -c \"open('src/app.ts', 'w').write('x')\""]) {
+      blockReason(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), ...reads(5), bash(command), toolResult()]));
+    }
+  });
+
+  test('stop_isSilent_whenTheTurnWroteOnlyScratchFiles', (t) => {
+    const scratch = '/private/tmp/session/notes.md';
+    assertSilent(stop(sandboxFor(t), [
+      advisorAvailable(), ownerPrompt(), ...reads(5), toolCall('Write', false, { file_path: scratch }), bash(`echo x > ${scratch}`),
+    ]));
+  });
+
+  test('stop_isSilent_whenTheTurnWroteOnlyUnderTheSessionsTMPDIR', (t) => {
+    const sandbox = sandboxFor(t);
+    const write = toolCall('Write', false, { file_path: '/keel-session-tmp/notes.md' });
+    blockReason(stop(sandbox, [advisorAvailable(), ownerPrompt(), write, toolResult()]));
+    sandbox.env['TMPDIR'] = '/keel-session-tmp/';
+    assertSilent(stop(sandbox, [advisorAvailable(), ownerPrompt(), write, toolResult()]));
+  });
+
+  test('stop_isSilent_whenTheTempPathOfAnEditIsQuotedAndPadded', (t) => {
+    const write = toolCall('Write', false, { file_path: " '/private/tmp/session/notes.md' " });
+    assertSilent(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), write, toolResult()]));
+  });
+
+  test('stop_blocksOnALaterEdit_whenAnEarlierBashCommandIsNotAString', (t) => {
+    const malformed = toolCall('Bash', false, { command: ['ls'] });
+    blockReason(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), malformed, ownerPrompt(), toolCall('Edit'), toolResult()]));
+  });
+
+  test('stop_isSilent_whenAToolOtherThanBashCarriesAFileWritingCommand', (t) => {
+    const monitor = toolCall('Monitor', false, { command: 'echo done >> notes/worklog.md' });
+    assertSilent(stop(sandboxFor(t), [advisorAvailable(), ownerPrompt(), ...reads(5), monitor, toolResult()]));
   });
 
   test('stop_isSilent_whenTheAdvisorWasCalledAfterTheOwnersPrompt', (t) => {
@@ -87,7 +126,7 @@ describe('StopAdvisorTest', () => {
 
   test('stop_countsWorkAcrossNotificationsAndCompaction_untilTheNextOwnerPrompt', (t) => {
     const sandbox = sandboxFor(t);
-    blockReason(stop(sandbox, [advisorAvailable(), ownerPrompt(), ...reads(3), compactSummary(), notification(), ...reads(3)]));
+    blockReason(stop(sandbox, [advisorAvailable(), ownerPrompt(), toolCall('Edit'), compactSummary(), notification(), ...reads(3)]));
     assertSilent(stop(sandbox, [advisorAvailable(), ownerPrompt(), advisorCall(), compactSummary(), notification(), toolCall('Edit')]));
   });
 

@@ -6,7 +6,7 @@ import { FireLog } from "../lib/hookkit/fires.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { dumpsAscii } from "../lib/hookkit/jsonout.ts";
-import { expandUser, joinPath, normalizePath } from "../lib/hookkit/paths.ts";
+import { expandUser, joinPath } from "../lib/hookkit/paths.ts";
 import { editTarget, FieldTypeError, getField, isRecord, textField, textOrEmpty } from "../lib/hookkit/fields.ts";
 import { compareCodePoints, MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts";
 import { NonFiniteJsonNumber, parseFiniteJson, parseJson, parsePayload } from "../lib/hookkit/json.ts";
@@ -20,7 +20,7 @@ import { KEEL_EVIDENCE_LINE } from "../../lib/evidence/findings.ts";
 import { nonblank } from "../../lib/evidence/text.ts";
 import { OSError, run } from "../lib/hookkit/subprocess.ts";
 import type { CompletedProcess } from "../lib/hookkit/subprocess.ts";
-import { commandWritesFiles } from "../lib/hookkit/writes.ts";
+import { commandWritesFiles, isScratchPath, normalizeNamedPath, SCRATCH_PREFIXES, TEMP_PREFIXES } from "../lib/hookkit/writes.ts";
 import { contentOf, iterEntries, roleOf, textOf, toolUses, withText } from "../lib/hookkit/transcript.ts";
 import { isDirectory } from "../lib/hookkit/files.ts";
 
@@ -58,8 +58,6 @@ export const REPORT_START = "<<<KEEL-REPORT";
 export const REPORT_END = "KEEL-REPORT>>>";
 const SCOPE_RE = /\[SCOPE\][ \t]*([^\n]+)/g;
 const SCOPE_SEPARATOR_RE = new RegExp(`[,${SPACE_CHARS}]+`);
-const SCOPE_EXEMPT_PREFIXES: readonly string[] = ["/tmp/", "/private/tmp/", "/var/folders/"];
-const SCRATCH_PREFIXES: readonly string[] = [...SCOPE_EXEMPT_PREFIXES, ...(process.env["TMPDIR"] ? [process.env["TMPDIR"]] : [])];
 const EVIDENCE_MARKER = "[EVIDENCE]";
 const NO_TRANSCRIPT = "review evidence skipped: no subagent transcript";
 const LOG_ERROR_FIELDS: ReadonlyArray<readonly [string, string]> = [["findings_error", "findings"], ["score_error", "score"]];
@@ -163,7 +161,7 @@ class AgentTranscript {
     for (const match of brief.matchAll(SCOPE_RE)) {
       for (const raw of (match[1] ?? "").split(SCOPE_SEPARATOR_RE)) {
         const token = trimCharacters(raw, "`'\"<>;");
-        if (token.startsWith("/") || token.startsWith("~")) this.scopes.push(normalize(token));
+        if (token.startsWith("/") || token.startsWith("~")) this.scopes.push(normalizeNamedPath(token));
       }
     }
   }
@@ -177,14 +175,10 @@ class AgentTranscript {
     const target = edits ? editedPath(toolArgs) : "";
     if (edits ? !isScratchPath(target) : commandWritesFiles(command, SCRATCH_PREFIXES)) this.editedFiles = true;
     if (target !== "" && this.scopes.length > 0 && !inScope(target, this.scopes)
-        && !this.outOfScope.includes(normalize(target))) {
-      this.outOfScope.push(normalize(target));
+        && !this.outOfScope.includes(normalizeNamedPath(target))) {
+      this.outOfScope.push(normalizeNamedPath(target));
     }
   }
-}
-
-function isScratchPath(path: string): boolean {
-  return path !== "" && SCRATCH_PREFIXES.some((prefix) => normalize(path).startsWith(prefix));
 }
 
 function readAgentTranscript(path: string | null): AgentTranscript {
@@ -565,13 +559,9 @@ export function evidenceMessage(): string {
   return protocol.formatMessage(HOOK, "report has no evidence token", [["K2", EVIDENCE_TEXT]], HANDBACK_TAIL);
 }
 
-function normalize(path: string): string {
-  return normalizePath(expandUser(trimCharacters(trimSpace(path), "'\"")));
-}
-
 function inScope(path: string, scopes: readonly string[]): boolean {
-  const target = normalize(path);
-  return SCOPE_EXEMPT_PREFIXES.some((prefix) => target.startsWith(prefix)) || scopes.some(
+  const target = normalizeNamedPath(path);
+  return TEMP_PREFIXES.some((prefix) => target.startsWith(prefix)) || scopes.some(
     (scope) => target === scope || target.startsWith(scope.replace(/\/+$/, "") + "/"));
 }
 

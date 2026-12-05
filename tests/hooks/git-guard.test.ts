@@ -1521,7 +1521,7 @@ describe("PushedSecretsTest", () => {
     sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
     sandbox.write(join(sandbox.root, "go.sh"), `cd ${other}\n`);
     const script = join(sandbox.root, "go.sh");
-    for (const start of [`eval "cd ${other}";`, `builtin cd ${other};`, `builtin command cd ${other};`, `builtin -- cd ${other};`, `source ${script};`, `. ${script};`, `builtin source ${script};`]) {
+    for (const start of [`eval "cd ${other}";`, `builtin cd ${other};`, `builtin command cd ${other};`, `builtin -- cd ${other};`, `source ${script};`, `. ${script};`, `builtin source ${script};`, `X="cd ${other}"; eval "$X";`, `eval "$(cat ${script})";`, `function f { cd ${other}; }; f;`]) {
       for (const push of ["git push origin HEAD", "gh repo create example/new --source=. --push"]) {
         const result = guard(`${start} ${push}`, repo);
         assertDenied(result, "F-secrets");

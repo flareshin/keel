@@ -122,6 +122,7 @@ const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
 const DIRECTORY_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
+const FUNCTION_KEYWORD = "function";
 const SCRIPT_RUNNERS_IN_THIS_SHELL: ReadonlySet<string> = new Set(["source", "."]);
 const BUILTIN_PREFIX_WORDS: ReadonlySet<string> = new Set(["builtin", "command", "--"]);
 const LITERAL_ABSOLUTE_DIRECTORY_RE = /^\/[^$`\\]*$/u;
@@ -815,8 +816,11 @@ function mayMoveUnseen(step: Step): boolean {
   const viaBuiltin = step.argv[0] === "builtin";
   const words = viaBuiltin ? withoutBuiltinPrefix(step.argv) : step.argv;
   const [name = "", ...args] = words;
-  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name)) return true;
-  if (name === "eval") return steps(args.join(" "), step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));
+  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name) || name === FUNCTION_KEYWORD) return true;
+  if (name === "eval") {
+    const text = args.join(" ");
+    return RUN_TIME_WORD_RE.test(text) || steps(text, step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));
+  }
   return viaBuiltin && DIRECTORY_MOVES.has(name);
 }
 

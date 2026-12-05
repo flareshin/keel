@@ -466,7 +466,7 @@ function placedAction(action: Action, step: Step, earlierSteps: readonly Step[])
 }
 
 function unseenMoveRemedy(action: Action): string | null {
-  if (action.kind === "push") return action.dryRun || action.tagsOnly ? null : "name the clone with `git -C <absolute path>`";
+  if (action.kind === "push") return action.dryRun ? null : "name the clone with `git -C <absolute path>`";
   if (action.kind === "merge") return repoNamingSources(action).some(([, name]) => name) ? null : "name the repo with `--repo <owner/repo>`";
   return null;
 }

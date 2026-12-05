@@ -626,11 +626,11 @@ describe('PushAfterAnUnseenShellMoveTest', () => {
     }
   });
 
-  test('push_passes_afterAnUnseenShellMove_whenItCannotLandOrNoRepoIsGated', (t) => {
+  test('push_passesOnlyAsADryRunOrWithNoGatedRepo_afterAnUnseenShellMove', (t) => {
     const [sandbox, app, lib] = appAndUngatedLib(t);
     const unseenMove = `eval "cd ${app.path}"; `;
     assertPassed(sandbox, sandbox.push(lib, unseenMove + 'git push --dry-run origin feature'), 'acme/lib');
-    assert.equal(sandbox.push(lib, unseenMove + 'git push --tags origin').rc, 0);
+    assertDenied(sandbox.push(lib, unseenMove + 'git push --tags origin'), 'K1', 'cannot follow');
     const ungated = new Sandbox(t, []);
     const plain = ungated.clone('acme', 'app');
     const other = ungated.clone('acme', 'lib');

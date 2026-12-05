@@ -25,6 +25,7 @@ import { notebookCellChange } from "./notebook.ts";
 import type { CodeChange } from "./notebook.ts";
 import { HOOK_GIT_TIMEOUT_SECONDS, findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
+import type { SimpleCommand } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
 import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommand, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
 import { ADDED_TEXT_DIFF_ARGS, ADDED_TEXT_FLAGS, diffTextLines } from "../../measure/lib/measurekit/boundary.ts";
@@ -108,6 +109,9 @@ const UNREPLAYABLE_STAGING_TEXT =
 const UNKNOWN_REPOSITORY_TEXT =
   "The hook cannot tell which repository this commit lands in, so it cannot check that repository's commit rules; " +
   "run it in its own call as git -C <dir> commit with a literal directory.";
+const UNKNOWN_PUSH_REPOSITORY_TEXT =
+  "An earlier step may change the directory in a way the hook cannot follow (eval, builtin, source), so it cannot tell which repository " +
+  "this push leaves from; run it in its own call as git -C <dir> push with a literal absolute directory.";
 const COMMIT_IN_A_NAMED_REPOSITORY = "Run `git -C <dir> commit` in its own call, with a literal directory.";
 const PUSH_IN_A_SEPARATE_CALL = "Commit in one call, then push in a separate call.";
 const PUSH_WORD_RE = /\bpush\b/u;
@@ -118,6 +122,9 @@ const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
 const DIRECTORY_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
+const SCRIPT_RUNNERS_IN_THIS_SHELL: ReadonlySet<string> = new Set(["source", "."]);
+const BUILTIN_PREFIX_WORDS: ReadonlySet<string> = new Set(["builtin", "command", "--"]);
+const LITERAL_ABSOLUTE_DIRECTORY_RE = /^\/[^$`\\]*$/u;
 const NEW_REPOSITORY_PUSH_OPTIONS: ReadonlySet<string> = new Set(["--push", "--push=true"]);
 const NEW_REPOSITORY_SOURCE_OPTIONS = ["--source", "-s"];
 const ATTACHED_SOURCE_RE = /^-s(?=[^=])/u;
@@ -711,7 +718,7 @@ function checkGitOrPr(
   const heredocSubstitutionsInert = shownHeredocSubstitutionsAreParsedOnes(step, call);
   if (step.name === "gh") {
     const ghArgv = ghSubcommandArgv(step.argv);
-    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step, otherDirectories(step, call.slice(0, index), plainCallText))];
+    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step, call.slice(0, index), plainCallText)];
   }
   const argv = step.argv;
   const position = gitSubcommandIndex(argv);
@@ -721,6 +728,7 @@ function checkGitOrPr(
     return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, heredocSubstitutionsInert, plainCallText);
   }
   if (argv[position] !== "push") return [];
+  if (shellMayBeElsewhere(step, call.slice(0, index), namesLiteralAbsoluteDirectory(argv))) return [proceduralViolation(null, UNKNOWN_PUSH_REPOSITORY_TEXT)];
   const args = argv.slice(position + 1);
   const resolve = (directory: string) => gitDirectory(argv, directory, step.expansion);
   const others = otherRepositories(repoDirectory, otherDirectories(step, call.slice(0, index), plainCallText).map(resolve));
@@ -739,11 +747,13 @@ function otherRepositories(repoDirectory: string, directories: readonly string[]
   return [...new Set(toplevels)];
 }
 
-function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, otherDirectoriesOfTheShell: readonly string[]): Violation[] {
+function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, earlierSteps: readonly Step[], plainCallText: boolean): Violation[] {
   const [, group, ...args] = ghArgv;
   if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
   const separated = args.map((arg) => arg.replace(ATTACHED_SOURCE_RE, "-s="));
   const source = optionValues(separated, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
+  if (shellMayBeElsewhere(step, earlierSteps, LITERAL_ABSOLUTE_DIRECTORY_RE.test(source))) return [proceduralViolation(null, UNKNOWN_PUSH_REPOSITORY_TEXT)];
+  const otherDirectoriesOfTheShell = otherDirectories(step, earlierSteps, plainCallText);
   const resolve = (directory: string) => resolveDirectory(directory, source, step.expansion);
   const sourceDirectory = resolve(step.directory);
   const others = otherRepositories(sourceDirectory, otherDirectoriesOfTheShell.map(resolve));
@@ -777,7 +787,7 @@ function checkCommit(
   }
   violations.push(...commandTextSecretViolations(COMMIT_MESSAGE_SHOWN, text), ...unreadMessageViolations(message));
   const toplevel = findToplevel(repoDirectory);
-  if (toplevel === null || earlierSteps.some(mayMoveUnseen)) {
+  if (toplevel === null || shellMayBeElsewhere(step, earlierSteps, namesLiteralAbsoluteDirectory(step.argv))) {
     const repoUnknown = !plainCallText || isUnresolved(repoDirectory) || earlierSteps.length > 0;
     return repoUnknown ? [...violations, proceduralViolation(null, UNKNOWN_REPOSITORY_TEXT)] : violations;
   }
@@ -786,11 +796,44 @@ function checkCommit(
   return [...violations, ...stagedContentViolations(staging, toplevel, repoKey, earlierSteps)];
 }
 
+function shellMayBeElsewhere(step: Step, earlierSteps: readonly Step[], namesItsDirectory: boolean): boolean {
+  if (namesItsDirectory) return false;
+  const before = earlierSteps.filter((earlier) => !isAncestorOf(earlier.command, step.command));
+  let lastUnseenMove = -1;
+  for (const [position, earlier] of before.entries()) if (mayMoveUnseen(earlier)) lastUnseenMove = position;
+  if (lastUnseenMove < 0) return false;
+  const after = before.slice(lastUnseenMove + 1);
+  return !after.some((earlier, position) => isLiteralAbsoluteCd(earlier) && after.slice(position).every((later) => later.command.andsToNext));
+}
+
+function isAncestorOf(candidate: SimpleCommand, command: SimpleCommand): boolean {
+  for (let parent = command.parent; parent !== null; parent = parent.parent) if (parent === candidate) return true;
+  return false;
+}
+
+function isLiteralAbsoluteCd(step: Step): boolean {
+  const [name, target, ...rest] = step.command.argv;
+  return name === "cd" && rest.length === 0 && LITERAL_ABSOLUTE_DIRECTORY_RE.test(target ?? "");
+}
+
+function namesLiteralAbsoluteDirectory(argv: readonly string[]): boolean {
+  const directories = optionValues(argv.slice(1, gitSubcommandIndex(argv) ?? undefined), ["-C"]);
+  return directories.length > 0 && directories.every((directory) => LITERAL_ABSOLUTE_DIRECTORY_RE.test(directory));
+}
+
 function mayMoveUnseen(step: Step): boolean {
-  const runsBuiltin = step.name === "builtin";
-  const [name = "", ...args] = runsBuiltin ? step.argv.slice(1) : step.argv;
-  if (name !== "eval") return runsBuiltin && DIRECTORY_MOVES.has(name);
-  return steps(args.join(" "), step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));
+  const viaBuiltin = step.argv[0] === "builtin";
+  const words = viaBuiltin ? withoutBuiltinPrefix(step.argv) : step.argv;
+  const [name = "", ...args] = words;
+  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name)) return true;
+  if (name === "eval") return steps(args.join(" "), step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));
+  return viaBuiltin && DIRECTORY_MOVES.has(name);
+}
+
+function withoutBuiltinPrefix(argv: readonly string[]): readonly string[] {
+  let start = 0;
+  while (start < argv.length && (BUILTIN_PREFIX_WORDS.has(argv[start] ?? "") || (start > 0 && (argv[start] ?? "").startsWith("-")))) start += 1;
+  return argv.slice(start);
 }
 
 function stagedContentViolations(

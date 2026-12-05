@@ -1516,6 +1516,23 @@ describe("PushedSecretsTest", () => {
     assertPassed(guard(`cd ${other} && git push --force-with-lease origin develop`, start));
   });
 
+  it("push_denied_whenAnEarlierStepMayMoveTheShellUnseen", () => {
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
+    sandbox.write(join(sandbox.root, "go.sh"), `cd ${other}\n`);
+    const script = join(sandbox.root, "go.sh");
+    for (const start of [`eval "cd ${other}";`, `builtin cd ${other};`, `builtin command cd ${other};`, `builtin -- cd ${other};`, `source ${script};`, `. ${script};`, `builtin source ${script};`]) {
+      for (const push of ["git push origin HEAD", "gh repo create example/new --source=. --push"]) {
+        const result = guard(`${start} ${push}`, repo);
+        assertDenied(result, "F-secrets");
+        assert.ok(result.stderr.includes("which repository"), `${start} ${push}: ${result.stderr}`);
+      }
+    }
+    for (const call of [`. ${script}; cd ${repo} && git push origin HEAD`, `eval "cd ${other}"; git -C ${repo} push origin HEAD`, "eval 'true'; git push origin HEAD", "builtin echo cd; git push origin HEAD", `eval "cd ${other}"; gh repo create example/new --source=${repo} --push`]) {
+      assertPassed(guard(call, repo));
+    }
+  });
+
   it("evalInASubshell_leavesThePushScannedInTheCallRepository", () => {
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     for (const start of ['eval "(cd /tmp && ls)"', 'eval "cd /tmp | cat"', 'eval "cd /tmp &"', '(builtin cd /tmp)']) {
@@ -2732,7 +2749,14 @@ describe("RepoRulesTest", () => {
       assertDenied(result, "F-secrets");
       assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
     }
+    sandbox.write(join(sandbox.root, "go.sh"), `cd ${parent}\n`);
+    for (const start of [`builtin command cd ${parent}`, `builtin -- cd ${parent}`, `source ${sandbox.root}/go.sh`, `. ${sandbox.root}/go.sh`]) {
+      assertDenied(guard(`${start}; git commit -m bump`, child), "F-secrets");
+    }
     for (const start of ["eval 'true'", "builtin echo cd", `bash -c "cd ${parent}"`]) assertPassed(guard(`${start}; git commit -m bump`, child));
+    for (const call of [`eval "cd ${parent}"; git -C ${child} commit -m bump`, `eval "cd ${child} && git commit -m bump"`, `. ${sandbox.root}/go.sh; cd ${child} && git commit -m bump`]) {
+      assertPassed(guard(call, child));
+    }
   });
 
   it("commit_denied_whenStagedPathMatchesRule", () => {

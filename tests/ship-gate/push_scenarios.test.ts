@@ -622,8 +622,21 @@ describe('PushAfterAnUnseenShellMoveTest', () => {
     const starts = ['eval "cd APP"; ', 'builtin cd APP; ', 'function g { cd APP; }; g; '];
     for (const start of starts) {
       const [sandbox, app, lib] = appAndUngatedLib(t);
-      assertDenied(sandbox.push(lib, start.replaceAll('APP', app.path) + PUSH_FEATURE), 'K1', 'cannot follow');
+      assertDenied(sandbox.push(lib, start.replaceAll('APP', app.path) + PUSH_FEATURE), 'K1', 'name the clone with `git -C <absolute path>`');
     }
+  });
+
+  test('push_passes_afterAnUnseenShellMove_whenItCannotLandOrNoRepoIsGated', (t) => {
+    const [sandbox, app, lib] = appAndUngatedLib(t);
+    const unseenMove = `eval "cd ${app.path}"; `;
+    assertPassed(sandbox, sandbox.push(lib, unseenMove + 'git push --dry-run origin feature'), 'acme/lib');
+    assert.equal(sandbox.push(lib, unseenMove + 'git push --tags origin').rc, 0);
+    const ungated = new Sandbox(t, []);
+    const plain = ungated.clone('acme', 'app');
+    const other = ungated.clone('acme', 'lib');
+    plain.branch('feature');
+    plain.commit({ 'src/a.py': "print('a')\n" });
+    assert.equal(ungated.push(other, `eval "cd ${plain.path}"; ${PUSH_FEATURE}`).rc, 0);
   });
 
   test('push_judgedInTheNamedClone_whenTheCallNamesItsDirectoryOrMovesThereForSure', (t) => {

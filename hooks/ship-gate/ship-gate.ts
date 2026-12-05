@@ -141,7 +141,7 @@ const K1 = verify.K1;
 const RISK = verify.RISK;
 const TAG_REF_PREFIX = pushDestination.TAG_REF_PREFIX;
 const PLAIN_BRANCH_NAME = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
-const UNSEEN_SHELL_MOVE = "an earlier step may move the shell in a way the gate cannot follow (eval, builtin, source, a function); name the clone with `git -C <absolute path>`";
+const UNSEEN_SHELL_MOVE = "an earlier step may move the shell in a way the gate cannot follow (eval, builtin, source, a function)";
 const RUN_FROM_THE_CLONE = "run it from inside the clone it pushes or merges (`cd <clone>` or `git -C <clone>`), then retry";
 
 export class GateError extends Error {
@@ -460,9 +460,15 @@ export function callActions(call: string, cwd: string): Action[] {
 }
 
 function placedAction(action: Action, step: Step, earlierSteps: readonly Step[]): Action {
-  const readsTheShellDirectory = action.kind === "push" || (action.kind === "merge" && action.repoFlag === null && action.repoEnv === null);
-  if (!readsTheShellDirectory || !registry.gatesAnyRepo() || !shellMayBeElsewhere(step, earlierSteps, namesLiteralAbsoluteDirectory(step.argv))) return action;
-  return unattributable(action.workdir, action.words, UNSEEN_SHELL_MOVE);
+  const remedy = unseenMoveRemedy(action);
+  if (remedy === null || !registry.gatesAnyRepo() || !shellMayBeElsewhere(step, earlierSteps, namesLiteralAbsoluteDirectory(step.argv))) return action;
+  return unattributable(action.workdir, action.words, `${UNSEEN_SHELL_MOVE}; ${remedy}`);
+}
+
+function unseenMoveRemedy(action: Action): string | null {
+  if (action.kind === "push") return action.dryRun || action.tagsOnly ? null : "name the clone with `git -C <absolute path>`";
+  if (action.kind === "merge") return repoNamingSources(action).some(([, name]) => name) ? null : "name the repo with `--repo <owner/repo>`";
+  return null;
 }
 
 function runsUnder(command: SimpleCommand, runners: ReadonlySet<SimpleCommand>): boolean {

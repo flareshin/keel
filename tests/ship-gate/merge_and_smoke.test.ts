@@ -87,6 +87,17 @@ describe('MergeScenarioTest', () => {
     const run = sandbox.push(lib, `eval "cd ${repo.path}"; gh pr merge 7 --squash --match-head-commit ${head}`);
     assert.equal(run.rc, 2, run.stderr);
     assert.ok(run.stderr.includes('cannot follow'), run.stderr);
+    assert.ok(run.stderr.includes('--repo <owner/repo>'), run.stderr);
+  });
+
+  test('merge_judgedInTheNamedRepo_whenItNamesItsRepoAfterAnUnseenShellMove', (t) => {
+    for (const merge of ['gh pr merge 7 --repo acme/app', 'GH_REPO=acme/app gh pr merge 7', 'gh pr merge https://github.com/acme/app/pull/7']) {
+      const sandbox = new Sandbox(t);
+      const [repo, head] = reviewedFeature(sandbox);
+      pullRequest(sandbox, head);
+      const run = sandbox.push(repo, `source /dev/null; ${merge} --squash --match-head-commit ${head}`);
+      assert.equal(run.rc, 0, run.stderr);
+    }
   });
 
   test('merge_recordsTheJudgedRangeBase_onThePassLine', (t) => {

@@ -1,0 +1,2 @@
+### Fixed
+- ship-gate denies a push, or a `gh pr merge` that names no repo, as unattributable after a step that may move the shell where the gate cannot follow (`eval`, `builtin`, `source`, zsh `function`), unless it names the clone with `git -C /abs`. Before, `eval "cd <gated clone>"; gh pr merge …` from an ungated clone was judged in the ungated clone. The rule is shared with git-guard in `hooks/lib/hookkit/shell-location.ts`.

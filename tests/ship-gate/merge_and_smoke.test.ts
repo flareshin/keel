@@ -79,6 +79,16 @@ describe('MergeScenarioTest', () => {
     assert.ok(readText(sandbox.ghLog).includes('pr view 7 --json statusCheckRollup,baseRefName'));
   });
 
+  test('merge_denied_whenAnEarlierStepMayMoveTheShellIntoTheGatedCloneUnseen', (t) => {
+    const sandbox = new Sandbox(t);
+    const [repo, head] = reviewedFeature(sandbox, LOGIC_WITH_TEST, false);
+    const lib = sandbox.clone('acme', 'lib');
+    pullRequest(sandbox, head);
+    const run = sandbox.push(lib, `eval "cd ${repo.path}"; gh pr merge 7 --squash --match-head-commit ${head}`);
+    assert.equal(run.rc, 2, run.stderr);
+    assert.ok(run.stderr.includes('cannot follow'), run.stderr);
+  });
+
   test('merge_recordsTheJudgedRangeBase_onThePassLine', (t) => {
     const sandbox = new Sandbox(t);
     const [repo, head] = reviewedFeature(sandbox);

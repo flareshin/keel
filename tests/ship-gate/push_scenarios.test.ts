@@ -608,3 +608,28 @@ describe('IntegrationBasePushTest', () => {
     assertPassed(sandbox, sandbox.push(repo, FEATURE_ONTO_MAIN));
   });
 });
+
+describe('PushAfterAnUnseenShellMoveTest', () => {
+  function appAndUngatedLib(t: TestContext): [Sandbox, Repo, Repo] {
+    const [sandbox, app] = sandboxAndFeature(t);
+    const lib = sandbox.clone('acme', 'lib');
+    lib.branch('feature');
+    lib.commit({ 'src/b.py': "print('b')\n" });
+    return [sandbox, app, lib];
+  }
+
+  test('push_denied_whenAnEarlierStepMayMoveTheShellIntoAGatedCloneUnseen', (t) => {
+    const starts = ['eval "cd APP"; ', 'builtin cd APP; ', 'function g { cd APP; }; g; '];
+    for (const start of starts) {
+      const [sandbox, app, lib] = appAndUngatedLib(t);
+      assertDenied(sandbox.push(lib, start.replaceAll('APP', app.path) + PUSH_FEATURE), 'K1', 'cannot follow');
+    }
+  });
+
+  test('push_judgedInTheNamedClone_whenTheCallNamesItsDirectoryOrMovesThereForSure', (t) => {
+    const [sandbox, app, lib] = appAndUngatedLib(t);
+    sandbox.fullBundle(app);
+    assertPassed(sandbox, sandbox.push(lib, `eval "cd ${app.path}"; git -C ${app.path} push origin feature`));
+    assertPassed(sandbox, sandbox.push(lib, `cd ${app.path} && ${PUSH_FEATURE}`));
+  });
+});

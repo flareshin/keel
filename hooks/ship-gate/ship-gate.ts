@@ -21,6 +21,7 @@ import {
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
 import type { SimpleCommand } from "../lib/hookkit/commands.ts";
 import { SHELLS } from "../lib/hookkit/parser.ts";
+import { namesLiteralAbsoluteDirectory, shellMayBeElsewhere } from "../lib/hookkit/shell-location.ts";
 import { steps } from "../lib/hookkit/steps.ts";
 import type { Step } from "../lib/hookkit/steps.ts";
 import { appendRecord, dataDir, iso, stateDir, utcNow } from "../../lib/evidence/env.ts";
@@ -140,6 +141,7 @@ const K1 = verify.K1;
 const RISK = verify.RISK;
 const TAG_REF_PREFIX = pushDestination.TAG_REF_PREFIX;
 const PLAIN_BRANCH_NAME = /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/;
+const UNSEEN_SHELL_MOVE = "an earlier step may move the shell in a way the gate cannot follow (eval, builtin, source, a function); name the clone with `git -C <absolute path>`";
 const RUN_FROM_THE_CLONE = "run it from inside the clone it pushes or merges (`cd <clone>` or `git -C <clone>`), then retry";
 
 export class GateError extends Error {
@@ -447,13 +449,20 @@ function unquote(command: string): string {
 export function callActions(call: string, cwd: string): Action[] {
   const actions: Action[] = [];
   const unattributable = new Set<SimpleCommand>();
-  for (const step of steps(call, cwd)) {
-    if (runsUnder(step.command, unattributable)) continue;
-    const stepActions = actionsOf(step, call, cwd);
+  const callSteps = steps(call, cwd);
+  callSteps.forEach((step, index) => {
+    if (runsUnder(step.command, unattributable)) return;
+    const stepActions = actionsOf(step, call, cwd).map((action) => placedAction(action, step, callSteps.slice(0, index)));
     if (stepActions.some((action) => action.kind === "unattributable")) unattributable.add(step.command);
     actions.push(...stepActions);
-  }
+  });
   return actions;
+}
+
+function placedAction(action: Action, step: Step, earlierSteps: readonly Step[]): Action {
+  const readsTheShellDirectory = action.kind === "push" || (action.kind === "merge" && action.repoFlag === null && action.repoEnv === null);
+  if (!readsTheShellDirectory || !registry.gatesAnyRepo() || !shellMayBeElsewhere(step, earlierSteps, namesLiteralAbsoluteDirectory(step.argv))) return action;
+  return unattributable(action.workdir, action.words, UNSEEN_SHELL_MOVE);
 }
 
 function runsUnder(command: SimpleCommand, runners: ReadonlySet<SimpleCommand>): boolean {

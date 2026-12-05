@@ -711,7 +711,7 @@ function checkGitOrPr(
   const heredocSubstitutionsInert = shownHeredocSubstitutionsAreParsedOnes(step, call);
   if (step.name === "gh") {
     const ghArgv = ghSubcommandArgv(step.argv);
-    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step, call.slice(0, index))];
+    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step, otherDirectories(step, call.slice(0, index), plainCallText))];
   }
   const argv = step.argv;
   const position = gitSubcommandIndex(argv);
@@ -720,29 +720,32 @@ function checkGitOrPr(
   if (argv[position] === "commit") {
     return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, heredocSubstitutionsInert, plainCallText);
   }
-  if (argv[position] === "push") {
-    const directories = possibleDirectories(step, call.slice(0, index), (directory) => gitDirectory(argv, directory, step.expansion));
-    return directories.flatMap((directory) => checkPush(argv.slice(position + 1), directory, pushConfigView(argv.slice(1, position), step)));
-  }
-  return [];
+  if (argv[position] !== "push") return [];
+  const args = argv.slice(position + 1);
+  const resolve = (directory: string) => gitDirectory(argv, directory, step.expansion);
+  const others = otherRepositories(repoDirectory, otherDirectories(step, call.slice(0, index), plainCallText).map(resolve));
+  return [...checkPush(args, repoDirectory, pushConfigView(argv.slice(1, position), step)), ...others.flatMap((toplevel) => checkPushedCommits(args, toplevel))];
 }
 
-function possibleDirectories(step: Step, earlierSteps: readonly Step[], resolve: (directory: string) => string): string[] {
-  const byRepository = new Map<string, string>();
-  for (const directory of [step.directory, ...earlierSteps.map((earlier) => earlier.directory)].map(resolve)) {
-    const repository = findToplevel(directory) ?? directory;
-    if (!byRepository.has(repository)) byRepository.set(repository, directory);
-  }
-  return [...byRepository.values()];
+function otherDirectories(step: Step, earlierSteps: readonly Step[], plainCallText: boolean): string[] {
+  return plainCallText ? [] : earlierSteps.map((earlier) => earlier.directory).filter((directory) => directory !== step.directory);
 }
 
-function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, earlierSteps: readonly Step[]): Violation[] {
+function otherRepositories(repoDirectory: string, directories: readonly string[]): string[] {
+  const own = findToplevel(repoDirectory);
+  const toplevels = directories.map(findToplevel).filter((toplevel): toplevel is string => toplevel !== null && toplevel !== own);
+  return [...new Set(toplevels)];
+}
+
+function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, otherDirectoriesOfTheShell: readonly string[]): Violation[] {
   const [, group, ...args] = ghArgv;
   if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
   const separated = args.map((arg) => arg.replace(ATTACHED_SOURCE_RE, "-s="));
   const source = optionValues(separated, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
-  const directories = possibleDirectories(step, earlierSteps, (directory) => resolveDirectory(directory, source, step.expansion));
-  return directories.flatMap((directory) => checkPush(["origin", "HEAD"], directory, pushConfigView([], step)));
+  const resolve = (directory: string) => resolveDirectory(directory, source, step.expansion);
+  const sourceDirectory = resolve(step.directory);
+  const others = otherRepositories(sourceDirectory, otherDirectoriesOfTheShell.map(resolve));
+  return [...checkPush(["origin", "HEAD"], sourceDirectory, pushConfigView([], step)), ...others.flatMap((toplevel) => checkPushedCommits(["origin", "HEAD"], toplevel))];
 }
 
 function checkPrText(
@@ -1006,6 +1009,11 @@ function checkPush(args: readonly string[], repoDirectory: string, view: PushCon
   }
   for (const [revisions, label] of pushedRanges(toplevel, push)) violations.push(...checkPushRange(toplevel, repoKey, revisions, label));
   return violations;
+}
+
+function checkPushedCommits(args: readonly string[], toplevel: string): Violation[] {
+  const repoKey = findRepoKey(toplevel);
+  return pushedRanges(toplevel, readPush(args)).flatMap(([revisions, label]) => checkPushRange(toplevel, repoKey, revisions, label));
 }
 
 function mayPushToAMirror(push: PushRequest, toplevel: string, view: PushConfigView): boolean {

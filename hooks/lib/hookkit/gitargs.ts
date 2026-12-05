@@ -327,3 +327,22 @@ export function gitSubcommand(argv: readonly string[]): string | null {
   const index = gitSubcommandIndex(argv);
   return index === null ? null : (argv[index] ?? null);
 }
+
+export function optionValues(args: readonly string[], names: readonly string[]): string[] {
+  const values: string[] = [];
+  let index = 0;
+  while (index < args.length) {
+    const word = args[index] ?? "";
+    if (names.includes(word)) {
+      index += 1;
+      while (index < args.length && !(args[index] ?? "").startsWith("-")) {
+        values.push(args[index] ?? "");
+        index += 1;
+      }
+      continue;
+    }
+    if (names.some((name) => word.startsWith(name + "="))) values.push(partition(word, "=")[2]);
+    index += 1;
+  }
+  return values;
+}

@@ -25,9 +25,9 @@ import { notebookCellChange } from "./notebook.ts";
 import type { CodeChange } from "./notebook.ts";
 import { HOOK_GIT_TIMEOUT_SECONDS, findRepoKey, findToplevel, git, gitOutputOrNull, isCommit, isOutsideEveryRepository } from "../lib/hookkit/repo.ts";
 import { RUN_TIME_WORD_RE } from "../lib/hookkit/commands.ts";
-import type { SimpleCommand } from "../lib/hookkit/commands.ts";
 import { hereStrings, parseCommands } from "../lib/hookkit/parser.ts";
-import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommand, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, routesPushes } from "../lib/hookkit/gitargs.ts";
+import { configOverrides, ghSubcommandArgv, gitDirectory, gitSubcommand, gitSubcommandIndex, interpretPush, isConfigRead, nextWord, optionValues, routesPushes } from "../lib/hookkit/gitargs.ts";
+import { LITERAL_ABSOLUTE_DIRECTORY_RE, namesLiteralAbsoluteDirectory, otherDirectories, otherRepositories, PLAIN_CALL_TEXT_RE, shellMayBeElsewhere } from "../lib/hookkit/shell-location.ts";
 import { ADDED_TEXT_DIFF_ARGS, ADDED_TEXT_FLAGS, diffTextLines } from "../../measure/lib/measurekit/boundary.ts";
 import { pushRemoteMirror } from "../../lib/evidence/gitcmd.ts";
 import { mayLandOn, pushTargets } from "../../lib/evidence/push_destination.ts";
@@ -93,7 +93,6 @@ const COMMIT_SHORT_VALUE_FLAGS: ReadonlySet<string> = new Set(["m", "F", "C", "c
 const COMMIT_SHORT_ATTACHED_VALUE_FLAGS: ReadonlySet<string> = new Set(["S", "u"]);
 const COMMIT_NO_VERIFY_SHORT_FLAG = "n";
 const STAGING_SUBCOMMANDS: ReadonlySet<string> = new Set(["add", "stage"]);
-const PLAIN_CALL_TEXT_RE = /^(?:[A-Za-z0-9 \t\n'"_.,:;=@%+\-\/]|&&)*$/;
 const INERT_HEREDOC_SUBSTITUTION_START_RE = /\$\(cat <<'([^'\n]*)'\n/gu;
 const INERT_HEREDOC_SUBSTITUTION_SHOWN = "heredoc";
 const SHELL_QUOTING_CHAR_RE = /['"`\\]/u;
@@ -121,11 +120,6 @@ const PR_BODY_FILE_SHORT_FLAG = "F";
 const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
-const DIRECTORY_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
-const FUNCTION_KEYWORD = "function";
-const SCRIPT_RUNNERS_IN_THIS_SHELL: ReadonlySet<string> = new Set(["source", "."]);
-const BUILTIN_PREFIX_WORDS: ReadonlySet<string> = new Set(["builtin", "command", "--"]);
-const LITERAL_ABSOLUTE_DIRECTORY_RE = /^\/[^$`\\]*$/u;
 const NEW_REPOSITORY_PUSH_OPTIONS: ReadonlySet<string> = new Set(["--push", "--push=true"]);
 const NEW_REPOSITORY_SOURCE_OPTIONS = ["--source", "-s"];
 const ATTACHED_SOURCE_RE = /^-s(?=[^=])/u;
@@ -657,25 +651,6 @@ function childClaudeDisablesHooks(args: readonly string[]): boolean {
   return !AGENT_WRITE_TOOLS.every((tool) => disallowed.has(tool));
 }
 
-function optionValues(args: readonly string[], names: readonly string[]): string[] {
-  const values: string[] = [];
-  let index = 0;
-  while (index < args.length) {
-    const word = args[index] ?? "";
-    if (names.includes(word)) {
-      index += 1;
-      while (index < args.length && !(args[index] ?? "").startsWith("-")) {
-        values.push(args[index] ?? "");
-        index += 1;
-      }
-      continue;
-    }
-    if (names.some((name) => word.startsWith(name + "="))) values.push(partition(word, "=")[2]);
-    index += 1;
-  }
-  return values;
-}
-
 function settingsDisableHooks(text: string): boolean {
   let settings: unknown;
   try {
@@ -737,17 +712,6 @@ function checkGitOrPr(
   return [repoDirectory, ...others].flatMap((directory) => checkPush(args, directory, view));
 }
 
-function otherDirectories(step: Step, earlierSteps: readonly Step[], plainCallText: boolean): string[] {
-  const trackedExactly = plainCallText && earlierSteps.every((earlier) => earlier.command.andsToNext);
-  return trackedExactly ? [] : earlierSteps.map((earlier) => earlier.directory).filter((directory) => directory !== step.directory);
-}
-
-function otherRepositories(repoDirectory: string, directories: readonly string[]): string[] {
-  const own = findToplevel(repoDirectory);
-  const toplevels = directories.map(findToplevel).filter((toplevel): toplevel is string => toplevel !== null && toplevel !== own);
-  return [...new Set(toplevels)];
-}
-
 function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, earlierSteps: readonly Step[], plainCallText: boolean): Violation[] {
   const [, group, ...args] = ghArgv;
   if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
@@ -795,39 +759,6 @@ function checkCommit(
   const repoKey = findRepoKey(toplevel);
   const staging = sameCallStaging(args, repoDirectory, earlierSteps, toplevel, plainCallText);
   return [...violations, ...stagedContentViolations(staging, toplevel, repoKey, earlierSteps)];
-}
-
-function shellMayBeElsewhere(step: Step, earlierSteps: readonly Step[], namesItsDirectory: boolean): boolean {
-  return !namesItsDirectory && earlierSteps.some((earlier) => !isAncestorOf(earlier.command, step.command) && mayMoveUnseen(earlier));
-}
-
-function isAncestorOf(candidate: SimpleCommand, command: SimpleCommand): boolean {
-  for (let parent = command.parent; parent !== null; parent = parent.parent) if (parent === candidate) return true;
-  return false;
-}
-
-
-function namesLiteralAbsoluteDirectory(argv: readonly string[]): boolean {
-  const directories = optionValues(argv.slice(1, gitSubcommandIndex(argv) ?? undefined), ["-C"]);
-  return directories.length > 0 && directories.every((directory) => LITERAL_ABSOLUTE_DIRECTORY_RE.test(directory));
-}
-
-function mayMoveUnseen(step: Step): boolean {
-  const viaBuiltin = step.argv[0] === "builtin";
-  const words = viaBuiltin ? withoutBuiltinPrefix(step.argv) : step.argv;
-  const [name = "", ...args] = words;
-  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name) || name === FUNCTION_KEYWORD) return true;
-  if (name === "eval") {
-    const text = args.join(" ");
-    return RUN_TIME_WORD_RE.test(text) || steps(text, step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));
-  }
-  return viaBuiltin && DIRECTORY_MOVES.has(name);
-}
-
-function withoutBuiltinPrefix(argv: readonly string[]): readonly string[] {
-  let start = 0;
-  while (start < argv.length && (BUILTIN_PREFIX_WORDS.has(argv[start] ?? "") || (start > 0 && (argv[start] ?? "").startsWith("-")))) start += 1;
-  return argv.slice(start);
 }
 
 function stagedContentViolations(

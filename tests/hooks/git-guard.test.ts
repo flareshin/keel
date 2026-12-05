@@ -1462,11 +1462,13 @@ describe("PushedSecretsTest", () => {
   });
 
   it("newRepositoryPush_deniedOnlyWhenTheCommitsHoldASecret", () => {
-    const commands = ["gh repo create example/new --private --source=. --push", `cd /tmp; gh repo create new --push=true -s ${repo}`];
+    const commands = [`cd /tmp; gh repo create example/new --private --source=${repo} --push`, `cd /tmp; gh repo new example/new --push=true -s ${repo}`];
     for (const command of commands) assertPassed(guard(command, repo));
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     for (const command of commands) assertDenied(guard(command, repo), "F-secrets");
-    assertPassed(guard("gh repo create example/new --private --source=.", repo));
+    for (const command of ["gh repo create example/new --private --source=.", "gh issue create --body text --title --push"]) {
+      assertPassed(guard(command, repo));
+    }
   });
 
   it("push_denied_whenALaterCommitRemovesTheSecret", () => {

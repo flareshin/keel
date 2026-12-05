@@ -117,7 +117,6 @@ const PR_BODY_FILE_SHORT_FLAG = "F";
 const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
-const NEW_REPOSITORY_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "new"]);
 const NEW_REPOSITORY_PUSH_OPTIONS: ReadonlySet<string> = new Set(["--push", "--push=true"]);
 const NEW_REPOSITORY_SOURCE_OPTIONS = ["--source", "-s"];
 const UNPUSHED = ["--not", "--remotes"];
@@ -723,8 +722,8 @@ function checkGitOrPr(
 }
 
 function checkNewRepositoryPush(ghArgv: readonly string[], step: Step): Violation[] {
-  const [, group, subcommand, ...args] = ghArgv;
-  if (group !== "repo" || !NEW_REPOSITORY_SUBCOMMANDS.has(subcommand ?? "") || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
+  const [, group, ...args] = ghArgv;
+  if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
   const source = optionValues(args, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
   return checkPush(["origin", "HEAD"], resolveDirectory(step.directory, source, step.expansion), pushConfigView([], step));
 }

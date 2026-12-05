@@ -1269,7 +1269,8 @@ function isClaudeSettingsFile(path: string): boolean {
 function failClosedIfGuarded(raw: string, error: unknown): number {
   const { session, command } = salvage(raw);
   new FireLog(HOOK, session).append(F_ATTRIBUTION, "error", { detail: describeError(error) });
-  if (!(error instanceof RecursionError) && !testCaseFolded(LOOKS_GUARDED_RE, raw)) return protocol.EXIT_PASS;
+  const looksGuarded = [raw, command ?? ""].some((text) => testCaseFolded(LOOKS_GUARDED_RE, text));
+  if (!(error instanceof RecursionError) && !looksGuarded) return protocol.EXIT_PASS;
   const bullet: protocol.Bullet = [
     F_ATTRIBUTION, `The guard could not check this commit, push, PR text or protected write (${errorName(error)}).`,
   ];

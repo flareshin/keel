@@ -1478,6 +1478,14 @@ describe("PushedSecretsTest", () => {
     assert.equal(guard("gh repo create example/new --private --source=. --push", repo).code, 2);
   });
 
+  it("pushOnALaterLine_deniedFailClosed_whenTheScannerIsMissing", () => {
+    sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
+    sandbox.env["KEEL_BOUNDARY"] = join(sandbox.root, "no-such-scanner");
+    for (const push of ["git push origin HEAD", "gh repo create example/new --source=. --push"]) {
+      assert.equal(guard(`ls\n${push}`, repo).code, 2, push);
+    }
+  });
+
   it("evalInASubshell_leavesThePushScannedInTheCallRepository", () => {
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     for (const start of ['eval "(cd /tmp && ls)"', 'eval "cd /tmp | cat"', 'eval "cd /tmp &"', '(builtin cd /tmp)']) {

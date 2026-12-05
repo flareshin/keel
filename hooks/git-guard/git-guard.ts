@@ -122,6 +122,7 @@ const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
 const DIRECTORY_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
+const ANCHOR_KEEPING_PROGRAMS: ReadonlySet<string> = new Set(["git", "gh"]);
 const SCRIPT_RUNNERS_IN_THIS_SHELL: ReadonlySet<string> = new Set(["source", "."]);
 const BUILTIN_PREFIX_WORDS: ReadonlySet<string> = new Set(["builtin", "command", "--"]);
 const LITERAL_ABSOLUTE_DIRECTORY_RE = /^\/[^$`\\]*$/u;
@@ -728,7 +729,7 @@ function checkGitOrPr(
     return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, heredocSubstitutionsInert, plainCallText);
   }
   if (argv[position] !== "push") return [];
-  if (shellMayBeElsewhere(step, call.slice(0, index), namesLiteralAbsoluteDirectory(argv))) return [proceduralViolation(null, UNKNOWN_PUSH_REPOSITORY_TEXT)];
+  if (shellMayBeElsewhere(step, call.slice(0, index), namesLiteralAbsoluteDirectory(argv), plainCallText)) return [proceduralViolation(null, UNKNOWN_PUSH_REPOSITORY_TEXT)];
   const args = argv.slice(position + 1);
   const resolve = (directory: string) => gitDirectory(argv, directory, step.expansion);
   const others = otherRepositories(repoDirectory, otherDirectories(step, call.slice(0, index), plainCallText).map(resolve));
@@ -752,7 +753,7 @@ function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, earlierSt
   if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
   const separated = args.map((arg) => arg.replace(ATTACHED_SOURCE_RE, "-s="));
   const source = optionValues(separated, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
-  if (shellMayBeElsewhere(step, earlierSteps, LITERAL_ABSOLUTE_DIRECTORY_RE.test(source))) return [proceduralViolation(null, UNKNOWN_PUSH_REPOSITORY_TEXT)];
+  if (shellMayBeElsewhere(step, earlierSteps, LITERAL_ABSOLUTE_DIRECTORY_RE.test(source), plainCallText)) return [proceduralViolation(null, UNKNOWN_PUSH_REPOSITORY_TEXT)];
   const otherDirectoriesOfTheShell = otherDirectories(step, earlierSteps, plainCallText);
   const resolve = (directory: string) => resolveDirectory(directory, source, step.expansion);
   const sourceDirectory = resolve(step.directory);
@@ -787,7 +788,7 @@ function checkCommit(
   }
   violations.push(...commandTextSecretViolations(COMMIT_MESSAGE_SHOWN, text), ...unreadMessageViolations(message));
   const toplevel = findToplevel(repoDirectory);
-  if (toplevel === null || shellMayBeElsewhere(step, earlierSteps, namesLiteralAbsoluteDirectory(step.argv))) {
+  if (toplevel === null || shellMayBeElsewhere(step, earlierSteps, namesLiteralAbsoluteDirectory(step.argv), plainCallText)) {
     const repoUnknown = !plainCallText || isUnresolved(repoDirectory) || earlierSteps.length > 0;
     return repoUnknown ? [...violations, proceduralViolation(null, UNKNOWN_REPOSITORY_TEXT)] : violations;
   }
@@ -796,18 +797,19 @@ function checkCommit(
   return [...violations, ...stagedContentViolations(staging, toplevel, repoKey, earlierSteps)];
 }
 
-function shellMayBeElsewhere(step: Step, earlierSteps: readonly Step[], namesItsDirectory: boolean): boolean {
+function shellMayBeElsewhere(step: Step, earlierSteps: readonly Step[], namesItsDirectory: boolean, plainCallText: boolean): boolean {
   if (namesItsDirectory) return false;
   const before = earlierSteps.filter((earlier) => !isAncestorOf(earlier.command, step.command));
   let lastUnseenMove = -1;
   for (const [position, earlier] of before.entries()) if (mayMoveUnseen(earlier)) lastUnseenMove = position;
   if (lastUnseenMove < 0) return false;
   const after = before.slice(lastUnseenMove + 1);
+  if (!plainCallText) return true;
   return !after.some((earlier, position) => isLiteralAbsoluteCd(earlier) && after.slice(position).every(keepsTheAnchor));
 }
 
 function keepsTheAnchor(step: Step): boolean {
-  return step.command.andsToNext && (!DIRECTORY_MOVES.has(step.name) || isLiteralAbsoluteCd(step));
+  return step.command.andsToNext && (isLiteralAbsoluteCd(step) || ANCHOR_KEEPING_PROGRAMS.has(step.command.argv[0] ?? ""));
 }
 
 function isAncestorOf(candidate: SimpleCommand, command: SimpleCommand): boolean {

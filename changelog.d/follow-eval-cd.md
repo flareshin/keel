@@ -1,3 +1,3 @@
 ### Fixed
-- A commit or push after `eval "cd <dir>"` or `builtin cd <dir>` is judged in that directory, so a repository that forbids commits denies it.
+- A commit after `eval "cd <dir>"` or `builtin cd <dir>` is denied, because the hook cannot tell which repository it lands in.
 - `gh repo create --push` gets the same secret and attribution scan as `git push`.

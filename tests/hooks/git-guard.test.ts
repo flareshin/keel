@@ -1462,12 +1462,26 @@ describe("PushedSecretsTest", () => {
   });
 
   it("newRepositoryPush_deniedOnlyWhenTheCommitsHoldASecret", () => {
-    const commands = [`cd /tmp; gh repo create example/new --private --source=${repo} --push`, `cd /tmp; gh repo new example/new --push=true -s ${repo}`];
+    const commands = [`cd /tmp; gh repo create example/new --private --source=${repo} --push`, `cd /tmp; gh repo new example/new --push=true -s ${repo}`,
+                      `cd /tmp; gh repo create example/new --push -s${repo}`];
     for (const command of commands) assertPassed(guard(command, repo));
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     for (const command of commands) assertDenied(guard(command, repo), "F-secrets");
     for (const command of ["gh repo create example/new --private --source=.", "gh issue create --body text --title --push"]) {
       assertPassed(guard(command, repo));
+    }
+  });
+
+  it("newRepositoryPush_deniedFailClosed_whenTheScannerIsMissing", () => {
+    sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
+    sandbox.env["KEEL_BOUNDARY"] = join(sandbox.root, "no-such-scanner");
+    assert.equal(guard("gh repo create example/new --private --source=. --push", repo).code, 2);
+  });
+
+  it("evalInASubshell_leavesThePushScannedInTheCallRepository", () => {
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    for (const start of ['eval "(cd /tmp && ls)"', 'eval "cd /tmp | cat"', 'eval "cd /tmp &"', '(builtin cd /tmp)']) {
+      assertDenied(guard(`${start}; git push origin HEAD`, repo), "F-secrets");
     }
   });
 
@@ -2019,6 +2033,7 @@ describe("SameCallStagingTest", () => {
     assertRepositoryUnknown("cd ~- && git add clean.txt && git commit -m wip", repo);
     assertRepositoryUnknown("cd - && git add clean.txt && git commit -m wip", repo);
     assertRepositoryUnknown(`cd -P ${repo} && git add clean.txt && git commit -m wip`);
+    assertRepositoryUnknown(`builtin cd ${repo} && git add clean.txt && git commit -m wip`);
     assertRepositoryUnknown(`cd ${join(sandbox.root, "work", "missing")} && git add clean.txt && git commit -m wip`, repo);
     assertRepositoryUnknown("cd *(e:'cat leak.txt > t.txt':); git commit -am wip", repo);
   });
@@ -2673,9 +2688,13 @@ describe("RepoRulesTest", () => {
       assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
     }
     assertPassed(guard(`cd ${child} && git add t.txt && git commit -m bump`, parent));
-    for (const start of [`eval "cd ${parent}"`, `eval 'eval "cd ${parent}"'`, `builtin cd ${parent}`]) {
-      assertDenied(guard(`${start}; git commit -am bump`, child), "O-parent");
+    sandbox.git(child, "add", "t.txt");
+    for (const start of [`eval "cd ${parent}"`, `command eval 'true; pushd ${parent}'`, `builtin cd ${parent}`, `builtin eval "builtin popd"`]) {
+      const result = guard(`${start}; git commit -m bump`, child);
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
     }
+    for (const start of ["eval 'true'", "builtin echo cd", `bash -c "cd ${parent}"`]) assertPassed(guard(`${start}; git commit -m bump`, child));
   });
 
   it("commit_denied_whenStagedPathMatchesRule", () => {

@@ -89,8 +89,6 @@ class ShellScope {
       this.moveTo(this.changedDirectory(args));
     } else if (name === "popd" && this.pushed.length > 0) {
       this.moveTo(this.pushed.pop() ?? this.directory);
-    } else if (name === "eval") {
-      for (const inner of parseCommands(args.join(" "))) if (inner.parent === null) this.follow(unwrap(inner), inner);
     } else if (name === "export") {
       this.exportAll(args);
     } else if (invocation.argv.length === 0) {

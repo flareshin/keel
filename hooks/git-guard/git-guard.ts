@@ -117,8 +117,10 @@ const PR_BODY_FILE_SHORT_FLAG = "F";
 const SHORT_FLAG_CLUSTER_RE = /^-[^-]./u;
 const UNREAD_WORD_RE = /[$`]|\\\n/u;
 const PR_TEXT_SUBCOMMANDS: ReadonlySet<string> = new Set(["create", "edit", "merge"]);
+const DIRECTORY_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
 const NEW_REPOSITORY_PUSH_OPTIONS: ReadonlySet<string> = new Set(["--push", "--push=true"]);
 const NEW_REPOSITORY_SOURCE_OPTIONS = ["--source", "-s"];
+const ATTACHED_SOURCE_RE = /^-s(?=[^=])/u;
 const UNPUSHED = ["--not", "--remotes"];
 const PUSHED_DIFF_ARGS = [
   "-c", "core.quotePath=false", "-c", "log.showRoot=true",
@@ -178,6 +180,7 @@ const ATTRIBUTION_RE = new RegExp(
 const LOOKS_GUARDED_RE = new RegExp(
   `${WORD_BOUNDARY}git${WORD_BOUNDARY}[^\\n]*${WORD_BOUNDARY}(commit|push)${WORD_BOUNDARY}` +
   `|${WORD_BOUNDARY}gh${WORD_BOUNDARY}[^\\n]*${WORD_BOUNDARY}pr${WORD_BOUNDARY}[^\\n]*${WORD_BOUNDARY}(create|edit|merge)${WORD_BOUNDARY}` +
+  `|${WORD_BOUNDARY}gh${WORD_BOUNDARY}[^\\n]*${WORD_BOUNDARY}repo${WORD_BOUNDARY}[^\\n]*--push${WORD_BOUNDARY}` +
   `|${WORD_BOUNDARY}keel[${SPACE_CHARS}"'\\\\]+(approve|evidence)${WORD_BOUNDARY}|state/keel` +
   `|no-verify|hooksPath|disableAllHooks|keel-fires`,
   "iu",
@@ -724,7 +727,8 @@ function checkGitOrPr(
 function checkNewRepositoryPush(ghArgv: readonly string[], step: Step): Violation[] {
   const [, group, ...args] = ghArgv;
   if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
-  const source = optionValues(args, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
+  const separated = args.map((arg) => arg.replace(ATTACHED_SOURCE_RE, "-s="));
+  const source = optionValues(separated, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
   return checkPush(["origin", "HEAD"], resolveDirectory(step.directory, source, step.expansion), pushConfigView([], step));
 }
 
@@ -755,13 +759,20 @@ function checkCommit(
   }
   violations.push(...commandTextSecretViolations(COMMIT_MESSAGE_SHOWN, text), ...unreadMessageViolations(message));
   const toplevel = findToplevel(repoDirectory);
-  if (toplevel === null) {
+  if (toplevel === null || earlierSteps.some(mayMoveUnseen)) {
     const repoUnknown = !plainCallText || isUnresolved(repoDirectory) || earlierSteps.length > 0;
     return repoUnknown ? [...violations, proceduralViolation(null, UNKNOWN_REPOSITORY_TEXT)] : violations;
   }
   const repoKey = findRepoKey(toplevel);
   const staging = sameCallStaging(args, repoDirectory, earlierSteps, toplevel, plainCallText);
   return [...violations, ...stagedContentViolations(staging, toplevel, repoKey, earlierSteps)];
+}
+
+function mayMoveUnseen(step: Step): boolean {
+  const runsBuiltin = step.name === "builtin";
+  const [name = "", ...args] = runsBuiltin ? step.argv.slice(1) : step.argv;
+  if (name !== "eval") return runsBuiltin && DIRECTORY_MOVES.has(name);
+  return steps(args.join(" "), step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));
 }
 
 function stagedContentViolations(

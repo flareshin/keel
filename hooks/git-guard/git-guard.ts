@@ -711,7 +711,7 @@ function checkGitOrPr(
   const heredocSubstitutionsInert = shownHeredocSubstitutionsAreParsedOnes(step, call);
   if (step.name === "gh") {
     const ghArgv = ghSubcommandArgv(step.argv);
-    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step)];
+    return [...checkPrText(ghArgv, step, callHeredocs, heredocSubstitutionsInert), ...checkNewRepositoryPush(ghArgv, step, call.slice(0, index))];
   }
   const argv = step.argv;
   const position = gitSubcommandIndex(argv);
@@ -720,16 +720,29 @@ function checkGitOrPr(
   if (argv[position] === "commit") {
     return checkCommit(argv.slice(position + 1), step, repoDirectory, call.slice(0, index), callHeredocs, heredocSubstitutionsInert, plainCallText);
   }
-  if (argv[position] === "push") return checkPush(argv.slice(position + 1), repoDirectory, pushConfigView(argv.slice(1, position), step));
+  if (argv[position] === "push") {
+    const directories = possibleDirectories(step, call.slice(0, index), (directory) => gitDirectory(argv, directory, step.expansion));
+    return directories.flatMap((directory) => checkPush(argv.slice(position + 1), directory, pushConfigView(argv.slice(1, position), step)));
+  }
   return [];
 }
 
-function checkNewRepositoryPush(ghArgv: readonly string[], step: Step): Violation[] {
+function possibleDirectories(step: Step, earlierSteps: readonly Step[], resolve: (directory: string) => string): string[] {
+  const byRepository = new Map<string, string>();
+  for (const directory of [step.directory, ...earlierSteps.map((earlier) => earlier.directory)].map(resolve)) {
+    const repository = findToplevel(directory) ?? directory;
+    if (!byRepository.has(repository)) byRepository.set(repository, directory);
+  }
+  return [...byRepository.values()];
+}
+
+function checkNewRepositoryPush(ghArgv: readonly string[], step: Step, earlierSteps: readonly Step[]): Violation[] {
   const [, group, ...args] = ghArgv;
   if (group !== "repo" || !args.some((arg) => NEW_REPOSITORY_PUSH_OPTIONS.has(arg))) return [];
   const separated = args.map((arg) => arg.replace(ATTACHED_SOURCE_RE, "-s="));
   const source = optionValues(separated, NEW_REPOSITORY_SOURCE_OPTIONS)[0] ?? ".";
-  return checkPush(["origin", "HEAD"], resolveDirectory(step.directory, source, step.expansion), pushConfigView([], step));
+  const directories = possibleDirectories(step, earlierSteps, (directory) => resolveDirectory(directory, source, step.expansion));
+  return directories.flatMap((directory) => checkPush(["origin", "HEAD"], directory, pushConfigView([], step)));
 }
 
 function checkPrText(

@@ -1487,6 +1487,17 @@ describe("PushedSecretsTest", () => {
     }
   });
 
+  it("push_denied_whenACdThatMayNotRunMovesTheTrackedDirectoryAwayFromTheSecret", () => {
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.commitFile(other, "a.txt", "a\n", "Add a");
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    for (const start of [`(cd ${other} && ls);`, `cd ${other} &`, `cd ${other} | cat;`, `f() { cd ${other}; };`, `true || cd ${other};`]) {
+      assertDenied(guard(`${start} git push origin HEAD`, repo), "F-secrets");
+      assertDenied(guard(`${start} gh repo create example/new --source=. --push`, repo), "F-secrets");
+    }
+    assertPassed(guard(`cd ${other} && git push origin HEAD`, other));
+  });
+
   it("evalInASubshell_leavesThePushScannedInTheCallRepository", () => {
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     for (const start of ['eval "(cd /tmp && ls)"', 'eval "cd /tmp | cat"', 'eval "cd /tmp &"', '(builtin cd /tmp)']) {

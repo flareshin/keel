@@ -803,7 +803,11 @@ function shellMayBeElsewhere(step: Step, earlierSteps: readonly Step[], namesIts
   for (const [position, earlier] of before.entries()) if (mayMoveUnseen(earlier)) lastUnseenMove = position;
   if (lastUnseenMove < 0) return false;
   const after = before.slice(lastUnseenMove + 1);
-  return !after.some((earlier, position) => isLiteralAbsoluteCd(earlier) && after.slice(position).every((later) => later.command.andsToNext));
+  return !after.some((earlier, position) => isLiteralAbsoluteCd(earlier) && after.slice(position).every(keepsTheAnchor));
+}
+
+function keepsTheAnchor(step: Step): boolean {
+  return step.command.andsToNext && (!DIRECTORY_MOVES.has(step.name) || isLiteralAbsoluteCd(step));
 }
 
 function isAncestorOf(candidate: SimpleCommand, command: SimpleCommand): boolean {

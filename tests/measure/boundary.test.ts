@@ -427,6 +427,11 @@ describe("boundary", () => {
     assert.deepEqual([...addedLines(diff, "")], [["f", 1, "A"], ["f", 4, "B"], ["g", 1, "one"], ["g", 2, "two"], ["g", 3, "three"]])
   })
 
+  it("addedLines_labelsALineWithThePlainPath_whenGitQuotesThePath", () => {
+    const diff = '--- /dev/null\n+++ "b/a\\"b\\\\c.txt"\n@@ -0,0 +1 @@\n+x\n'
+    assert.deepEqual([...addedLines(diff, "")], [['a"b\\c.txt', 1, "x"]])
+  })
+
   it("addedLines_readsTheAddedLine_afterAMissingNewlineMarker", () => {
     const diff = "--- a/f\n+++ b/f\n@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n"
     assert.deepEqual([...addedLines(diff, "")], [["f", 1, "new"]])

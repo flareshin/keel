@@ -227,7 +227,7 @@ function main(): number {
   try {
     payload = protocol.asBashCall(parsePayload(raw));
     fires = new FireLog(HOOK, getField(payload, "session_id") as string | null);
-    violations = findViolations(payload);
+    violations = withoutKnownValues(findViolations(payload));
   } catch (error) {
     return failClosedIfGuarded(raw, error);
   }
@@ -1101,8 +1101,15 @@ function commandTextSecretViolations(shown: string, text: string): Violation[] {
 
 function knownValueViolations(readLines: () => Iterable<knownvalues.Line>, repoKey: string | null = null): Violation[] {
   const hits = knownValueHits(readLines);
-  const withoutValues = (text: string): string => hits.reduce((shown, hit) => shown.replaceAll(hit.known.value, "<value>"), text);
-  return hits.length === 0 ? [] : [secretsViolation(hits.map((hit) => withoutValues(hit.describe())), repoKey)];
+  return hits.length === 0 ? [] : [secretsViolation(hits.map((hit) => hit.describe()), repoKey)];
+}
+
+function withoutKnownValues(violations: readonly Violation[]): Violation[] {
+  if (violations.length === 0) return [];
+  const longestFirst = loadKnownValues().map((known) => known.value).sort((left, right) => right.length - left.length);
+  return violations.map((violation) => ({
+    ...violation, text: longestFirst.reduce((shown, value) => shown.replaceAll(value, "<value>"), violation.text),
+  }));
 }
 
 function knownValueHits(readLines: () => Iterable<knownvalues.Line>): knownvalues.Hit[] {

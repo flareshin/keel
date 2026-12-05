@@ -1648,6 +1648,13 @@ describe("PushedSecretsTest", () => {
     }
   });
 
+  it("call_deniedWithoutDetails_whenTheKnownValuesFileIsMalformed", () => {
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), "source\tpattern\nbogus\tX\n");
+    const result = guard("claude plugin uninstall keel", repo);
+    assertDenied(result, "F-hookskip");
+    assert.ok(result.stderr.includes("Details withheld"), result.stderr);
+  });
+
   it("commit_passes_whenItDeletesAFileWhoseNameHoldsAKnownValue", () => {
     sandbox.commitFile(repo, `${PASSWORD}.txt`, "", "Add it");
     sandbox.git(repo, "push", "-q", "origin", "feat");

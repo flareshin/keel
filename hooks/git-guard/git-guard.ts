@@ -1106,7 +1106,14 @@ function knownValueViolations(readLines: () => Iterable<knownvalues.Line>, repoK
 
 function withoutKnownValues(violations: readonly Violation[]): Violation[] {
   if (violations.length === 0) return [];
-  const longestFirst = loadKnownValues().map((known) => known.value).sort((left, right) => right.length - left.length);
+  let values: string[];
+  try {
+    values = loadKnownValues().map((known) => known.value);
+  } catch (error) {
+    const text = `Details withheld: they may hold a secret, and ${KNOWN_VALUES_FILE.join("/")} could not be read (${errorName(error)}).`;
+    return violations.map((violation) => ({ ...violation, text }));
+  }
+  const longestFirst = values.sort((left, right) => right.length - left.length);
   return violations.map((violation) => ({
     ...violation, text: longestFirst.reduce((shown, value) => shown.replaceAll(value, "<value>"), violation.text),
   }));

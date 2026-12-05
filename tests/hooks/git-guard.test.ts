@@ -1528,10 +1528,10 @@ describe("PushedSecretsTest", () => {
         assert.ok(result.stderr.includes("which repository"), `${start} ${push}: ${result.stderr}`);
       }
     }
-    for (const call of [`. ${script}; cd ${repo}; git push origin HEAD`, `eval "cd ${other}"; git -C . push origin HEAD`, `. ${script}; cd ${repo} && cd - && git push origin HEAD`, `. ${script}; cd ${repo} && popd && git push origin HEAD`, `. ${script}; cd ${repo} && cd .. && git push origin HEAD`, `f() { cd -; }; . ${script}; cd ${repo} && f && git push origin HEAD`, `. ${script}; cd ${repo} && f && git push origin HEAD`, `. ${script}; cd ${repo} && echo "$PWD" && git push origin HEAD`]) {
+    for (const call of [`. ${script}; cd ${repo}; git push origin HEAD`, `eval "cd ${other}"; git -C . push origin HEAD`, `. ${script}; cd ${repo} && cd - && git push origin HEAD`, `. ${script}; cd ${repo} && popd && git push origin HEAD`, `. ${script}; cd ${repo} && cd .. && git push origin HEAD`, `f() { cd -; }; . ${script}; cd ${repo} && f && git push origin HEAD`, `. ${script}; cd ${repo} && f && git push origin HEAD`, `. ${script}; cd ${repo} && echo "$PWD" && git push origin HEAD`, `. ${script}; cd ${repo} && git push origin HEAD`, `function gh; cd -; . ${script}; cd ${repo} && gh && git push origin HEAD`]) {
       assertDenied(guard(call, repo), "F-secrets");
     }
-    for (const call of [`. ${script}; cd ${repo} && git push origin HEAD`, `. ${script}; cd /tmp && cd ${repo} && git push origin HEAD`, `. ${script}; cd ${repo} && git status && git push origin HEAD`, `eval "cd ${other}"; git -C ${repo} push origin HEAD`, "eval 'true'; git push origin HEAD", "builtin echo cd; git push origin HEAD", `eval "cd ${other}"; gh repo create example/new --source=${repo} --push`]) {
+    for (const call of [`. ${script}; git -C ${repo} push origin HEAD`, `eval "cd ${other}"; git -C ${repo} push origin HEAD`, "eval 'true'; git push origin HEAD", "builtin echo cd; git push origin HEAD", `eval "cd ${other}"; gh repo create example/new --source=${repo} --push`]) {
       assertPassed(guard(call, repo));
     }
   });
@@ -2756,11 +2756,11 @@ describe("RepoRulesTest", () => {
     for (const start of [`builtin command cd ${parent}`, `builtin -- cd ${parent}`, `source ${sandbox.root}/go.sh`, `. ${sandbox.root}/go.sh`]) {
       assertDenied(guard(`${start}; git commit -m bump`, child), "F-secrets");
     }
-    for (const call of [`. ${sandbox.root}/go.sh; cd ${child}; git commit -m bump`, `. ${sandbox.root}/go.sh; cd ${child} && cd - && git commit -m bump`, `eval "cd ${parent}"; git -C . commit -m bump`]) {
+    for (const call of [`. ${sandbox.root}/go.sh; cd ${child}; git commit -m bump`, `. ${sandbox.root}/go.sh; cd ${child} && cd - && git commit -m bump`, `. ${sandbox.root}/go.sh; cd ${child} && git commit -m bump`, `eval "cd ${parent}"; git -C . commit -m bump`]) {
       assertDenied(guard(call, child), "F-secrets");
     }
     for (const start of ["eval 'true'", "builtin echo cd", `bash -c "cd ${parent}"`]) assertPassed(guard(`${start}; git commit -m bump`, child));
-    for (const call of [`eval "cd ${parent}"; git -C ${child} commit -m bump`, `eval "cd ${child} && git commit -m bump"`, `. ${sandbox.root}/go.sh; cd ${child} && git commit -m bump`]) {
+    for (const call of [`eval "cd ${parent}"; git -C ${child} commit -m bump`, `eval "cd ${child} && git commit -m bump"`, `. ${sandbox.root}/go.sh; git -C ${child} commit -m bump`]) {
       assertPassed(guard(call, child));
     }
   });

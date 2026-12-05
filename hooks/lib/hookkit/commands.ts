@@ -6,6 +6,7 @@ const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 export const RUN_TIME_WORD_RE = /[$`]/;
 const TIME_FLAGS: ReadonlySet<string> = new Set(["-p"]);
 const COMMAND_FLAGS: ReadonlySet<string> = new Set(["-p"]);
+const BUILTINS_THAT_MOVE_OR_RUN: ReadonlySet<string> = new Set(["cd", "pushd", "popd", "eval", "command", "exec", "builtin"]);
 const EXEC_FLAGS: ReadonlySet<string> = new Set(["-c", "-l"]);
 const EXEC_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-a"]);
 const NICE_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-n", "--adjustment"]);
@@ -110,7 +111,7 @@ function dropOneWrapper(invocation: Invocation): void {
     invocation.argv = commandAfterOptions(invocation, rest, new Set(), new Set());
   } else if (name === "command" && !(rest.length > 0 && ["-v", "-V"].includes(rest[0] ?? ""))) {
     invocation.argv = commandAfterOptions(invocation, rest, COMMAND_FLAGS, new Set());
-  } else if (name === "builtin") {
+  } else if (name === "builtin" && BUILTINS_THAT_MOVE_OR_RUN.has(rest[0] ?? "")) {
     invocation.argv = rest;
   } else if (name === "exec") {
     invocation.argv = execCommand(invocation, rest);

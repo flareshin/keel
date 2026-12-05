@@ -486,6 +486,16 @@ describe("UnwrapTest", () => {
     assert.equal(invocation.dropsInherited("JAVA_HOME"), false);
   });
 
+  it("unwrap_stripsBuiltin_onlyBeforeABuiltinThatMovesOrRuns", () => {
+    for (const command of ["cd /a", "pushd /a", "popd", "eval 'git push'"]) {
+      assert.deepEqual(unwrapped(`builtin ${command}`).argv, unwrapped(command).argv, command);
+    }
+    for (const wrapper of ["command", "exec", "builtin command"]) {
+      assert.deepEqual(unwrapped(`builtin ${wrapper} git push`).argv, ["git", "push"], wrapper);
+    }
+    assert.deepEqual(unwrapped("builtin git push").argv, ["builtin", "git", "push"]);
+  });
+
   it("unwrap_skipsLongOptionValues_whenTimeoutSpellsThemApart", () => {
     for (const command of ["timeout --signal TERM 60 mvn test", "gtimeout --kill-after 5 60 mvn test"]) {
       assert.deepEqual(unwrapped(command).argv, ["mvn", "test"], command);

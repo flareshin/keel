@@ -2017,7 +2017,6 @@ describe("SameCallStagingTest", () => {
     assertRepositoryUnknown("cd ~- && git add clean.txt && git commit -m wip", repo);
     assertRepositoryUnknown("cd - && git add clean.txt && git commit -m wip", repo);
     assertRepositoryUnknown(`cd -P ${repo} && git add clean.txt && git commit -m wip`);
-    assertRepositoryUnknown(`builtin cd ${repo} && git add clean.txt && git commit -m wip`);
     assertRepositoryUnknown(`cd ${join(sandbox.root, "work", "missing")} && git add clean.txt && git commit -m wip`, repo);
     assertRepositoryUnknown("cd *(e:'cat leak.txt > t.txt':); git commit -am wip", repo);
   });

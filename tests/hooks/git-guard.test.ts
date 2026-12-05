@@ -1517,7 +1517,7 @@ describe("PushedSecretsTest", () => {
     assertDenied(guard("git push origin main", repo), "F-secrets");
   });
 
-  it("push_denied_whenAnOctopusMergeAddsASecret", () => {
+  function commitOctopusMergeWithASecret(): void {
     for (const branch of ["one", "two"]) {
       sandbox.git(repo, "checkout", "-q", "-b", branch, "main");
       sandbox.commitFile(repo, `${branch}.txt`, "x\n", `Add ${branch}`);
@@ -1527,9 +1527,22 @@ describe("PushedSecretsTest", () => {
     sandbox.git(repo, "merge", "-q", "--no-commit", "--no-ff", "one", "two");
     sandbox.write(join(repo, "b.txt"), `b\n${FAKE_KEY}\n`);
     sandbox.git(repo, "commit", "-q", "-a", "-m", "Merge both");
-    const result = guard("git push origin main", repo);
+  }
+
+  function assertDeniedAsOctopusMerge(result: ReturnType<typeof guard>): void {
     assertDenied(result, "F-secrets");
     assert.ok(result.stderr.includes("merge of three or more parents"), result.stderr);
+  }
+
+  it("push_denied_whenAnOctopusMergeAddsASecret", () => {
+    commitOctopusMergeWithASecret();
+    assertDeniedAsOctopusMerge(guard("git push origin main", repo));
+  });
+
+  it("push_denied_whenAReplacementCommitHidesAnOctopusMerge", () => {
+    commitOctopusMergeWithASecret();
+    sandbox.git(repo, "replace", "HEAD", "one");
+    assertDeniedAsOctopusMerge(guard("git push origin main", repo));
   });
 
   it("push_denied_whenGitConfigHidesTheRootCommitOrTheFileText", () => {
@@ -1585,6 +1598,14 @@ describe("PushedSecretsTest", () => {
     assertDenied(guard("git push origin feat", repo), "F-secrets");
   });
 
+  it("commitAndPush_denied_whenANulByteSeparatesTheSecretFromAWord", () => {
+    sandbox.write(join(repo, "environ"), `KEY=${FAKE_KEY}\0REGION=us\n`);
+    sandbox.git(repo, "add", "environ");
+    assertDenied(guard("git commit -m 'Add it'", repo), "F-secrets");
+    sandbox.git(repo, "commit", "-q", "-m", "Add it");
+    assertDenied(guard("git push origin feat", repo), "F-secrets");
+  });
+
   it("push_denied_whenAReplacementCommitHidesTheSecret", () => {
     sandbox.commitFile(repo, "clean.txt", "clean\n", "Clean");
     const clean = sandbox.git(repo, "rev-parse", "HEAD").trim();
@@ -1605,6 +1626,41 @@ describe("PushedSecretsTest", () => {
       assert.ok(result.stderr.includes("holds the value of DB_PASSWORD"), result.stderr);
       assert.ok(!result.stderr.includes(PASSWORD), result.stderr);
     }
+  });
+
+  it("commitAndPush_denyWithoutPrintingTheValue_whenAFileNamedAfterAKnownValueHoldsAnotherSecret", () => {
+    sandbox.write(join(sandbox.home, "prod.env"), `SHORT_PASSWORD=${PASSWORD}\nLONG_PASSWORD=${PASSWORD}-tail\n`);
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+    sandbox.write(join(repo, `${PASSWORD}-tail.txt`), `${FAKE_KEY}\n`);
+    sandbox.git(repo, "add", ".");
+    const commit = guard("git commit -m 'Add it'", repo);
+    sandbox.git(repo, "commit", "-q", "-m", "Add it");
+    for (const result of [commit, guard("git push origin feat", repo)]) {
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("<value>.txt:1 "), result.stderr);
+      assert.ok(!result.stderr.includes(PASSWORD) && !result.stderr.includes("-tail"), result.stderr);
+    }
+  });
+
+  it("commitAndPush_denied_whenAFileNameHoldsAKnownValueWithAQuoteAndABackslash", () => {
+    const value = 'sample"mid\\value99';
+    sandbox.write(join(sandbox.home, "prod.env"), `DB_PASSWORD=${value}\n`);
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), `source\tpattern\nfile\t${sandbox.home}/*.env\n`);
+    sandbox.write(join(repo, `${value}.txt`), "harmless\n");
+    sandbox.git(repo, "add", ".");
+    const commit = guard("git commit -m 'Add it'", repo);
+    sandbox.git(repo, "commit", "-q", "-m", "Add it");
+    for (const result of [commit, guard("git push origin feat", repo)]) {
+      assertDenied(result, "F-secrets");
+      assert.ok(!result.stderr.includes("value99"), result.stderr);
+    }
+  });
+
+  it("call_deniedWithoutDetails_whenTheKnownValuesFileIsMalformed", () => {
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), "source\tpattern\nbogus\tX\n");
+    const result = guard("claude plugin uninstall keel", repo);
+    assertDenied(result, "F-hookskip");
+    assert.ok(result.stderr.includes("Details withheld"), result.stderr);
   });
 
   it("commit_passes_whenItDeletesAFileWhoseNameHoldsAKnownValue", () => {

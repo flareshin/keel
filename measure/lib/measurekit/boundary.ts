@@ -165,7 +165,11 @@ export function* rangeLines(repo: string, commitRange: string, licenseBlob: stri
 }
 
 export function* diffTextLines(diffText: string): Generator<ScanLine> {
-  for (const line of diffText.split("\n")) if (line.startsWith(FILE_HEADER)) yield [line, PATH_NAME_LINE, line]
+  for (const line of diffText.split("\n")) {
+    if (!line.startsWith(FILE_HEADER)) continue
+    const names = unescapedPath(line)
+    yield [names, PATH_NAME_LINE, names]
+  }
   yield* addedLines(diffText, "")
 }
 
@@ -213,11 +217,11 @@ export function* addedLines(diffText: string, labelPrefix: string): Generator<Sc
     if (inHunk && line.startsWith("-")) {
       oldLeft--
     } else if (inHunk && line.startsWith("+")) {
-      const text = line.slice(1).replaceAll("\0", "").replace(/\r$/, "")
-      if (path !== null) for (const part of text.split("\r")) yield [labelPrefix + path, nextNewLine, part]
+      const texts = path === null ? [] : line.slice(1).replace(/\r$/, "").split("\r").flatMap(withAndWithoutNuls)
+      for (const text of texts) yield [labelPrefix + path, nextNewLine, text]
       nextNewLine++
       newLeft--
-    } else if (inHunk && line.startsWith(" ")) {
+    } else if (inHunk && (line === "" || line.startsWith(" "))) {
       nextNewLine++
       oldLeft--
       newLeft--
@@ -226,8 +230,20 @@ export function* addedLines(diffText: string, labelPrefix: string): Generator<Sc
       nextNewLine = Number(header[2])
       newLeft = Number(header[3] ?? 1)
     } else if (!inHunk && line.startsWith("+++ ")) {
-      const target = line.slice(4).replace(/\t$/, "")
+      const target = unquotedPath(line.slice(4).replace(/\t$/, ""))
       path = target === "/dev/null" ? null : target.startsWith("b/") ? target.slice(2) : target
     }
   }
+}
+
+function withAndWithoutNuls(text: string): string[] {
+  return text.includes("\0") ? [text, text.replaceAll("\0", "")] : [text]
+}
+
+function unquotedPath(target: string): string {
+  return target.startsWith('"') ? unescapedPath(target.slice(1, -1)) : target
+}
+
+function unescapedPath(text: string): string {
+  return text.replace(/\\(["\\])/g, "$1")
 }

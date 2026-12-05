@@ -1481,7 +1481,8 @@ describe("PushedSecretsTest", () => {
   it("pushOnALaterLine_deniedFailClosed_whenTheScannerIsMissing", () => {
     sandbox.commitFile(repo, "a.txt", "a\n", "Add a");
     sandbox.env["KEEL_BOUNDARY"] = join(sandbox.root, "no-such-scanner");
-    for (const push of ["git push origin HEAD", "gh repo create example/new --source=. --push"]) {
+    const pushes = ["git push origin HEAD", "git \\\n  push origin HEAD", "gh repo create example/new --source=. --push", "gh repo create example/new \\\n  --source=. --push"];
+    for (const push of pushes) {
       assert.equal(guard(`ls\n${push}`, repo).code, 2, push);
     }
   });

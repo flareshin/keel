@@ -1495,12 +1495,24 @@ describe("PushedSecretsTest", () => {
       assertDenied(guard(`${start} git push origin HEAD`, repo), "F-secrets");
       assertDenied(guard(`${start} gh repo create example/new --source=. --push`, repo), "F-secrets");
     }
+    assertDenied(guard("cd /no/such/directory; git push origin HEAD", repo), "F-secrets");
     sandbox.git(other, "checkout", "-q", "-b", "feature");
     sandbox.commitFile(other, "b.txt", "b\n", "Add b");
     for (const push of ["git push origin HEAD", "git push --force-with-lease origin HEAD"]) {
       assertPassed(guard(`cd ${other} && ${push}`, repo));
       assertPassed(guard(`cd ${other}; ${push}`, repo));
     }
+  });
+
+  it("push_getsTheForceChecksOfTheCallRepository_whenACdThatMayNotRunMovesTheTrackedDirectory", () => {
+    const start = sandbox.makeRepo("example", "start");
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.commitFile(start, "a.txt", "a\n", "Add a");
+    sandbox.commitFile(other, "b.txt", "b\n", "Add b");
+    sandbox.write(join(sandbox.overlay, "gated-repos.tsv"),
+      "origin\tgate\tintegration_base\trisk_rules\ttests\nexample/start\tcode\tdevelop\t-\trequired\n");
+    assertDenied(guard(`(cd ${other} && ls); git push --force-with-lease origin develop`, start), "F-force-push");
+    assertPassed(guard(`cd ${other} && git push --force-with-lease origin develop`, start));
   });
 
   it("evalInASubshell_leavesThePushScannedInTheCallRepository", () => {

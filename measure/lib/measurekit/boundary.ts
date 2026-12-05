@@ -217,7 +217,7 @@ export function* addedLines(diffText: string, labelPrefix: string): Generator<Sc
       if (path !== null) for (const part of text.split("\r")) yield [labelPrefix + path, nextNewLine, part]
       nextNewLine++
       newLeft--
-    } else if (inHunk && line.startsWith(" ")) {
+    } else if (inHunk && (line === "" || line.startsWith(" "))) {
       nextNewLine++
       oldLeft--
       newLeft--

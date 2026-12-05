@@ -1495,12 +1495,13 @@ describe("PushedSecretsTest", () => {
       assertDenied(guard(`${start} git push origin HEAD`, repo), "F-secrets");
       assertDenied(guard(`${start} gh repo create example/new --source=. --push`, repo), "F-secrets");
     }
-    assertDenied(guard("cd /no/such/directory; git push origin HEAD", repo), "F-secrets");
+    for (const start of ["cd /no/such/directory;", "cd /no/such/directory; cd ..;", `cd ${other};`]) {
+      assertDenied(guard(`${start} git push origin HEAD`, repo), "F-secrets");
+    }
     sandbox.git(other, "checkout", "-q", "-b", "feature");
     sandbox.commitFile(other, "b.txt", "b\n", "Add b");
     for (const push of ["git push origin HEAD", "git push --force-with-lease origin HEAD"]) {
       assertPassed(guard(`cd ${other} && ${push}`, repo));
-      assertPassed(guard(`cd ${other}; ${push}`, repo));
     }
   });
 

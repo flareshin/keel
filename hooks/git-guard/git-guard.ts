@@ -729,7 +729,7 @@ function checkGitOrPr(
 }
 
 function otherDirectories(step: Step, earlierSteps: readonly Step[], plainCallText: boolean): string[] {
-  const trackedExactly = plainCallText && (isDirectory(step.directory) || earlierSteps.every((earlier) => earlier.command.andsToNext));
+  const trackedExactly = plainCallText && earlierSteps.every((earlier) => earlier.command.andsToNext);
   return trackedExactly ? [] : earlierSteps.map((earlier) => earlier.directory).filter((directory) => directory !== step.directory);
 }
 

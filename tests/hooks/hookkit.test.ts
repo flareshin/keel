@@ -450,8 +450,8 @@ describe("ParseCommandsTest", () => {
   });
 
   it("parseCommands_givesTheBodyOfAFunctionKeywordDefinitionItsOwnGroup", () => {
-    assert.deepEqual(parseCommands("function f { cd /lib; }; g").map((command) => [command.argv, command.definesFunction, command.groups.map((group) => group.kind)]),
-                     [[["function", "f"], true, []], [["cd", "/lib"], false, ["functionBody"]], [["g"], false, []]]);
+    assert.deepEqual(parseCommands("function f { cd /lib; ls; }; g").map((command) => [command.argv, command.definesFunction, command.groups.map((group) => group.kind)]),
+                     [[["function", "f"], true, []], [["cd", "/lib"], false, ["functionBody"]], [["ls"], false, ["functionBody"]], [["g"], false, []]]);
   });
 
   it("parseCommands_keepsTheWordThatOpensALoopOrCase", () => {

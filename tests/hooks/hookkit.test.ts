@@ -449,6 +449,11 @@ describe("ParseCommandsTest", () => {
     assert.deepEqual(argvs("echo a(b) c; x=(1) d"), [["echo", "a"], ["b"], ["c"], [], ["1"], ["d"]]);
   });
 
+  it("parseCommands_givesTheBodyOfAFunctionKeywordDefinitionItsOwnGroup", () => {
+    assert.deepEqual(parseCommands("function f { cd /lib; }; g").map((command) => [command.argv, command.definesFunction, command.groups.map((group) => group.kind)]),
+                     [[["function", "f"], true, []], [["cd", "/lib"], false, ["functionBody"]], [["g"], false, []]]);
+  });
+
   it("parseCommands_keepsTheWordThatOpensALoopOrCase", () => {
     assert.deepEqual(argvs('for n in 1; do :; done; case "$x" in a|b) break;; esac'),
                      [["for", "n", "in", "1"], [":"], ["case", "$x", "in", "a"], ["b"], ["break"]]);

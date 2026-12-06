@@ -46,6 +46,31 @@ describe("StepsTest", () => {
     assert.equal(directoriesOf(views, ["git", "status"])[0], "/work");
   });
 
+  it("steps_keepACdInsideASubshellBackgroundJobEarlyPipelineElementOrFunctionBody_toThatGroup", () => {
+    for (const command of [
+      "(cd /lib && ls); git push", "cd /lib & git push", "cd /lib | cat; git push", "f() { cd /lib; }; git push",
+      "f () { cd /lib; }; git push", "f() ( cd /lib ); git push", "function f() { cd /lib; }; git push", "function f { cd /lib; }; git push",
+      "true && cd /lib & git push", "{ cd /lib; } & git push", "{ cd /lib } | cat; git push", "if cd /lib; then :; fi | cat; git push",
+      "while cd /lib; do :; done & git push", "for x in a; do cd /lib; done | cat; git push",
+      "case x in x) cd /lib;; esac | cat; git push", "(cd /lib) | cat; git push", "cd /lib |& cat; git push",
+      "cd /lib & cd /lib/sub & git push", "( (cd /lib); ls ) & git push",
+    ]) {
+      assert.deepEqual(directoriesOf(stepViews(command), ["git", "push"]), ["/work"], command);
+    }
+  });
+
+  it("steps_followACdThatRunsInTheCurrentShell_aroundGroups", () => {
+    for (const [command, expected] of [
+      ["(cd /a && git push)", "/a"], ["cd /a && git push &", "/a"], ["{ cd /a; }; git push", "/a"], ["cd /a; (ls); git push", "/a"],
+      ["true | cd /a; git push", "/a"], ["case x in x) cd /a ;& esac; git push", "/a"], ["(cd /b); cd /a; git push", "/a"],
+      ["() { cd /a; }; git push", "/a"], ["if cd /a; then :; fi; git push", "/a"], ["ls | cat; cd /a; git push", "/a"],
+      ["cd /a; (cd /b; git push)", "/b"], ["cd /a; (cd b) && git push", "/a"], ["echo a(b); cd /a; git push", "/a"],
+      ["x=(1 2); cd /a; git push", "/a"], ["(cd /b; (cd /c); git push)", "/b"], ["cd /a & cd /b; git push", "/b"],
+    ] as const) {
+      assert.deepEqual(directoriesOf(stepViews(command), ["git", "push"]), [expected], command);
+    }
+  });
+
   it("steps_followCdDashToTheDirectoryTheCallLeft", () => {
     for (const [command, expected] of [
       ["cd /a; cd /b; cd -; git status", "/a"],
@@ -418,6 +443,16 @@ describe("ParseCommandsTest", () => {
   it("parseCommands_marksOnlyTheCommandsEndedByAnd", () => {
     assert.deepEqual(parseCommands("a && b; c || d | e\nf & g && h").map((command) => command.andsToNext),
                      [true, false, false, false, false, false, true, false]);
+  });
+
+  it("parseCommands_keepsTheWordThatOpensALoopOrCase", () => {
+    assert.deepEqual(argvs('for n in 1; do :; done; case "$x" in a|b) break;; esac'),
+                     [["for", "n", "in", "1"], [":"], ["case", "$x", "in", "a"], ["b"], ["break"]]);
+  });
+
+  it("parseCommands_marksAPosixFunctionDefinition_butNotAnAnonymousFunction", () => {
+    assert.deepEqual(parseCommands("f() { :; }; () { :; }; echo a(b)").map((command) => [command.name, command.definesFunction]),
+                     [["f", true], [":", false], [":", false], ["echo", false], ["b", false]]);
   });
 
   it("parseCommands_keepsQuotedSeparators_whenInsideQuotes", () => {

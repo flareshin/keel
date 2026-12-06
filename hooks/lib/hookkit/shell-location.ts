@@ -41,7 +41,7 @@ function mayMoveUnseen(step: Step): boolean {
   const viaBuiltin = step.argv[0] === "builtin";
   const words = viaBuiltin ? withoutBuiltinPrefix(step.argv) : step.argv;
   const [name = "", ...args] = words;
-  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name) || name === FUNCTION_KEYWORD) return true;
+  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name) || name === FUNCTION_KEYWORD || step.command.definesFunction) return true;
   if (name === "eval") {
     const text = args.join(" ");
     return RUN_TIME_WORD_RE.test(text) || steps(text, step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));

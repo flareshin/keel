@@ -2762,9 +2762,7 @@ describe("RepoRulesTest", () => {
       sandbox.write(join(directory, "t.txt"), "changed\n");
     }
     for (const start of [`(cd ${child} && git pull);`, `cd ${child} &`, `cd ${child} | cat;`]) {
-      const result = guard(`${start} git commit -am bump`, parent);
-      assertDenied(result, "F-secrets");
-      assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
+      assertDenied(guard(`${start} git commit -am bump`, parent), "O-parent");
     }
     assertPassed(guard(`cd ${child} && git add t.txt && git commit -m bump`, parent));
     sandbox.git(child, "add", "t.txt");

@@ -53,7 +53,9 @@ describe("StepsTest", () => {
       "true && cd /lib & git push", "{ cd /lib; } & git push", "{ cd /lib } | cat; git push", "if cd /lib; then :; fi | cat; git push",
       "while cd /lib; do :; done & git push", "for x in a; do cd /lib; done | cat; git push",
       "case x in x) cd /lib;; esac | cat; git push", "(cd /lib) | cat; git push", "cd /lib |& cat; git push",
-      "cd /lib & cd /lib/sub & git push", "( (cd /lib); ls ) & git push",
+      "cd /lib & cd /lib/sub & git push", "( (cd /lib); ls ) & git push", "(arr=(a b); cd /lib); git push", "(ls *(.); cd /lib); git push",
+      "([[ x =~ (a|b) ]]; cd /lib); git push", "({ echo }; cd /lib); git push", "(echo }; cd /lib); git push", "(echo a(b); cd /lib); git push",
+      "{ (echo }; cd /lib); }; git push", "(if true; then cd /lib; fi); git push", "(case x in x) cd /lib;; esac); git push",
     ]) {
       assert.deepEqual(directoriesOf(stepViews(command), ["git", "push"]), ["/work"], command);
     }
@@ -66,6 +68,7 @@ describe("StepsTest", () => {
       ["() { cd /a; }; git push", "/a"], ["if cd /a; then :; fi; git push", "/a"], ["ls | cat; cd /a; git push", "/a"],
       ["cd /a; (cd /b; git push)", "/b"], ["cd /a; (cd b) && git push", "/a"], ["echo a(b); cd /a; git push", "/a"],
       ["x=(1 2); cd /a; git push", "/a"], ["(cd /b; (cd /c); git push)", "/b"], ["cd /a & cd /b; git push", "/b"],
+      ["{ echo }; cd /a; }; git push", "/a"], ["{ cd /a }; git push", "/a"], ["case x in (x) cd /a;; esac; git push", "/a"],
     ] as const) {
       assert.deepEqual(directoriesOf(stepViews(command), ["git", "push"]), [expected], command);
     }

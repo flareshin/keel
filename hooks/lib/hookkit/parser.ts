@@ -12,7 +12,7 @@ const SUBSHELL_OPEN = "(";
 const SUBSHELL_CLOSE = ")";
 const BRACE_OPEN = "{";
 const BRACE_CLOSE = "}";
-const FUNCTION_KEYWORD = "function";
+export const FUNCTION_KEYWORD = "function";
 const CLOSER_OF_OPENING_KEYWORD: ReadonlyMap<string, string> = new Map([["if", "fi"], ["while", "done"], ["until", "done"]]);
 const CLOSER_OF_OPENING_COMMAND: ReadonlyMap<string, string> = new Map([["for", "done"], ["select", "done"], ["case", "esac"]]);
 const CLOSING_KEYWORDS: ReadonlySet<string> = new Set(["fi", "done", "esac"]);
@@ -182,6 +182,7 @@ class Reader {
       this.openFrame(SUBSHELL_CLOSE, new ShellGroup("subshell"));
     } else {
       this.pushCurrent();
+      this.openFrame(SUBSHELL_CLOSE, null);
     }
   }
 
@@ -216,8 +217,8 @@ class Reader {
   }
 
   private closeFrame(closer: string): boolean {
-    const index = this.frames.findLastIndex((frame, position) => position > 0 && frame.closer === closer);
-    if (index < 0) return false;
+    const index = this.frames.findLastIndex((frame, position) => position > 0 && (frame.closer === closer || frame.closer === SUBSHELL_CLOSE));
+    if (index < 0 || this.frames[index]?.closer !== closer) return false;
     this.pushCurrent();
     this.frames.length = index;
     return true;
@@ -279,7 +280,7 @@ class Reader {
   }
 
   private readsBraceOrKeyword(word: string, atStart: boolean): boolean {
-    if (word === BRACE_CLOSE && this.closeFrame(BRACE_CLOSE)) return true;
+    if (word === BRACE_CLOSE && atStart && this.closeFrame(BRACE_CLOSE)) return true;
     if (word === BRACE_OPEN && this.current.argv[0] === FUNCTION_KEYWORD && this.current.argv.length >= 2) {
       this.current.definesFunction = true;
       this.pushCurrent();

@@ -1,6 +1,6 @@
 export const meta = {
   name: 'adversarial-audit',
-  description: 'Independent lens coverage plus batched finding verification; returns confirmed and adjusted findings only',
+  description: 'Called by lens-review, not for direct use (it writes no VERDICT or KEEL-EVIDENCE): independent lens coverage plus batched finding verification; returns confirmed, refuted and unverified findings, failed lenses and lens notes',
   phases: [
     { title: 'Audit', detail: 'one independent auditor covers the lenses; split when the risk warrants it' },
     { title: 'Verify', detail: 'one separate verifier per nonempty source audit; incomplete decisions stay unverified' },

@@ -1,6 +1,6 @@
 export const meta = {
   name: 'lens-review',
-  description: 'Code review: the caller lenses plus writing-readable-code and rule-checks through adversarial-audit, ending with a reporter agent whose message starts with VERDICT and carries one KEEL-EVIDENCE line per repo',
+  description: 'Code review of a ready candidate (tests green, removing-comments pass done): run keel review prepare first and pass its output as args.prepared with args.diffs; the caller lenses plus writing-readable-code and rule-checks through adversarial-audit, ending with a reporter agent whose message starts with VERDICT and carries one KEEL-EVIDENCE line per repo',
   phases: [
     { title: 'Prepare', detail: 'resolve review bases, snapshot working trees, derive the run id, load default lenses' },
     { title: 'Report', detail: 'reporter agent hands back the verdict and KEEL-EVIDENCE lines' },

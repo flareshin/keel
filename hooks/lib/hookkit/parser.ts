@@ -209,7 +209,6 @@ class Reader {
   }
 
   private openFrame(closer: string, group: ShellGroup | null): void {
-    this.pushCurrent();
     const groups = group === null ? [] : [group];
     if (this.pendingFunctionBody !== null) groups.unshift(this.pendingFunctionBody);
     this.pendingFunctionBody = null;

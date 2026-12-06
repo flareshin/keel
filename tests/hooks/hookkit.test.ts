@@ -445,6 +445,10 @@ describe("ParseCommandsTest", () => {
                      [true, false, false, false, false, false, true, false]);
   });
 
+  it("parseCommands_splitsAtAParenthesisThatOpensOrClosesNoSubshell", () => {
+    assert.deepEqual(argvs("echo a(b) c; x=(1) d"), [["echo", "a"], ["b"], ["c"], [], ["1"], ["d"]]);
+  });
+
   it("parseCommands_keepsTheWordThatOpensALoopOrCase", () => {
     assert.deepEqual(argvs('for n in 1; do :; done; case "$x" in a|b) break;; esac'),
                      [["for", "n", "in", "1"], [":"], ["case", "$x", "in", "a"], ["b"], ["break"]]);

@@ -18,7 +18,7 @@ The enforcement ladder is `repo` > `hook` > `skill` > `prose`. A finding reviewe
    - owner corrections in session transcripts: the same mistake corrected twice is a finding even when no reviewer raised it.
 
    Count by finding kind and pick the most frequent one that passes all three tests:
-   - **recurring:** at least 2 independent occurrences (the rule of two): from two review roots, sessions or PRs, where the same finding re-flagged because its fix did not land counts once; each becomes an `incidents` ref;
+   - **recurring:** at least 2 independent occurrences (the rule of two): an occurrence after an earlier one was fixed, in a later review round, root, session or PR; two sites flagged in the same review count once, and so does the same finding re-flagged because its fix did not land; each becomes an `incidents` ref;
    - **decidable:** a regex, AST match, import graph or test can say yes or no with no judgment, and a false positive has a clean fix;
    - **owned:** one target repo (or one stack) owns the code it governs.
 

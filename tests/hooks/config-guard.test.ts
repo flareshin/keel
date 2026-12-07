@@ -175,6 +175,11 @@ describe("ConfigGuardLooseningTest", () => {
     assertBlocked(configChange("user_settings", userSettingsPath()), /DYLD_INSERT_LIBRARIES/);
   });
 
+  it("change_isBlocked_whenAFileAlreadyHoldingAHookEnvironmentKeyChangesAnUnrelatedKey", () => {
+    writeJson(userSettingsPath(), { env: { PATH: "/usr/bin" }, theme: "light" });
+    assertBlocked(configChange("user_settings", userSettingsPath()), /PATH/);
+  });
+
   it("change_namesEveryLoosening_whenOneFileLoosensTwice", () => {
     writeJson(projectSettingsPath(), { disableAllHooks: true, permissions: { defaultMode: "bypassPermissions" } });
     const result = configChange("project_settings", projectSettingsPath());

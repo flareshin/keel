@@ -5,7 +5,7 @@ import { shlexQuote } from "../../measure/lib/measurekit/shlex.ts";
 import { approvedFastForward } from "../../lib/evidence/activation.ts";
 import { boundaryScanner, dataDir, keelHome, overlayDir, overlayPath } from "../lib/hookkit/env.ts";
 import { FireLog } from "../lib/hookkit/fires.ts";
-import { HOOK_ENVIRONMENT_EFFECT, hookEnvironmentNamesSetIn } from "../lib/hookkit/hook-environment.ts";
+import { HOOK_ENVIRONMENT_EFFECT, hookEnvironmentNamesIn, hookEnvironmentSetBy } from "../lib/hookkit/hook-environment.ts";
 import * as knownvalues from "../lib/hookkit/knownvalues.ts";
 import { readTsv } from "../lib/hookkit/overlay.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
@@ -296,6 +296,7 @@ function checkEdit(toolArgs: Payload, cwd: string): Violation[] {
   if (unreadable !== null) judged.push([NOT_TEXT_PATH, normalizePath(cwd)]);
   const found = unique(judged.flatMap(([shown, path]) => editViolations(shown, path, text)));
   if (target !== "") found.push(...commentViolations(toolArgs, editList, target, targetPath));
+  if (target !== "") found.push(...settingsEnvironmentEdits(toolArgs, editList, target, targetPath));
   if (found.length > 0) return found;
   if (unreadable !== null) throw unreadable;
   if (edits !== null && !Array.isArray(edits)) throw new TypeError(`edits is not a list: '${pythonTypeName(edits)}'`);
@@ -308,7 +309,7 @@ function editViolations(shown: string, path: string, text: string): Violation[] 
   if (rule) violations.push({ ruleId: rule, text: fillIn(PROTECTED_TEXT[rule] ?? "", shown) });
   const liveRoot = new LiveCheckouts().rootOf(path);
   if (liveRoot) violations.push(liveViolation(shown, liveRoot));
-  if (isClaudeSettingsFile(path)) violations.push(...settingsSwitchOffs(shown, text));
+  if (isClaudeSettingsFile(path) && DISABLE_HOOKS_RE.test(text)) violations.push(disableHooksViolation(shown));
   return [...violations, ...knownValueViolations(() => knownvalues.numberedLines(shown, text))];
 }
 
@@ -609,19 +610,28 @@ function liveViolation(whats: string, root: string): Violation {
 
 function checkHookDisablingWrites(call: readonly Step[]): Violation[] {
   const targets = writtenPaths(call).filter(isClaudeSettingsFile);
-  return targets.length === 0 ? [] : settingsSwitchOffs(protocol.listed(targets), callText(call));
+  if (targets.length === 0) return [];
+  const shown = protocol.listed(targets);
+  const text = callText(call);
+  const violations = DISABLE_HOOKS_RE.test(text) ? [disableHooksViolation(shown)] : [];
+  return [...violations, ...hookEnvironmentViolations(shown, hookEnvironmentNamesIn(text))];
 }
 
-function settingsSwitchOffs(target: string, text: string): Violation[] {
-  const violations: Violation[] = [];
-  if (DISABLE_HOOKS_RE.test(text)) {
-    violations.push({ ruleId: F_HOOKSKIP, text: `${target} would set ${DISABLE_HOOKS_KEY}, switching keel's hooks off.` });
-  }
-  const names = hookEnvironmentNamesSetIn(text);
-  if (names.length > 0) {
-    violations.push({ ruleId: F_HOOKSKIP, text: `${target} would set ${protocol.listed(names)} in env, ${HOOK_ENVIRONMENT_EFFECT}.` });
-  }
-  return violations;
+function disableHooksViolation(target: string): Violation {
+  return { ruleId: F_HOOKSKIP, text: `${target} would set ${DISABLE_HOOKS_KEY}, switching keel's hooks off.` };
+}
+
+function settingsEnvironmentEdits(toolArgs: Payload, edits: readonly unknown[], shown: string, path: string): Violation[] {
+  if (!isClaudeSettingsFile(path)) return [];
+  const before = (tryReadText(path) ?? "").replaceAll("\r\n", "\n");
+  const after = fileAfterEdit(toolArgs, edits, before);
+  const names = after === null ? hookEnvironmentNamesIn(editedText(toolArgs, edits)) : hookEnvironmentSetBy(before, after);
+  return hookEnvironmentViolations(shown, names);
+}
+
+function hookEnvironmentViolations(target: string, names: readonly string[]): Violation[] {
+  if (names.length === 0) return [];
+  return [{ ruleId: F_HOOKSKIP, text: `${target} would set ${protocol.listed(names)} in env, ${HOOK_ENVIRONMENT_EFFECT}.` }];
 }
 
 function writtenPaths(call: readonly Step[]): string[] {

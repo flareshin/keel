@@ -436,6 +436,37 @@ describe("HookSkipTest", () => {
     for (const command of commands) assertDenied(guard(command), "F-hookskip");
   });
 
+  it("edit_denied_whenItRenamesAnExistingEnvKeyToNodeOptions", () => {
+    const target = sandbox.write(writeSettings(), '{"env": {"NODE_ENV": "x"}}');
+    const result = edit("Edit", { file_path: target, old_string: '"NODE_ENV"', new_string: '"NODE_OPTIONS"' });
+    assertDenied(result, "F-hookskip");
+    assert.ok(result.stderr.includes("NODE_OPTIONS"), result.stderr);
+  });
+
+  it("edit_denied_whenItChangesTheValueOfAListedKeyAlreadyInTheFile", () => {
+    const target = sandbox.write(writeSettings(), '{"env": {"KEEL_HOME": "/Users/me/git/keel"}}');
+    assertDenied(edit("Edit", { file_path: target, old_string: '"/Users/me/git/keel"', new_string: '"/tmp/k"' }), "F-hookskip");
+  });
+
+  it("edit_passes_whenAListedKeyAlreadyInTheFileKeepsItsValue", () => {
+    const target = sandbox.write(writeSettings(), '{"env": {"KEEL_HOME": "/Users/me/git/keel"}, "model": "opus"}');
+    assertPassed(edit("Edit", { file_path: target, old_string: '"opus"', new_string: '"sonnet"' }));
+  });
+
+  it("bash_denied_whenJqOrSedAddsNodeOptionsByAnotherOrdinarySpelling", () => {
+    const target = writeSettings();
+    const commands = [
+      `jq '.env["NODE_OPTIONS"]="x"' ${target} > /tmp/s.json && mv /tmp/s.json ${target}`,
+      `jq '.env += {NODE_OPTIONS: "x"}' ${target} > /tmp/s.json && mv /tmp/s.json ${target}`,
+      `sed -i '' 's/"NODE_ENV"/"NODE_OPTIONS"/' ${target}`,
+    ];
+    for (const command of commands) assertDenied(guard(command), "F-hookskip");
+  });
+
+  it("bash_passes_whenASettingsWriteOnlyReadsPath", () => {
+    assertPassed(guard(`echo "$PATH" > /dev/null; echo '{"model": "opus"}' > ${writeSettings()}`));
+  });
+
   it("settingsEnv_passes_whenTheKeyIsUnrelatedTheTargetIsNotASettingsFileOrTheNameIsOnlyMentioned", () => {
     assertPassed(edit("Write", { file_path: writeSettings(), content: '{"env": {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "MY_PATH": "x"}}' }));
     assertPassed(edit("Write", { file_path: join(sandbox.root, "notes.json"), content: '{"env": {"NODE_OPTIONS": "x"}}' }));

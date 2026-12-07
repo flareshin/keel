@@ -110,12 +110,13 @@ if (argsProblem) {
   return failed(argsProblem)
 }
 
-const precheckFile = readPrecheckFile()
-if (precheckFile.problem) {
-  log(`FATAL: ${precheckFile.problem}`)
-  return failed(precheckFile.problem)
+const precheckFileRead = readPrecheckFile()
+if (precheckFileRead.problem) {
+  log(`FATAL: ${precheckFileRead.problem}`)
+  return failed(precheckFileRead.problem)
 }
-const PRECHECK_TEXT = A.precheck ?? precheckFile.digest
+const PRECHECK_FILE = precheckFileRead.file
+const PRECHECK_TEXT = A.precheck ?? PRECHECK_FILE?.digest
 const PRECHECK = PRECHECK_TEXT === undefined ? null : parsePrecheck(PRECHECK_TEXT)
 
 phase('Prepare')
@@ -203,11 +204,11 @@ function findPrecheckFileArgProblem() {
 
 function readPrecheckFile() {
   const file = readPreparedPrecheckFile()
-  if (A.precheckFile === undefined && file == null) return {}
+  if (A.precheckFile === undefined && file == null) return { file: null }
   if (A.precheckFile === undefined) return { problem: `args.prepared read the precheck file ${file.source}, but args.precheckFile is missing: pass the same path as args.precheckFile` }
   if (!isPrecheckFileShaped(file) || file.source !== A.precheckFile) return { problem: PRECHECK_FILE_NOT_READ }
   if (file.claim !== null) return { problem: `args.precheckFile claims "${file.claim}"; a reviewer brief states the request, never that the work is correct` }
-  return file
+  return { file }
 }
 
 function readPreparedPrecheckFile() {
@@ -557,7 +558,7 @@ function describeNoTestRange(target) {
 
 function buildPrecheckBlock(precheck) {
   if (precheck.status === 'stale') return `Stale precheck (${precheck.reason}): the author's precheck census was dropped and is not part of this review.`
-  const census = A.precheck ?? `read it whole with cat '${precheckFile.path}' (sha256 ${precheckFile.sha256}); it is not quoted here.`
+  const census = A.precheck ?? `read it whole with cat '${PRECHECK_FILE.path}' (sha256 ${PRECHECK_FILE.sha256}); it is not quoted here.`
   const separator = A.precheck === undefined ? ' ' : '\n'
   return `Author's precheck census (claims to check against the code, not evidence):${separator}${census}${openSurvivorsInstruction(precheck)}${dispositionsInstruction()}`
 }

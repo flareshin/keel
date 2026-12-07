@@ -1278,8 +1278,8 @@ const PINNED_SHA = 'f'.repeat(64)
 const PINNED_PRECHECK = `/data/state/keel/precheck/${PINNED_SHA}.txt`
 const PRECHECK_FILE_NOT_READ = 'args.prepared did not read args.precheckFile: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
 
-function withPrecheckFile(prepared, { digest = precheckText(), source = PRECHECK_FILE, claim = null } = {}) {
-  const stamp = (line) => JSON.stringify({ ...JSON.parse(line), precheck_file: { source, path: PINNED_PRECHECK, sha256: PINNED_SHA, digest, claim } })
+function withPrecheckFile(prepared, { digest = precheckText(), source = PRECHECK_FILE, claim = null, path = PINNED_PRECHECK, sha256 = PINNED_SHA } = {}) {
+  const stamp = (line) => JSON.stringify({ ...JSON.parse(line), precheck_file: { source, path, sha256, digest, claim } })
   return { ...prepared, diff_outputs: prepared.diff_outputs.map(stamp) }
 }
 
@@ -1318,7 +1318,15 @@ test('lensReview_refusesAPrecheckFile_whoseSurvivorsAreUndisposed', async () => 
 })
 
 test('lensReview_refusesAPrecheckFile_thatPrepareReadFromAnotherPathOrDidNotRead', async () => {
-  for (const prepared of [withPrecheckFile(boundPrepared(binding()), { source: '/work/other.txt' }), boundPrepared(binding())]) {
+  const misread = [
+    { source: '/work/other.txt' },
+    { path: "/data/state/keel/precheck/it's.txt" },
+    { path: 'state/keel/precheck/f.txt' },
+    { sha256: 'f'.repeat(63) },
+    { digest: 7 },
+    { claim: false },
+  ]
+  for (const prepared of [...misread.map((fields) => withPrecheckFile(boundPrepared(binding()), fields)), boundPrepared(binding())]) {
     const { rt, result } = await runWithPrecheckFile(prepared)
     assert.equal(result.verdict, 'ERROR')
     assert.equal(result.error, PRECHECK_FILE_NOT_READ)

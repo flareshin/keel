@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { InvalidUtf8Error, readUtf8 } from '../../measure/lib/measurekit/files.ts';
 import { parseJsonKeepingIntegers } from '../../measure/lib/measurekit/json.ts';
 import { countNeedsFixesLinks } from './chain.ts';
-import { bindPrecheck, precheckRequirement, precheckTreeOf, undisposedSurvivors } from '../precheck/binding.ts';
+import { bindPrecheck, DISPOSITION_START, precheckRequirement, precheckTreeOf, undisposedSurvivors } from '../precheck/binding.ts';
 import * as env from './env.ts';
 import * as gitcmd from './gitcmd.ts';
 import * as registry from './registry.ts';
@@ -15,7 +15,6 @@ import type { JsonObject } from './writers.ts';
 
 const TARGET_KEYS = new Set(['repo', 'base', 'head', 'since']);
 const DIGEST_LINE = /^(?:blobs\s|rerun: survivors\b)/;
-const DISPOSITION_START = 'disposed: ';
 const UNREADABLE_FILE_CODES = new Set<unknown>(['ENOENT', 'EACCES', 'EISDIR', 'ENOTDIR']);
 export const AUTHOR_CLAIMS = [
   /\btests? (?:all |now )?(?:pass|passes|passed|passing)\b/i,
@@ -72,8 +71,8 @@ function withPrecheckBinding(target: JsonObject, precheckTree: string): JsonObje
 function withUndisposedSurvivors(target: JsonObject, precheck: string, isInline: boolean): JsonObject {
   const binding = target['precheck_binding'];
   if (!binding) return target;
-  const survivors = { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) } };
-  return isInline ? { ...survivors, survivors_precheck: precheck } : survivors;
+  const decided = { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) } };
+  return isInline ? { ...decided, survivors_precheck: precheck } : decided;
 }
 
 function readPrecheckInput(request: JsonObject): PrecheckInput | null {

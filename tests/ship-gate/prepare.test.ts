@@ -186,6 +186,22 @@ describe('PrepareTest', () => {
     });
   }
 
+  test('prepareCli_refusesAPrecheckFile_thatIsNotUtf8OrIsADirectory', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('lib/a.ts', 'export const a = 1\n');
+    const notUtf8 = join(box.root, 'latin1.txt');
+    writeFileSync(notUtf8, Buffer.from([0x70, 0xe9, 0x0a]));
+    const directory = join(box.root, 'precheck-dir');
+    mkdirSync(directory);
+
+    for (const file of [notUtf8, directory]) {
+      const refused = box.keel(['review', 'prepare'], { stdin: JSON.stringify({ diffs: [{ repo: repo.path, base }], lenses: [], precheckFile: file }) });
+
+      assert.equal(refused.rc, 2, refused.stdout);
+      assert.ok(refused.stderr.includes(`precheckFile cannot be read: ${file}`), refused.stderr);
+    }
+  });
+
   test('authorClaims_matchTheLensReviewWorkflowsList', () => {
     const source = readFileSync(new URL('../../workflows/lens-review.js', import.meta.url), 'utf8');
     const literal = /const AUTHOR_CLAIMS = (\[[\s\S]*?\n\])/.exec(source)![1]!;

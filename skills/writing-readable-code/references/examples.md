@@ -78,14 +78,15 @@ A drawer runs one `useEffect([userId, open])` that calls 20 setters to reset sta
 ```
 
 ## K5.9 — retry-safe write
+Before: two concurrent retries both see "absent" and both charge.
 ```java
-// Before: two concurrent retries both see "absent" and both charge
 if (!paymentRequests.existsByKey(key)) {
     gateway.charge(order.amount());
     paymentRequests.save(new PaymentRequest(key));
 }
-
-// After: the unique constraint picks one winner; the loser replays, rejects or reports pending
+```
+After: the unique constraint picks one winner; the loser replays, rejects or reports pending.
+```java
 try {
     paymentRequests.insertPending(key, payloadHash);
 } catch (DuplicateKeyException duplicate) {

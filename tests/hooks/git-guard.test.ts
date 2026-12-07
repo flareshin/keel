@@ -1543,6 +1543,27 @@ describe("PushedSecretsTest", () => {
     }
   });
 
+  it("push_scannedInTheCallRepository_whenTheOnlyCdRunsInASubshellBackgroundJobOrEarlyPipelineElement", () => {
+    const other = sandbox.makeRepo("example", "other");
+    sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
+    for (const start of [`(cd ${other} && ls);`, `cd ${other} &`, `cd ${other} | cat;`, `{ cd ${other}; } &`, `if cd ${other}; then :; fi | cat;`]) {
+      const result = guard(`${start} git push origin HEAD`, repo);
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("conf.txt:1"), `${start}: ${result.stderr}`);
+    }
+    assertPassed(guard(`cd ${other} && git push origin HEAD`, repo));
+  });
+
+  it("push_denied_afterAPosixFunctionDefinition_unlessItNamesItsRepository", () => {
+    const other = sandbox.makeRepo("example", "other");
+    for (const definition of [`f() { cd ${other}; };`, `f () ( cd ${other} );`]) {
+      const result = guard(`${definition} f; git push origin HEAD`, repo);
+      assertDenied(result, "F-secrets");
+      assert.ok(result.stderr.includes("which repository"), result.stderr);
+      assertPassed(guard(`${definition} f; git -C ${repo} push origin HEAD`, repo));
+    }
+  });
+
   it("push_denied_whenALaterCommitRemovesTheSecret", () => {
     sandbox.commitFile(repo, "conf.txt", `${FAKE_KEY}\n`, "Add conf");
     sandbox.commitFile(repo, "conf.txt", "clean\n", "Clean conf");
@@ -2741,9 +2762,7 @@ describe("RepoRulesTest", () => {
       sandbox.write(join(directory, "t.txt"), "changed\n");
     }
     for (const start of [`(cd ${child} && git pull);`, `cd ${child} &`, `cd ${child} | cat;`]) {
-      const result = guard(`${start} git commit -am bump`, parent);
-      assertDenied(result, "F-secrets");
-      assert.ok(result.stderr.includes("cannot tell which repository"), result.stderr);
+      assertDenied(guard(`${start} git commit -am bump`, parent), "O-parent");
     }
     assertPassed(guard(`cd ${child} && git add t.txt && git commit -m bump`, parent));
     sandbox.git(child, "add", "t.txt");

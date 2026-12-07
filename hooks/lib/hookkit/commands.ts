@@ -39,6 +39,16 @@ export function commandName(argv: readonly string[]): string {
   return argv.length > 0 ? basename(argv[0] ?? "") : "";
 }
 
+export type ShellGroupKind = "subshell" | "background" | "pipeline" | "functionBody";
+
+export class ShellGroup {
+  readonly kind: ShellGroupKind;
+
+  constructor(kind: ShellGroupKind) {
+    this.kind = kind;
+  }
+}
+
 export class SimpleCommand {
   argv: string[] = [];
   assignments: Assignment[] = [];
@@ -46,7 +56,10 @@ export class SimpleCommand {
   heredocs: string[] = [];
   nested: boolean;
   pipesToNext = false;
+  pipedInto = false;
   andsToNext = false;
+  definesFunction = false;
+  groups: ShellGroup[] = [];
   parent: SimpleCommand | null;
   parentArgvIndex: number | null;
 

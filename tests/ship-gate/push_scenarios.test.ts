@@ -646,3 +646,43 @@ describe('PushAfterAnUnseenShellMoveTest', () => {
     assertPassed(sandbox, sandbox.push(lib, `cd ${app.path} && ${PUSH_FEATURE}`));
   });
 });
+
+describe('PushAfterAShellMoveInsideAGroupTest', () => {
+  const GROUPED_MOVES = [
+    '(cd LIB && ls); ', 'cd LIB & ', 'cd LIB | cat; ', '{ cd LIB; } & ', 'if cd LIB; then :; fi | cat; ', 'case x in x) cd LIB;; esac | cat; ',
+  ];
+
+  function appAndUngatedLib(t: TestContext): [Sandbox, Repo, Repo] {
+    const [sandbox, app] = sandboxAndFeature(t);
+    const lib = sandbox.clone('acme', 'lib');
+    lib.branch('feature');
+    lib.commit({ 'src/b.py': "print('b')\n" });
+    return [sandbox, app, lib];
+  }
+
+  test('push_judgedInTheCallClone_whenTheOnlyCdRunsInASubshellBackgroundJobOrEarlyPipelineElement', (t) => {
+    for (const start of GROUPED_MOVES) {
+      const [sandbox, app, lib] = appAndUngatedLib(t);
+      const call = start.replaceAll('LIB', lib.path) + PUSH_FEATURE;
+      assertDenied(sandbox.push(app, call), 'K1', 'no review evidence for acme/app');
+      sandbox.fullBundle(app);
+      assertPassed(sandbox, sandbox.push(app, call));
+    }
+  });
+
+  test('push_denied_afterAPosixFunctionDefinition_unlessItNamesItsClone', (t) => {
+    const [sandbox, app, lib] = appAndUngatedLib(t);
+    assertDenied(sandbox.push(app, `f() { cd ${lib.path}; }; f; ${PUSH_FEATURE}`), 'K1', 'name the clone with `git -C <absolute path>`');
+    sandbox.fullBundle(app);
+    assertPassed(sandbox, sandbox.push(app, `f() { cd ${lib.path}; }; f; git -C ${app.path} push origin feature`));
+  });
+
+  test('push_judgedWhereTheShellMoved_whenTheCdRunsInTheCurrentShell', (t) => {
+    const [sandbox, app, lib] = appAndUngatedLib(t);
+    for (const call of [`(cd APP && ${PUSH_FEATURE})`, `cd APP && ${PUSH_FEATURE} &`, `{ cd APP; }; ${PUSH_FEATURE}`, `cd APP; (ls); ${PUSH_FEATURE}`,
+                        `true | cd APP; ${PUSH_FEATURE}`, `case x in x) cd APP ;& esac; ${PUSH_FEATURE}`]) {
+      assertDenied(sandbox.push(lib, call.replaceAll('APP', app.path)), 'K1', 'no review evidence for acme/app');
+    }
+    assert.equal(sandbox.push(app, `cd ${lib.path} && ${PUSH_FEATURE}`).rc, 0);
+  });
+});

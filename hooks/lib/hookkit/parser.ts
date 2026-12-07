@@ -1,11 +1,23 @@
 import { isDigits, lstripChar } from "./text.ts";
-import { SimpleCommand, unwrap } from "./commands.ts";
+import { ShellGroup, SimpleCommand, unwrap } from "./commands.ts";
 
 export const SHELLS: ReadonlySet<string> = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
-export const SEPARATOR_OPS: readonly string[] = ["&&", "||", "|&", ";;", ";", "|", "&", "(", ")"];
+export const SEPARATOR_OPS: readonly string[] = ["&&", "||", "|&", ";;&", ";;", ";&", ";|", ";", "|", "&", "(", ")"];
 export const REDIRECT_OPS: readonly string[] = ["&>>", "&>", ">>", ">|", ">&", "<<<", "<<-", "<<", "<>", "<&", ">", "<"];
 const PIPE_OPS: ReadonlySet<string> = new Set(["|", "|&"]);
 const AND_OP = "&&";
+const OR_OP = "||";
+const BACKGROUND_OP = "&";
+const SUBSHELL_OPEN = "(";
+const SUBSHELL_CLOSE = ")";
+const BRACE_OPEN = "{";
+const BRACE_CLOSE = "}";
+export const FUNCTION_KEYWORD = "function";
+const CLOSER_OF_OPENING_KEYWORD: ReadonlyMap<string, string> = new Map([["if", "fi"], ["while", "done"], ["until", "done"]]);
+const CLOSER_OF_OPENING_COMMAND: ReadonlyMap<string, string> = new Map([["for", "done"], ["select", "done"], ["case", "esac"]]);
+const CLOSING_KEYWORDS: ReadonlySet<string> = new Set(["fi", "done", "esac"]);
+const LIST_STARTING_KEYWORDS: ReadonlySet<string> = new Set(["then", "do", "else", "elif"]);
+const CASE_CLOSER = "esac";
 export const WORD_BREAK: ReadonlySet<string> = new Set(" \t\n;&|()<>");
 export const KEYWORDS_AT_COMMAND_START: ReadonlySet<string> =
   new Set(["if", "then", "else", "elif", "fi", "while", "until", "do", "done", "!", "{", "}", "esac"]);
@@ -65,6 +77,13 @@ function heredocsPipedInto(commands: readonly SimpleCommand[], index: number): s
   return bodies;
 }
 
+interface Frame {
+  closer: string;
+  groups: ShellGroup[];
+  listStart: number;
+  elementStart: number;
+}
+
 interface PendingHeredoc {
   command: SimpleCommand;
   delimiter: string;
@@ -82,6 +101,9 @@ class Reader {
   pendingHeredocs: PendingHeredoc[] = [];
   pendingFd: string | null = null;
   current: SimpleCommand;
+  frames: Frame[] = [{ closer: "", groups: [], listStart: 0, elementStart: 0 }];
+  pendingFunctionBody: ShellGroup | null = null;
+  afterPipe = false;
 
   constructor(
     text: string, nested: boolean, out: SimpleCommand[], parent: SimpleCommand | null = null, parentArgvIndex: number | null = null,
@@ -139,11 +161,76 @@ class Reader {
     for (const op of SEPARATOR_OPS) {
       if (text.startsWith(op, position)) {
         this.position += op.length;
-        this.finishCommand(op);
+        if (op === SUBSHELL_OPEN) this.readOpenParen();
+        else if (op === SUBSHELL_CLOSE) this.readCloseParen();
+        else this.finishCommand(op);
         return true;
       }
     }
     return false;
+  }
+
+  private readOpenParen(): void {
+    let closeAt = this.position;
+    while (this.text[closeAt] === " " || this.text[closeAt] === "\t") closeAt += 1;
+    if (this.text[closeAt] === SUBSHELL_CLOSE && this.namesAFunction()) {
+      this.position = closeAt + 1;
+      this.current.definesFunction = true;
+      this.pushCurrent();
+      this.pendingFunctionBody = new ShellGroup("functionBody");
+    } else if (this.atCommandStart()) {
+      this.openFrame(SUBSHELL_CLOSE, new ShellGroup("subshell"));
+    } else {
+      this.pushCurrent();
+      this.openFrame(SUBSHELL_CLOSE, null);
+    }
+  }
+
+  private readCloseParen(): void {
+    if (this.topFrame().closer === CASE_CLOSER) {
+      this.finishCommand(null);
+    } else if (!this.closeFrame(SUBSHELL_CLOSE)) {
+      this.pushCurrent();
+    }
+  }
+
+  private namesAFunction(): boolean {
+    const command = this.current;
+    if (command.assignments.length > 0 || command.redirects.length > 0) return false;
+    return command.argv.length === 1 || (command.argv.length === 2 && command.argv[0] === FUNCTION_KEYWORD);
+  }
+
+  private atCommandStart(): boolean {
+    const command = this.current;
+    return command.argv.length === 0 && command.assignments.length === 0 && command.redirects.length === 0;
+  }
+
+  private topFrame(): Frame {
+    return this.frames[this.frames.length - 1] as Frame;
+  }
+
+  private openFrame(closer: string, group: ShellGroup | null): void {
+    const groups = group === null ? [] : [group];
+    if (this.pendingFunctionBody !== null) groups.unshift(this.pendingFunctionBody);
+    this.pendingFunctionBody = null;
+    this.frames.push({ closer, groups, listStart: this.out.length, elementStart: this.out.length });
+  }
+
+  private closeFrame(closer: string): boolean {
+    const index = this.frames.findLastIndex((frame, position) => position > 0 && (frame.closer === closer || frame.closer === SUBSHELL_CLOSE));
+    if (index < 0 || this.frames[index]?.closer !== closer) return false;
+    this.pushCurrent();
+    this.frames.length = index;
+    return true;
+  }
+
+  private openGroups(): ShellGroup[] {
+    return this.frames.flatMap((frame) => frame.groups);
+  }
+
+  private markFrom(start: number, group: ShellGroup): void {
+    const depth = this.openGroups().length;
+    for (const command of this.out.slice(start)) command.groups.splice(depth, 0, group);
   }
 
   private readRedirectTarget(op: string): void {
@@ -183,7 +270,7 @@ class Reader {
   private addWord(word: string, quoted: boolean, name: string | null = null): number | null {
     const command = this.current;
     const atStart = command.argv.length === 0;
-    if (atStart && command.assignments.length === 0 && !quoted && KEYWORDS_AT_COMMAND_START.has(word)) return null;
+    if (!quoted && this.readsBraceOrKeyword(word, atStart && command.assignments.length === 0)) return null;
     if (atStart && name) {
       command.assignments.push([name, word.slice(name.length + 1)]);
       return null;
@@ -192,13 +279,59 @@ class Reader {
     return command.argv.length - 1;
   }
 
-  private finishCommand(separator: string | null): void {
-    if (this.current.argv.length > 0 || this.current.assignments.length > 0 || this.current.redirects.length > 0) {
-      this.current.pipesToNext = separator !== null && PIPE_OPS.has(separator);
-      this.current.andsToNext = separator === AND_OP;
-      this.out.push(this.current);
+  private readsBraceOrKeyword(word: string, atStart: boolean): boolean {
+    if (word === BRACE_CLOSE && atStart && this.closeFrame(BRACE_CLOSE)) return true;
+    if (word === BRACE_OPEN && this.current.argv[0] === FUNCTION_KEYWORD && this.current.argv.length >= 2) {
+      this.current.definesFunction = true;
+      this.pushCurrent();
+      this.pendingFunctionBody = new ShellGroup("functionBody");
+      this.openFrame(BRACE_CLOSE, null);
+      return true;
     }
-    this.current = new SimpleCommand(this.nested, this.parent, this.parentArgvIndex);
+    if (!atStart) return false;
+    const closer = CLOSER_OF_OPENING_KEYWORD.get(word) ?? (word === BRACE_OPEN ? BRACE_CLOSE : undefined);
+    if (closer !== undefined) {
+      this.openFrame(closer, null);
+    } else if (CLOSING_KEYWORDS.has(word)) {
+      this.closeFrame(word);
+    } else if (LIST_STARTING_KEYWORDS.has(word)) {
+      this.finishCommand(null);
+    } else if (!KEYWORDS_AT_COMMAND_START.has(word)) {
+      const commandCloser = CLOSER_OF_OPENING_COMMAND.get(word);
+      if (commandCloser !== undefined) this.openFrame(commandCloser, null);
+      return false;
+    }
+    return true;
+  }
+
+  private finishCommand(separator: string | null): void {
+    this.pushCurrent(separator);
+    const frame = this.topFrame();
+    if (separator !== null && PIPE_OPS.has(separator)) {
+      this.markFrom(frame.elementStart, new ShellGroup("pipeline"));
+      this.afterPipe = true;
+    } else if (separator === BACKGROUND_OP) {
+      this.markFrom(frame.listStart, new ShellGroup("background"));
+      frame.listStart = this.out.length;
+    } else if (separator !== AND_OP && separator !== OR_OP) {
+      frame.listStart = this.out.length;
+    }
+    frame.elementStart = this.out.length;
+  }
+
+  private pushCurrent(separator: string | null = null): void {
+    const command = this.current;
+    if (command.argv.length > 0 || command.assignments.length > 0 || command.redirects.length > 0) {
+      command.pipesToNext = separator !== null && PIPE_OPS.has(separator);
+      command.andsToNext = separator === AND_OP;
+      command.pipedInto = this.afterPipe;
+      command.groups = this.openGroups();
+      if (this.pendingFunctionBody !== null) command.groups.push(this.pendingFunctionBody);
+      this.pendingFunctionBody = null;
+      this.afterPipe = false;
+      this.out.push(command);
+      this.current = new SimpleCommand(this.nested, this.parent, this.parentArgvIndex);
+    }
   }
 
   private readHeredocBodies(): void {

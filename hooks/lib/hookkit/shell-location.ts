@@ -2,13 +2,13 @@ import { RUN_TIME_WORD_RE } from "./commands.ts";
 import type { SimpleCommand } from "./commands.ts";
 import { gitSubcommandIndex, optionValues } from "./gitargs.ts";
 import { findToplevel } from "./repo.ts";
+import { FUNCTION_KEYWORD } from "./parser.ts";
 import { steps } from "./steps.ts";
 import type { Step } from "./steps.ts";
 
 export const PLAIN_CALL_TEXT_RE = /^(?:[A-Za-z0-9 \t\n'"_.,:;=@%+\-\/]|&&)*$/;
 export const LITERAL_ABSOLUTE_DIRECTORY_RE = /^\/[^$`\\]*$/u;
 const DIRECTORY_MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
-const FUNCTION_KEYWORD = "function";
 const SCRIPT_RUNNERS_IN_THIS_SHELL: ReadonlySet<string> = new Set(["source", "."]);
 const BUILTIN_PREFIX_WORDS: ReadonlySet<string> = new Set(["builtin", "command", "--"]);
 
@@ -41,7 +41,7 @@ function mayMoveUnseen(step: Step): boolean {
   const viaBuiltin = step.argv[0] === "builtin";
   const words = viaBuiltin ? withoutBuiltinPrefix(step.argv) : step.argv;
   const [name = "", ...args] = words;
-  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name) || name === FUNCTION_KEYWORD) return true;
+  if (SCRIPT_RUNNERS_IN_THIS_SHELL.has(name) || name === FUNCTION_KEYWORD || step.command.definesFunction) return true;
   if (name === "eval") {
     const text = args.join(" ");
     return RUN_TIME_WORD_RE.test(text) || steps(text, step.directory).some((inner) => DIRECTORY_MOVES.has(inner.name) || mayMoveUnseen(inner));

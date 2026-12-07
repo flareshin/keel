@@ -1,6 +1,6 @@
 import { partition } from "./text.ts";
 import { commandName, unwrap } from "./commands.ts";
-import type { Assignment, Invocation, SimpleCommand } from "./commands.ts";
+import type { Assignment, Invocation, ShellGroup, SimpleCommand } from "./commands.ts";
 import { parseCommands } from "./parser.ts";
 import { callValue, expandVariables, PREVIOUS_DIRECTORY, resolveDirectory } from "./variables.ts";
 import type { Variables } from "./variables.ts";
@@ -34,6 +34,7 @@ export class Step {
 
 export function steps(text: string, cwd: string): Step[] {
   const scopes = new Map<SimpleCommand | null, ShellScope>([[null, new ShellScope(cwd, new Map())]]);
+  const groupScopes = new Map<ShellGroup, ShellScope>();
   const stepOf = new Map<SimpleCommand, Step>();
   const previousUntrustedAt = new Map<SimpleCommand | null, boolean>();
   for (const command of parseCommands(text)) {
@@ -44,6 +45,11 @@ export function steps(text: string, cwd: string): Step[] {
       if (owner === undefined) throw new Error("a nested command precedes the command it came from");
       scope = new ShellScope(owner.directory, owner.environment, previousUntrustedAt.get(script) ?? true);
       scopes.set(script, scope);
+    }
+    for (const group of command.groups) {
+      const enclosing: ShellScope = scope;
+      scope = groupScopes.get(group) ?? enclosing.child();
+      groupScopes.set(group, scope);
     }
     const invocation = unwrap(command);
     const environment: Variables = invocation.clearsEnv ? new Map() : new Map(scope.exported);
@@ -62,13 +68,20 @@ class ShellScope {
   variables: Variables = new Map();
   pushed: string[] = [];
   previous: string | null = null;
-  receivesPipe = false;
   previousUntrusted: boolean;
 
   constructor(directory: string, exported: Variables, previousUntrusted = false) {
     this.directory = directory;
     this.exported = new Map(exported);
     this.previousUntrusted = previousUntrusted;
+  }
+
+  child(): ShellScope {
+    const child = new ShellScope(this.directory, this.exported, this.previousUntrusted);
+    child.variables = new Map(this.variables);
+    child.pushed = [...this.pushed];
+    child.previous = this.previous;
+    return child;
   }
 
   expansion(): Variables {
@@ -78,8 +91,7 @@ class ShellScope {
   follow(invocation: Invocation, command: SimpleCommand): void {
     const name = invocation.name;
     const args = invocation.argv.slice(1);
-    const runsInThisShell = !this.receivesPipe && command.argv[0] === invocation.argv[0];
-    this.receivesPipe = command.pipesToNext;
+    const runsInThisShell = !command.pipedInto && command.argv[0] === invocation.argv[0];
     const keepsPrevious = runsInThisShell && isModeledDirectoryMove(invocation);
     if (!keepsPrevious) this.previous = null;
     if (name === "cd") {

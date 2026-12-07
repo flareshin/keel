@@ -53,7 +53,7 @@ Three tests decide most candidates:
 
    Read what the project keeps on its domain and past decisions (the notes directory named in `PERSONAL.md`, `docs/adr/`, a glossary) and the candidates earlier runs recorded as rejected; do not re-propose a rejected one without new evidence.
 
-2. **Explore with a read-only subagent.** Brief it with the scope, the vocabulary above and these friction questions; it names a model and an effort (C-dispatch) and edits nothing:
+2. **Explore with a read-only subagent.** Brief it with the scope, the vocabulary above and these friction questions; it names a model and an effort (the model-assign hook requires both) and edits nothing:
    - Where does understanding one concept mean bouncing between many small modules?
    - Which modules fail the deletion test, or are seams with one adapter?
    - Where were pure functions extracted for testing while the bugs live in how they are called?
@@ -65,7 +65,7 @@ Three tests decide most candidates:
 
    Each finding comes back with `file:line` evidence and its deletion-test result. Dead code is a candidate of its own and ranks first: subtract before adding.
 
-3. **Write the candidate report.** One self-contained HTML file (the owner's document-deliverable rule decides the path; without one, `$TMPDIR/improve-<timestamp>.html`), inline CSS and SVG, no CDN. One card per candidate:
+3. **Write the candidate report.** One self-contained HTML file at the path the owner's document-deliverable rule sets; only where the installation has no such rule, write `$TMPDIR/improve-<timestamp>.html` and name that path in the reply, inline CSS and SVG, no CDN. One card per candidate:
    - **Files**, with `file:line`;
    - **Problem**: the friction, in the project's domain words;
    - **Change**: what moves, merges or goes, in plain words; no interface code yet;

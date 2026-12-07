@@ -9,7 +9,7 @@ An agent edit that sounds right can still change nothing, or make another run wo
 
 ## How it works
 
-1. **Collect the failing runs.** Gather at least two runs with the same failure: the brief, the agent's reply and, where kept, its transcript. For each, name the moment the behavior went wrong (the call, the line of output). A failure seen once is noise; fix that brief and rerun instead.
+1. **Collect the failing runs.** Gather at least two runs with the same failure: the brief, the agent's reply and, where kept, its transcript. For each, name the moment the behavior went wrong (the call, the line of output). A failure seen once is noise; fix that brief and rerun instead. A fold or prune candidate from `authoring-agents` needs no failing runs and starts at step 4.
 
 2. **Diagnose the dimension.** Find the earliest divergence, then sort it:
    - **Procedure**: how the agent worked — a tool error it misread, a step repeated by hand, a check it skipped, a deliverable it did not reopen.

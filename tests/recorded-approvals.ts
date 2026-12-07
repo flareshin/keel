@@ -1,37 +1,25 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
-import { chainDigests, seal } from '../lib/evidence/approver.ts';
-import { buildChains } from '../lib/evidence/chain.ts';
+import { buildChains, chainDigests } from '../lib/evidence/chain.ts';
 import { EvidenceError, EvidenceTooDeepError, readFile } from '../lib/evidence/store.ts';
 import type { Evidence, ReviewEvidence } from '../lib/evidence/store.ts';
 import { stringifySorted } from '../measure/lib/measurekit/json.ts';
-import { testApproverEnv, useTestApproverKey, writeTestApproverKey } from './approver-preload.ts';
 
 const EVIDENCE_DIRECTORY = join('state', 'keel', 'evidence');
 const UNLISTABLE = new Set(['ENOENT', 'ENOTDIR', 'EACCES']);
-let processKey: string | null = null;
 
-export function recordedApproverEnv(inheritedNodeOptions?: string): Record<string, string> {
-  return testApproverEnv(processApproverKey(), inheritedNodeOptions);
-}
-
-export function sealRecordedApprovals(root: string): void {
-  useTestApproverKey(processApproverKey());
+export function bindRecordedApprovals(root: string): void {
   for (const evidenceDirectory of evidenceDirectoriesUnder(root)) {
     const chains = buildChains(readable(join(evidenceDirectory, 'review')).map(([, review]) => review)
       .filter((review) => review.kind === 'review' && Array.isArray(review['paths'])) as ReviewEvidence[]);
     for (const [path, approval] of readable(join(evidenceDirectory, 'approval'))) {
       const heads = approval['heads'];
-      if (approval.kind !== 'approval' || 'signature' in approval || !isPlainObject(heads)) continue;
+      if (approval.kind !== 'approval' || 'chains' in approval || !isPlainObject(heads)) continue;
       const bound = Object.entries(heads).flatMap(([repoKey, headId]) => {
         const chain = chains.find((candidate) => candidate.rootRunId === approval['root_run_id'] && candidate.head?.evidence_id === headId);
         return chain ? [[repoKey, chainDigests(chain)] as const] : [];
       });
       rewrite(path, { ...approval, chains: Object.fromEntries(bound) });
-    }
-    for (const [path, promote] of readable(join(evidenceDirectory, 'promote'))) {
-      if (promote.kind === 'promote' && !('signature' in promote)) rewrite(path, promote);
     }
   }
 }
@@ -52,16 +40,7 @@ function isPlainObject(value: unknown): value is Record<string, string> {
 }
 
 function rewrite(path: string, evidence: Evidence): void {
-  writeFileSync(path, stringifySorted(seal(evidence)) + '\n');
-}
-
-function processApproverKey(): string {
-  if (processKey === null) {
-    const directory = mkdtempSync(join(tmpdir(), 'keel-recorded-approver-'));
-    process.on('exit', () => rmSync(directory, { recursive: true, force: true }));
-    processKey = writeTestApproverKey(join(directory, 'approver-key.pem'));
-  }
-  return processKey;
+  writeFileSync(path, stringifySorted(evidence) + '\n');
 }
 
 function evidenceDirectoriesUnder(root: string): string[] {

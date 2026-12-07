@@ -63,13 +63,9 @@ export function kindDir(kind: string, repoKey: string | null = null): string {
 }
 
 export function write(kind: string, body: { [key: string]: unknown }, repoKey: string | null = null): Evidence {
-  return persist(compose(kind, body), repoKey);
-}
-
-export function compose(kind: string, body: { [key: string]: unknown }): Evidence {
   const now = env.utcNow();
   const lifetime = env.CHAIN_LIFETIME_KINDS.includes(kind) ? env.CHAIN_LIFETIME_TTL_MS : env.EVIDENCE_TTL_MS;
-  return {
+  const evidence: Evidence = {
     schema: SCHEMA,
     kind,
     evidence_id: env.newId(kind, now, env.EVIDENCE_ID_RANDOM_BYTES),
@@ -77,10 +73,7 @@ export function compose(kind: string, body: { [key: string]: unknown }): Evidenc
     expires_at: env.iso(new Date(now.getTime() + lifetime)),
     ...body,
   };
-}
-
-export function persist(evidence: Evidence, repoKey: string | null = null): Evidence {
-  const directory = kindDir(evidence.kind, repoKey);
+  const directory = kindDir(kind, repoKey);
   ensurePrivateDirs(directory);
   const final = join(directory, evidence.evidence_id + '.json');
   const tempPath = join(directory, '.tmp-' + randomBytes(TEMP_FILE_RANDOM_BYTES).toString('hex'));

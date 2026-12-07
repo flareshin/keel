@@ -1,6 +1,6 @@
 ---
 name: removing-comments
-description: The comment pass before formal review — a fresh read-only reviewer judges every comment in the files a diff changes against K5.14, and the author applies its kill list. Trigger; a candidate that changes a code file is about to go to review (`keel review prepare`, `/lens-review`), or the request says in any words that a review follows. Load it before `/lens-review`, never after; also "strip the comments", "no-comments the diff", `/removing-comments`. Do NOT use for a docs-only, smoke-only or trivial diff (at most 2 files and 10 changed lines, not heavy; docs/review-policy.md), a fix delta after NEEDS_FIXES (the root candidate already had the pass), or files the diff does not change (that cleanup is a separate requested task).
+description: The comment pass before formal review — a fresh read-only reviewer judges every comment in the files a diff changes against K5.14, and the author applies its kill list. Trigger; a candidate that changes a code file is about to go to review (`keel review prepare`, `/lens-review`), or the request says in any words that a review follows. Load it before `/lens-review`, never after; also "strip the comments" (with named files, those files are the scope), "no-comments the diff", `/removing-comments`. Do NOT use for a docs-only, smoke-only or trivial diff (at most 2 files and 10 changed lines, not heavy; docs/review-policy.md), a fix delta after NEEDS_FIXES (the root candidate already had the pass), or files that neither the diff changes nor the request names.
 ---
 
 # Removing comments
@@ -9,7 +9,7 @@ An author defends its own comments, so a context that did not write them decides
 
 ## How it works
 
-1. **Spawn the reviewer.** Dispatch a `keel:comment-reviewer` agent (`comment-reviewer` under the link install; in Codex, a new reviewer context given `agents/comment-reviewer.md` under KEEL_HOME as its brief) with the repository's absolute path and the review base. Do not restate its rules or pre-judge any comment in the brief.
+1. **Spawn the reviewer.** Dispatch a `keel:comment-reviewer` agent (`comment-reviewer` under the link install; in Codex, a new reviewer context given `agents/comment-reviewer.md` under KEEL_HOME as its brief) with the repository's absolute path and the review base, or, for a request that names files, those files' absolute paths. Do not restate its rules or pre-judge any comment in the brief.
 
 2. **Check the list, not the verdicts.** Reject a line only when it cites a file outside the scope, a file:line that holds no comment, a `KEEP` whose tool or notice does not exist, or a `MUST KILL` / `ENCODE` that names a symbol or check that is not there. Rerun the reviewer once with the rejected lines named; a second bad list is reported open in the reading guide. Disagreeing with a `DELETE` is not a ground: the comment goes.
 

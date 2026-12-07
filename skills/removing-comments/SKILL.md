@@ -15,14 +15,14 @@ An author defends its own comments, so a context that did not write them decides
 
 3. **Delete the comments.** Remove every accepted `DELETE` line and nothing else, as its own commit on the branch (`comments: remove <n> comments per the removing-comments pass`). With no way to commit, delete them in the working tree anyway and report that commit as open; never restore a deleted comment to keep it out of another commit. That commit is comment-only, so the K5.7 diff signal exempts it; behavior changes stay out of it. A tool-consumed directive tagged `MUST KILL` (a lint or type-check suppression) changes tool behavior, so it stays out of this commit and goes in step 4.
 
-4. **Fix each `MUST KILL`.** Rename, extract or retype the named symbol so the code says what the comment said, in the scope of the diff; remove a `MUST KILL` directive in the same change, with the tool run that is red without the fix and green with it. That is a logic change: it ships with a test that fails without it (K3) and goes through the formal review with the rest. A reshape outside the diff's files is reported open, not done.
+4. **Fix each `MUST KILL`.** Rename, extract or retype the named symbol so the code says what the comment said, in the scope (the diff's files, or the files the request names); remove a `MUST KILL` directive in the same change, with the tool run that is red without the fix and green with it. That is a logic change: it ships with a test that fails without it (K3) and goes through the formal review with the rest. A reshape outside that scope is reported open, not done.
 
 5. **Offer each `ENCODE`.** Ask the owner through `AskUserQuestion` whether to add the named type, test or lint rule. On yes, add it with its red-then-green test. On no, the comment stays deleted and the constraint goes open in the reading guide's Decisions with the source that backs it.
 
-6. **Report into the reading guide.** Paste the reviewer's summary line and list the reshapes done, the encodings added or declined, and anything open, under Decisions. The review reads it there; a candidate without that line has not had the pass.
+6. **Report into the reading guide.** Paste the reviewer's summary line and list the reshapes done, the encodings added or declined, and anything open, under Decisions. The review reads it there; a candidate without that line has not had the pass. A standalone cleanup request has no reading guide: put the same lines in the reply.
 
 ## Rules
-- [K5.14] Every comment in a file the diff changes goes unless it is a legal notice or a tool-consumed directive; the reviewer's `DELETE` stands unless the line it cites is wrong.
+- [K5.14] Every comment in a file in scope (the diff's files, or the files a request names) goes unless it is a legal notice or a tool-consumed directive; the reviewer's `DELETE` stands unless the line it cites is wrong.
 - [K1] The comment reviewer is a separate context from the author; the author's view that a comment helps is not a ground to keep it.
 - [K3] A `MUST KILL` reshape or an `ENCODE` check is changed logic and ships with a test that fails without it.
 - [K5.7] Comment deletions land as a comment-only commit, apart from reshapes and the requested change.

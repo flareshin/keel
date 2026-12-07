@@ -36,7 +36,7 @@ const SCORE_VERSION = 2
 const SCORE_MAX = 100
 const SCORE_PENALTY = { high: 22, medium: 11, low: 1 }
 const AUTHOR_TEXT_ARGS = ['readingGuide', 'guardrails', 'precheck']
-const KNOWN_ARGS = ['diffs', 'lenses', 'guardrails', 'requirement', 'readingGuide', 'precheck', 'priorFindings', 'runId', 'rootRunId', 'maxFindingsPerLens', 'model', 'effort', 'mechanicalModel', 'auditMode', 'prepared']
+const KNOWN_ARGS = ['diffs', 'lenses', 'guardrails', 'requirement', 'readingGuide', 'precheck', 'priorFindings', 'runId', 'rootRunId', 'maxFindingsPerLens', 'model', 'effort', 'mechanicalModel', 'auditMode', 'prepared', 'precheckFile']
 const AUTHOR_CLAIMS = [
   /\btests? (?:all |now )?(?:pass|passes|passed|passing)\b/i,
   /\b(?:all|is|are|now) green\b/i,
@@ -47,6 +47,8 @@ const AUTHOR_CLAIMS = [
   /\bno (?:bugs|issues|regressions)\b/i,
 ]
 const SHA = /^[0-9a-f]{40}$/
+const SHA256 = /^[0-9a-f]{64}$/
+const PRECHECK_FILE_NOT_READ = 'args.prepared did not read args.precheckFile: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
 const RUN_ID = /^[A-Za-z0-9._-]{8,64}$/
 const DERIVED_RUN_ID = /^rv-\d{8}T\d{6}Z-[0-9a-f]{6}$/
 const SAFE_REF = /^[A-Za-z0-9._\/~^@{}-]+$/
@@ -108,7 +110,13 @@ if (argsProblem) {
   return failed(argsProblem)
 }
 
-const PRECHECK = A.precheck === undefined ? null : parsePrecheck(A.precheck)
+const precheckFile = readPrecheckFile()
+if (precheckFile.problem) {
+  log(`FATAL: ${precheckFile.problem}`)
+  return failed(precheckFile.problem)
+}
+const PRECHECK_TEXT = A.precheck ?? precheckFile.digest
+const PRECHECK = PRECHECK_TEXT === undefined ? null : parsePrecheck(PRECHECK_TEXT)
 
 phase('Prepare')
 const prepared = await prepareReview()
@@ -180,7 +188,38 @@ function findArgsProblem() {
   if (deltaCount > 0 && deltaCount < DIFFS.length) return 'one run is either a root review or a delta review: give since on every diff or on none'
   if (PRIOR_FINDINGS !== undefined && (deltaCount === 0 || !isFindingList(PRIOR_FINDINGS))) return 'priorFindings is a non-empty list of finding texts, given only with since diffs'
   if (A.precheck !== undefined && DIFFS.length !== 1) return 'args.precheck binds one repo: give it with exactly one diff'
+  const precheckFileProblem = findPrecheckFileArgProblem()
+  if (precheckFileProblem) return precheckFileProblem
   return findAuthorClaimProblem() || findRunIdProblem(deltaCount > 0)
+}
+
+function findPrecheckFileArgProblem() {
+  if (A.precheckFile === undefined) return null
+  if (A.precheck !== undefined) return 'give args.precheck or args.precheckFile, not both'
+  if (!isPastableAbsolutePath(A.precheckFile)) return 'args.precheckFile is an absolute path without quotes'
+  if (A.prepared === undefined) return 'args.precheckFile needs args.prepared: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
+  return DIFFS.length !== 1 ? 'args.precheckFile binds one repo: give it with exactly one diff' : null
+}
+
+function readPrecheckFile() {
+  if (A.precheckFile === undefined) return {}
+  const file = readPreparedPrecheckFile()
+  if (!isPrecheckFileShaped(file) || file.source !== A.precheckFile) return { problem: PRECHECK_FILE_NOT_READ }
+  if (file.claim !== null) return { problem: `args.precheckFile claims "${file.claim}"; a reviewer brief states the request, never that the work is correct` }
+  return file
+}
+
+function readPreparedPrecheckFile() {
+  try {
+    return JSON.parse(A.prepared.diff_outputs[0]).precheck_file
+  } catch (e) {
+    return null
+  }
+}
+
+function isPrecheckFileShaped(f) {
+  if (!f || typeof f.source !== 'string' || !isPastableAbsolutePath(f.path) || !SHA256.test(f.sha256)) return false
+  return typeof f.digest === 'string' && (f.claim === null || typeof f.claim === 'string')
 }
 
 function findAuthorClaimProblem() {
@@ -296,7 +335,7 @@ function isPrecheckBindable() {
 }
 
 function isPrecheckRequirable() {
-  return A.precheck === undefined && DIFFS.length === 1 && !DIFFS[0].since
+  return PRECHECK_TEXT === undefined && DIFFS.length === 1 && !DIFFS[0].since
 }
 
 function findMissingPrecheck(target) {
@@ -308,11 +347,11 @@ function findMissingPrecheck(target) {
 
 function findUndisposedSurvivors(precheck, target) {
   if (DIFFS[0].since) return null
-  if (A.precheck === undefined && target.survivors_precheck !== undefined) return 'args.prepared decided the survivors from a precheck, but args.precheck is missing: pass the same precheck text as args.precheck'
+  if (PRECHECK_TEXT === undefined && target.survivors_precheck !== undefined) return 'args.prepared decided the survivors from a precheck, but args.precheck is missing: pass the same precheck text as args.precheck'
   if (precheck?.status !== 'bound') return null
   const survivors = target.precheck_survivors
   if (!isSurvivorsShaped(survivors)) return 'a root review with a precheck needs args.prepared: run keel review prepare with this request, precheck included, and pass its output as args.prepared, so that it decides which survivors are undisposed'
-  if (target.survivors_precheck !== A.precheck) return 'args.prepared decided the survivors from a different precheck than args.precheck: run keel review prepare with this request, this precheck included, and pass its output as args.prepared'
+  if (A.precheck !== undefined && target.survivors_precheck !== A.precheck) return 'args.prepared decided the survivors from a different precheck than args.precheck: run keel review prepare with this request, this precheck included, and pass its output as args.prepared'
   const { open, refused_dispositions: refused } = survivors
   if (open.length === 0 && refused.length === 0) return null
   return [
@@ -517,11 +556,13 @@ function describeNoTestRange(target) {
 
 function buildPrecheckBlock(precheck) {
   if (precheck.status === 'stale') return `Stale precheck (${precheck.reason}): the author's precheck census was dropped and is not part of this review.`
-  return `Author's precheck census (claims to check against the code, not evidence):\n${A.precheck}${openSurvivorsInstruction(precheck)}${dispositionsInstruction()}`
+  const census = A.precheck ?? `read it whole with cat '${precheckFile.path}' (sha256 ${precheckFile.sha256}); it is not quoted here.`
+  const separator = A.precheck === undefined ? ' ' : '\n'
+  return `Author's precheck census (claims to check against the code, not evidence):${separator}${census}${openSurvivorsInstruction(precheck)}${dispositionsInstruction()}`
 }
 
 function dispositionsInstruction() {
-  return DISPOSITION_LINE.test(A.precheck) ? '\nEach "disposed:" line is the author\'s claim that no test needs to kill that mutant, not evidence: the tests and contract lenses check each claim against the code.' : ''
+  return DISPOSITION_LINE.test(PRECHECK_TEXT) ? '\nEach "disposed:" line is the author\'s claim that no test needs to kill that mutant, not evidence: the tests and contract lenses check each claim against the code.' : ''
 }
 
 function openSurvivorsInstruction({ survivors, rerunNotRun }) {

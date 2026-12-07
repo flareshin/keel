@@ -1,4 +1,6 @@
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { InvalidUtf8Error, readUtf8 } from '../../measure/lib/measurekit/files.ts';
 import { parseJsonKeepingIntegers } from '../../measure/lib/measurekit/json.ts';
 import { countNeedsFixesLinks } from './chain.ts';
@@ -12,19 +14,35 @@ import { isJsonRecord } from './writers.ts';
 import type { JsonObject } from './writers.ts';
 
 const TARGET_KEYS = new Set(['repo', 'base', 'head', 'since']);
+const DIGEST_LINE = /^(?:blobs\s|rerun: survivors\b)/;
+const DISPOSITION_START = 'disposed: ';
+const UNREADABLE_FILE_CODES = new Set<unknown>(['ENOENT', 'EACCES', 'EISDIR', 'ENOTDIR']);
+export const AUTHOR_CLAIMS = [
+  /\btests? (?:all |now )?(?:pass|passes|passed|passing)\b/i,
+  /\b(?:all|is|are|now) green\b/i,
+  /\bLGTM\b/i,
+  /\b(?:I|we) (?:fixed|changed|verified|tested|checked|confirmed)\b/i,
+  /\bworks (?:correctly|as expected|fine)\b/i,
+  /\bconfirm(?:s|ed)?\b[^.\n]{0,40}\bcorrect\b/i,
+  /\bno (?:bugs|issues|regressions)\b/i,
+];
+
+type PrecheckInput = { text: string; file: JsonObject | null };
 
 export function review(request: JsonObject): JsonObject {
   const diffs = request['diffs'];
   if (!Array.isArray(diffs) || diffs.length === 0) throw new writers.Usage('review prepare needs a nonempty diffs list');
-  const precheck = typeof request['precheck'] === 'string' ? request['precheck'] : null;
+  const input = readPrecheckInput(request);
+  const precheck = input?.text ?? null;
   const precheckTree = precheck === null ? null : precheckTreeOf(precheck);
   const reviewTargets = diffs.map(prepareTarget);
   if (request['priorFindings'] !== undefined) refuseFixDeltaAfterPass(request['rootRunId'], diffs, reviewTargets);
-  const prepared = reviewTargets.map((target) => precheckTree ? withPrecheckBinding(target, precheckTree) : target);
+  const bound = reviewTargets.map((target) => precheckTree ? withPrecheckBinding(target, precheckTree) : target);
+  const prepared = input?.file ? bound.map((target) => ({ ...target, precheck_file: input.file })) : bound;
   const isOneRepoRoot = prepared.length === 1 && !diffs[0]['since'];
-  const requirable = request['precheck'] === undefined && isOneRepoRoot;
+  const requirable = input === null && isOneRepoRoot;
   const decidable = precheck !== null && isOneRepoRoot;
-  const targets = requirable ? prepared.map(withPrecheckRequirement) : decidable ? prepared.map((target) => withUndisposedSurvivors(target, precheck)) : prepared;
+  const targets = requirable ? prepared.map(withPrecheckRequirement) : decidable ? prepared.map((target) => withUndisposedSurvivors(target, precheck, input?.file === null)) : prepared;
   const lensesPath = join(env.dataDir(), 'workflows/review-lenses.json');
   const lenses: JsonObject = 'lenses' in request ? {} : parseJsonKeepingIntegers(readUtf8(lensesPath)) as JsonObject;
   return {
@@ -51,10 +69,49 @@ function withPrecheckBinding(target: JsonObject, precheckTree: string): JsonObje
   return { ...target, precheck_binding: bindPrecheck(target['repo_root'], target['review_base'], end, precheckTree) };
 }
 
-function withUndisposedSurvivors(target: JsonObject, precheck: string): JsonObject {
+function withUndisposedSurvivors(target: JsonObject, precheck: string, isInline: boolean): JsonObject {
   const binding = target['precheck_binding'];
   if (!binding) return target;
-  return { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) }, survivors_precheck: precheck };
+  const survivors = { ...target, precheck_survivors: { ...undisposedSurvivors(precheck, binding.end_tree) } };
+  return isInline ? { ...survivors, survivors_precheck: precheck } : survivors;
+}
+
+function readPrecheckInput(request: JsonObject): PrecheckInput | null {
+  const inline = request['precheck'];
+  const path = request['precheckFile'];
+  if (inline !== undefined && path !== undefined) throw new writers.Usage('give precheck or precheckFile, not both');
+  if (path === undefined) return typeof inline === 'string' ? { text: inline, file: null } : null;
+  if (typeof path !== 'string' || !isAbsolute(path)) throw new writers.Usage('precheckFile must be an absolute path');
+  const text = readPrecheckFile(path);
+  return { text, file: { source: path, ...pinPrecheck(text), digest: digestOf(text), claim: findAuthorClaim(text) } };
+}
+
+function readPrecheckFile(path: string): string {
+  try {
+    return readUtf8(path);
+  } catch (error) {
+    if (error instanceof InvalidUtf8Error || UNREADABLE_FILE_CODES.has((error as { code?: unknown }).code)) throw new writers.Usage(`precheckFile cannot be read: ${path}`);
+    throw error;
+  }
+}
+
+function pinPrecheck(text: string): { path: string; sha256: string } {
+  const sha256 = createHash('sha256').update(text).digest('hex');
+  const directory = join(env.stateDir(), 'precheck');
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, `${sha256}.txt`);
+  writeFileSync(path, text, 'utf8');
+  return { path, sha256 };
+}
+
+function digestOf(text: string): string {
+  const lines = text.split('\n');
+  const firstDisposition = lines.findIndex((line) => line.startsWith(DISPOSITION_START));
+  return lines.filter((line, index) => index === 0 || index === firstDisposition || DIGEST_LINE.test(line)).join('\n');
+}
+
+function findAuthorClaim(text: string): string | null {
+  return AUTHOR_CLAIMS.map((pattern) => text.match(pattern)?.[0]).find((claim) => claim !== undefined) ?? null;
 }
 
 function withPrecheckRequirement(target: JsonObject): JsonObject {

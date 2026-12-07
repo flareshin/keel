@@ -1273,10 +1273,74 @@ test('lensReview_acceptsThePrecheckOutputFormat_withoutTrippingTheAuthorClaimChe
   }
 })
 
+const PRECHECK_FILE = '/work/precheck.txt'
+const PINNED_SHA = 'f'.repeat(64)
+const PINNED_PRECHECK = `/data/state/keel/precheck/${PINNED_SHA}.txt`
+const PRECHECK_FILE_NOT_READ = 'args.prepared did not read args.precheckFile: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
+
+function withPrecheckFile(prepared, { digest = precheckText(), source = PRECHECK_FILE, claim = null } = {}) {
+  const stamp = (line) => JSON.stringify({ ...JSON.parse(line), precheck_file: { source, path: PINNED_PRECHECK, sha256: PINNED_SHA, digest, claim } })
+  return { ...prepared, diff_outputs: prepared.diff_outputs.map(stamp) }
+}
+
+async function runWithPrecheckFile(prepared) {
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheckFile: PRECHECK_FILE, prepared })
+  return { rt, result, target: rt.record.workflows[0]?.args.target }
+}
+
+test('lensReview_bindsAPrecheckFileFromItsDigest_andHandsTheLensesThePinnedCopyToRead', async () => {
+  const { result, target } = await runWithPrecheckFile(withPrecheckFile(boundPrepared(binding())))
+  assert.equal(result.verdict, 'PASS', result.error)
+  assert.deepEqual(result.precheck, { status: 'bound', tree: PRECHECK_TREE, reason: null, survivors: 'as-listed', rerunNotRun: 0 })
+  assert.ok(target.endsWith(`\nAuthor's precheck census (claims to check against the code, not evidence): read it whole with cat '${PINNED_PRECHECK}' (sha256 ${PINNED_SHA}); it is not quoted here.`), target)
+  assert.doesNotMatch(target, /cart\.ts:7/)
+})
+
+test('lensReview_dropsAPrecheckFileAsStale_whenItsDigestNamesAnotherBlob', async () => {
+  const { result, target } = await runWithPrecheckFile(withPrecheckFile(boundPrepared(binding({ blobs: { 'src/cart.ts': OTHER_BLOB } }))))
+  assert.equal(result.precheck.status, 'stale')
+  assert.equal(result.precheck.reason, 'src/cart.ts changed after the precheck')
+  assert.doesNotMatch(target, /Author's precheck census/)
+})
+
+test('lensReview_handsTheDispositionsOfAPrecheckFileToTheLensesAsAuthorClaims', async () => {
+  const digest = precheckText({ tail: '\ndisposed: cart.ts:7  boundary  < → <= · equivalent · i reaches length only after the loop' })
+  const { target } = await runWithPrecheckFile(withPrecheckFile(boundPrepared(binding()), { digest }))
+  assert.ok(target.endsWith('it is not quoted here.\nEach "disposed:" line is the author\'s claim that no test needs to kill that mutant, not evidence: the tests and contract lenses check each claim against the code.'), target)
+})
+
+test('lensReview_refusesAPrecheckFile_whoseSurvivorsAreUndisposed', async () => {
+  const { rt, result } = await runWithPrecheckFile(withPrecheckFile(boundPrepared(binding(), { open: [OPEN_SURVIVOR], refused_dispositions: [] })))
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, `${SURVIVOR_REFUSAL}\n1 survived or no-test-reaches mutants are undisposed:\n  ${OPEN_SURVIVOR}`)
+  assert.deepEqual(labels(rt), [])
+})
+
+test('lensReview_refusesAPrecheckFile_thatPrepareReadFromAnotherPathOrDidNotRead', async () => {
+  for (const prepared of [withPrecheckFile(boundPrepared(binding()), { source: '/work/other.txt' }), boundPrepared(binding())]) {
+    const { rt, result } = await runWithPrecheckFile(prepared)
+    assert.equal(result.verdict, 'ERROR')
+    assert.equal(result.error, PRECHECK_FILE_NOT_READ)
+    assert.equal(rt.record.agents.length, 0)
+  }
+})
+
+test('lensReview_refusesAPrecheckFile_inWhichPrepareFoundAnAuthorClaim', async () => {
+  const { rt, result } = await runWithPrecheckFile(withPrecheckFile(boundPrepared(binding()), { claim: 'tests pass' }))
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'args.precheckFile claims "tests pass"; a reviewer brief states the request, never that the work is correct')
+  assert.equal(rt.record.agents.length, 0)
+})
+
 const INVALID_PRECHECK_ARGS = [
   ['a non-text precheck', { diffs: [ROOT_DIFF], precheck: { tree: PRECHECK_TREE } }, /args\.precheck is text/],
   ['a claim in an unobservable reason', { diffs: [ROOT_DIFF], precheck: precheckText({ tail: '\nunobservable: cart.ts:9 the tests pass either way' }) }, /args\.precheck claims "tests pass"/],
   ['a precheck over two repos', { diffs: [ROOT_DIFF, { repo: '/work/lib', base: 'main' }], precheck: precheckText() }, /args\.precheck binds one repo/],
+  ['both a precheck and a precheck file', { diffs: [ROOT_DIFF], precheck: precheckText(), precheckFile: PRECHECK_FILE, prepared: boundPrepared(binding()) }, /give args\.precheck or args\.precheckFile, not both/],
+  ['a relative precheck file', { diffs: [ROOT_DIFF], precheckFile: 'precheck.txt', prepared: boundPrepared(binding()) }, /args\.precheckFile is an absolute path without quotes/],
+  ['a precheck file without prepared', { diffs: [ROOT_DIFF], precheckFile: PRECHECK_FILE }, /args\.precheckFile needs args\.prepared/],
+  ['a precheck file over two repos', { diffs: [ROOT_DIFF, { repo: '/work/lib', base: 'main' }], precheckFile: PRECHECK_FILE, prepared: boundPrepared(binding()) }, /args\.precheckFile binds one repo/],
 ]
 
 for (const [name, scriptArgs, expected] of INVALID_PRECHECK_ARGS) {

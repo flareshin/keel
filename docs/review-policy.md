@@ -57,7 +57,9 @@ the reading guide. Skip it for smoke-only, docs-only and test-only diffs. After 
 NEEDS_FIXES with tests findings, run it again before the delta review. Kill each
 survived and no-test-reaches mutant with a test or dispose of it in one line, and
 fix or note each consumer outside the diff. Pass the output verbatim as the
-lens-review `precheck` argument. lens-review refuses a single-repo root review
+lens-review `precheck` argument, or, when it is too large to pass inline, write it
+to a file and give that file's absolute path as `precheckFile` to both
+`keel review prepare` and lens-review instead (never both arguments). lens-review refuses a single-repo root review
 without it when the diff changes three or more non-test TS/JS sources in a repo
 with tests `keel precheck run` can run (`keel precheck required` decides).
 

@@ -1,8 +1,15 @@
+import { createHash } from 'node:crypto';
+import { stringifySorted } from '../../measure/lib/measurekit/json.ts';
 import type { ReviewEvidence } from './store.ts';
 
 export const NEEDS_FIXES = 'NEEDS_FIXES';
 
 export type ReviewedPath = [blob: string | null, mode: string];
+
+export interface LinkDigest {
+  evidence_id: string;
+  digest: string;
+}
 
 export interface Chain {
   rootRunId: string;
@@ -27,6 +34,12 @@ export function buildChains(reviews: ReviewEvidence[]): Chain[] {
     }
   }
   return chains.sort((left, right) => newestFirst(left.head, right.head));
+}
+
+export function chainDigests(chain: Chain): LinkDigest[] {
+  return chain.links.map((link) => ({
+    evidence_id: link.evidence_id, digest: createHash('sha256').update(stringifySorted(link)).digest('hex'),
+  }));
 }
 
 export function newestChainPerRoot(newestFirstChains: Chain[]): Chain[] {

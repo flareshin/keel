@@ -15,8 +15,7 @@ import { KEEL_HOME, LOGIC_WITH_TEST, Sandbox } from './helpers.ts';
 import type { Repo, Run } from './helpers.ts';
 import { canonicalText, readFixture } from './outcomes.ts';
 import { frozenClockEnv } from '../frozen-clock.ts';
-import { useTestApproverKey } from '../approver-preload.ts';
-import { recordedApproverEnv, sealRecordedApprovals } from '../recorded-approvals.ts';
+import { bindRecordedApprovals } from '../recorded-approvals.ts';
 
 const FIXED_COMMIT_DATE = '2026-01-01T00:00:00Z';
 const PYTHON_STORE_RECORDED_AT = '2026-10-23T06:57:00Z';
@@ -117,7 +116,6 @@ function judgedAsRecorded(sandbox: Sandbox, repo: Repo, label: string, needsAppr
   const base = repo.git('merge-base', 'origin/main', 'HEAD');
   const comparable = chainOrderDependent ? withoutChainChoice : withoutEvidenceIds;
   const recorded = readFixture<{ judge: Record<string, string> }>('cross-impl.json', sandbox.root).judge[label]!;
-  useTestApproverKey(sandbox.approverKey);
   const typescript = judge(sandbox.data, sandbox, repo, repo.head(), base, needsApproval);
   assert.equal(comparable(typescript), comparable(recorded), label);
   assert.equal(JSON.parse(typescript).ok, expected.ok, `${label}: ${typescript}`);
@@ -283,13 +281,12 @@ function inspectEvidence(sandbox: Sandbox, repo: Repo, mixed: Pipeline): Evidenc
   return { judged, cli };
 }
 
-function withoutSeal(text: string): string {
+function withoutChainDigests(text: string): string {
   const evidence = JSON.parse(text);
-  if (evidence?.kind !== 'approval' && evidence?.kind !== 'promote') return text;
-  const { signature, chains, ...unsealed } = evidence;
-  assert.equal(typeof signature, 'string', text);
-  if (evidence.kind === 'approval') assert.equal(typeof chains, 'object', text);
-  return stringifySorted(unsealed) + '\n';
+  if (evidence?.kind !== 'approval') return text;
+  const { chains, ...unbound } = evidence;
+  assert.equal(typeof chains, 'object', text);
+  return stringifySorted(unbound) + '\n';
 }
 
 describe('cross-implementation evidence compatibility', () => {
@@ -297,7 +294,7 @@ describe('cross-implementation evidence compatibility', () => {
     const { sandbox, repo } = prepare(t);
     const recorded = readFixture<{ pipeline: WrittenEvidence }>('cross-impl.json', sandbox.root).pipeline;
     const written = writtenByTypescript(sandbox, repo);
-    const canonical = (files: Array<[string, string]>) => files.map(([path, text]): [string, string] => [path, canonicalText(withoutSeal(text))]);
+    const canonical = (files: Array<[string, string]>) => files.map(([path, text]): [string, string] => [path, canonicalText(withoutChainDigests(text))]);
 
     assert.deepEqual(written.outputs.map(canonicalText), recorded.outputs);
     for (const [subdirectory, minimum] of [['state', 6], ['logs', 2]] as const) {
@@ -312,10 +309,9 @@ describe('cross-implementation evidence compatibility', () => {
     const recorded = readFixture<{ pythonWrittenStore: PythonWrittenEvidence }>('cross-impl.json', sandbox.root).pythonWrittenStore;
     rmSync(sandbox.root, { recursive: true, force: true });
     materialize(recorded.store, recorded.snapshot, sandbox.root);
-    sealRecordedApprovals(sandbox.root);
-    Object.assign(sandbox.env, recordedApproverEnv());
+    bindRecordedApprovals(sandbox.root);
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse(PYTHON_STORE_RECORDED_AT) });
-    Object.assign(sandbox.env, frozenClockEnv(PYTHON_STORE_RECORDED_AT, sandbox.env['NODE_OPTIONS']));
+    Object.assign(sandbox.env, frozenClockEnv(PYTHON_STORE_RECORDED_AT));
 
     const files = filesUnder(join(mixed.dataDir, 'state', 'keel', 'evidence')).filter((path) => path.endsWith('.json'));
     assert.ok(files.length >= 6);

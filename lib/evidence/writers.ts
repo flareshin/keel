@@ -1,9 +1,8 @@
 import { join } from 'node:path';
 import { InvalidUtf8Error, expandHome, isFile, isSystemError, readUtf8, resolveLinks, splitLines } from '../../measure/lib/measurekit/files.ts';
 import { compareCodePoints, isJsonObject, parseJsonKeepingIntegers } from '../../measure/lib/measurekit/json.ts';
-import * as approver from './approver.ts';
-import { buildChains } from './chain.ts';
-import type { Chain } from './chain.ts';
+import { buildChains, chainDigests } from './chain.ts';
+import type { Chain, LinkDigest } from './chain.ts';
 import * as codexReview from './codex_review.ts';
 import * as env from './env.ts';
 import { carriesFindings, logBlockingFindings } from './findings.ts';
@@ -148,30 +147,19 @@ export function writeApproval(rootRunId: string, kind: string): JsonObject {
     if (commit && gitcmd.treeOfCommit(head.repo_root, commit) === head.reviewed_tree) commits[key] = commit;
   }
   const body = { root_run_id: rootRunId, heads: pinned, source: APPROVAL_SOURCE, session_id: null, commits };
-  const evidence = kind === APPROVAL_KIND
-    ? store.persist(sealed(store.compose(kind, { ...body, chains: chainDigestsByRepo(chains) })))
-    : store.write(kind, body);
+  const evidence = store.write(kind, kind === APPROVAL_KIND ? { ...body, chains: chainDigestsByRepo(chains) } : body);
   return { evidence_id: evidence.evidence_id, kind, root_run_id: rootRunId, heads: pinned };
 }
 
-function chainDigestsByRepo(chains: Map<string, Chain>): Record<string, approver.LinkDigest[]> {
-  return Object.fromEntries([...chains].map(([key, chain]) => [key, approver.chainDigests(chain)]));
-}
-
-function sealed(evidence: store.Evidence): store.Evidence {
-  try {
-    return approver.seal(evidence);
-  } catch (error) {
-    if (error instanceof approver.SigningFailed) throw new Refused(error.message);
-    throw error;
-  }
+function chainDigestsByRepo(chains: Map<string, Chain>): Record<string, LinkDigest[]> {
+  return Object.fromEntries([...chains].map(([key, chain]) => [key, chainDigests(chain)]));
 }
 
 export function writePromoteApproval(repoKey: string, head: string): JsonObject {
   const key = REPO_KEY_RE.test(repoKey) ? registry.normalizeRepoKey(repoKey) : null;
   if (!key) throw new Usage('repo must be <owner>/<repo>');
   if (!env.isSha(head)) throw new Usage('the promoted sha must be 40 lowercase hex characters');
-  const evidence = store.persist(sealed(store.compose('promote', { repo: key, head, source: APPROVAL_SOURCE, session_id: null })), key);
+  const evidence = store.write('promote', { repo: key, head, source: APPROVAL_SOURCE, session_id: null }, key);
   return { evidence_id: evidence.evidence_id, kind: 'promote', repo: key, head };
 }
 

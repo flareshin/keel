@@ -6,7 +6,7 @@ const HOOK_ENVIRONMENT_NAME = "NODE_OPTIONS|PATH|KEEL_[A-Z0-9_]*|DYLD_[A-Z0-9_]*
 const NAME_RE = new RegExp(`^(?:${HOOK_ENVIRONMENT_NAME})$`, "u");
 const NAME_IN_TEXT_RE = new RegExp(`(?<![A-Za-z0-9_$])(?<!\\$\\{)(${HOOK_ENVIRONMENT_NAME})(?![A-Za-z0-9_])`, "gu");
 
-export const HOOK_ENVIRONMENT_EFFECT = "which every hook process of a later session inherits, so it can swap keel's checks or the approval key they verify with";
+export const HOOK_ENVIRONMENT_EFFECT = "which every hook process of a later session inherits, so it can swap keel's checks and the approvals they decide";
 
 export function isHookEnvironmentName(name: string): boolean {
   return NAME_RE.test(name);

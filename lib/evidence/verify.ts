@@ -1,6 +1,5 @@
 import { compareCodePoints, isJsonObject, stringifySorted } from '../../measure/lib/measurekit/json.ts';
-import * as approver from './approver.ts';
-import { buildChains } from './chain.ts';
+import { buildChains, chainDigests } from './chain.ts';
 import type { Chain } from './chain.ts';
 import * as codexReview from './codex_review.ts';
 import * as commentCleanup from './comment_cleanup.ts';
@@ -172,10 +171,9 @@ export function boundEvidence(kind: string, rootRunId: string, repoKey: string, 
 }
 
 export function boundApproval(chain: Chain, repoKey: string): Evidence | null {
-  const digests = stringifySorted(approver.chainDigests(chain));
+  const digests = stringifySorted(chainDigests(chain));
   return store.load(writers.APPROVAL_KIND).reverse().find((evidence) =>
-    evidence['root_run_id'] === chain.rootRunId && isJsonObject(evidence['chains']) && stringifySorted(evidence['chains'][repoKey]) === digests
-    && approver.isSealed(evidence)) ?? null;
+    evidence['root_run_id'] === chain.rootRunId && isJsonObject(evidence['chains']) && stringifySorted(evidence['chains'][repoKey]) === digests) ?? null;
 }
 
 function resolveReviews(outgoing: Outgoing, entries: PathEntry[]): [Chain | null, string[], Reason[]] {
@@ -441,15 +439,15 @@ function promoteReasons(outgoing: Outgoing, uncovered: boolean): Reason[] {
         + `--repo ${outgoing.repoRoot} --base ${outgoing.mergeBase} --head ${outgoing.head}\` lists them`,
     });
   }
-  if (!hasSealedPromote(outgoing) && !registry.mergesWithoutApproval(outgoing.row)) {
+  if (!hasPromoteApproval(outgoing) && !registry.mergesWithoutApproval(outgoing.row)) {
     reasons.push({ ruleId: K1, text: `no promote approval for ${outgoing.head}: run \`keel approve --promote ${outgoing.repoKey} ${outgoing.head}\`` });
   }
   return reasons;
 }
 
-export function hasSealedPromote(outgoing: Outgoing): boolean {
+export function hasPromoteApproval(outgoing: Outgoing): boolean {
   return store.load('promote', outgoing.repoKey)
-    .some((evidence) => evidence['repo'] === outgoing.repoKey && evidence['head'] === outgoing.head && approver.isSealed(evidence));
+    .some((evidence) => evidence['repo'] === outgoing.repoKey && evidence['head'] === outgoing.head);
 }
 
 function testReasons(outgoing: Outgoing, entries: PathEntry[], risk: Risk, tests: Evidence | null): Reason[] {

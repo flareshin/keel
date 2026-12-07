@@ -38,7 +38,7 @@ export function landingWithoutApproval(outgoing: OutgoingToTarget, decision: Dec
   if (!outgoing.promote && !outgoing.needsApproval) return null;
   const landed = buildChains(store.loadReviews(outgoing.repoKey)).filter((chain) => decision.rootRunIds.includes(chain.rootRunId));
   const unapproved = outgoing.promote
-    ? (verify.hasSealedPromote(outgoing) ? [] : landed)
+    ? (verify.hasPromoteApproval(outgoing) ? [] : landed)
     : landed.filter((chain) => verify.boundApproval(chain, outgoing.repoKey) === null);
   if (unapproved.length === 0) return null;
   return {

@@ -186,6 +186,19 @@ describe('PrepareTest', () => {
     });
   }
 
+  test('prepareCli_refusesAPrecheckFile_thatItHasNoPermissionToRead', { skip: process.getuid?.() === 0 }, (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('lib/a.ts', 'export const a = 1\n');
+    const locked = join(box.root, 'locked.txt');
+    writeFileSync(locked, 'precheck tree x\n');
+    chmodSync(locked, 0o000);
+
+    const refused = box.keel(['review', 'prepare'], { stdin: JSON.stringify({ diffs: [{ repo: repo.path, base }], lenses: [], precheckFile: locked }) });
+
+    assert.equal(refused.rc, 2, refused.stdout);
+    assert.ok(refused.stderr.includes(`precheckFile cannot be read: ${locked}`), refused.stderr);
+  });
+
   test('prepareCli_refusesAPrecheckFile_thatIsNotUtf8OrIsADirectory', (t) => {
     const { box, repo, base } = setUp(t);
     repo.write('lib/a.ts', 'export const a = 1\n');

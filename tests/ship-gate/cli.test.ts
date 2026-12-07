@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -882,6 +882,26 @@ describe('SmokeShowGcTest', () => {
     assert.equal(sandbox.evidenceFiles('tests').length, 1);
     assert.deepEqual(sandbox.evidenceFiles('approval'), []);
   });
+});
+
+test('gc_deletesPrecheckPinsUntouchedForTheEvidenceLifetime_andKeepsNewerOnes', (t) => {
+  const sandbox = new Sandbox(t);
+  const pins = join(sandbox.data, 'state', 'keel', 'precheck');
+  mkdirSync(pins, { recursive: true });
+  const stale = join(pins, `${'a'.repeat(64)}.txt`);
+  const fresh = join(pins, `${'b'.repeat(64)}.txt`);
+  writeFileSync(stale, 'precheck tree x\n');
+  writeFileSync(fresh, 'precheck tree y\n');
+  const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  const thirteenDaysAgo = new Date(Date.now() - 13 * 24 * 60 * 60 * 1000);
+  utimesSync(stale, fifteenDaysAgo, fifteenDaysAgo);
+  utimesSync(fresh, thirteenDaysAgo, thirteenDaysAgo);
+
+  const run = sandbox.keel(['evidence', 'gc']);
+
+  assert.equal(run.rc, 0, run.stderr);
+  assert.equal(run.json.deleted, 1);
+  assert.deepEqual(readdirSync(pins), [`${'b'.repeat(64)}.txt`]);
 });
 
 describe('KeelEntryPointTest', () => {

@@ -96,7 +96,7 @@ function readPrecheckFile(path: string): string {
 
 function pinPrecheck(text: string): { path: string; sha256: string } {
   const sha256 = createHash('sha256').update(text).digest('hex');
-  const directory = join(env.stateDir(), 'precheck');
+  const directory = env.precheckPinDir();
   mkdirSync(directory, { recursive: true });
   const path = join(directory, `${sha256}.txt`);
   writeFileSync(path, text, 'utf8');

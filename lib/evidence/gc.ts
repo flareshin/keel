@@ -1,4 +1,5 @@
-import { unlinkSync } from 'node:fs';
+import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { compareCodePoints } from '../../measure/lib/measurekit/json.ts';
 import * as env from './env.ts';
 import { printErrorLine } from './stdio.ts';
@@ -12,7 +13,16 @@ export function collect(): number {
     for (const key of store.repoKeys(kind)) targets.push([kind, key]);
   }
   for (const kind of store.GLOBAL_KINDS) targets.push([kind, null]);
-  return targets.reduce((total, [kind, repoKey]) => total + sweep(kind, repoKey, now), 0);
+  const evidenceDeleted = targets.reduce((total, [kind, repoKey]) => total + sweep(kind, repoKey, now), 0);
+  return evidenceDeleted + sweepPrecheckPins(env.utcNow().getTime() - env.EVIDENCE_TTL_MS);
+}
+
+function sweepPrecheckPins(oldestKeptMs: number): number {
+  const directory = env.precheckPinDir();
+  if (!existsSync(directory)) return 0;
+  const stale = readdirSync(directory).map((name) => join(directory, name)).filter((path) => statSync(path).mtimeMs < oldestKeptMs);
+  stale.forEach((path) => unlinkSync(path));
+  return stale.length;
 }
 
 function sweep(kind: string, repoKey: string | null, now: string): number {

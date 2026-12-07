@@ -32,6 +32,10 @@ export function stateDir(): string {
   return join(dataDir(), 'state', 'keel');
 }
 
+export function precheckPinDir(): string {
+  return join(stateDir(), 'precheck');
+}
+
 export function logsDir(): string {
   return join(dataDir(), 'logs');
 }

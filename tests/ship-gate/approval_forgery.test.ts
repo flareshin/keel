@@ -4,7 +4,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
-import { KEEL_HOME, LOGIC_WITH_TEST, Sandbox, readJson } from './helpers.ts';
+import { KEEL_HOME, LOGIC_WITH_TEST, Sandbox, expireEvidence, readJson } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
 const ROOT = 'rv-root-0001';
@@ -76,6 +76,14 @@ describe('ApprovalForgeryTest', () => {
     const { chains, ...unbound } = readJson(path);
     assert.equal(typeof chains, 'object');
     writeFileSync(path, JSON.stringify(unbound) + '\n');
+    assertRefused(feature);
+  });
+
+  test('approval_isRefused_whenItHasExpired', (t) => {
+    const feature = unapprovedFeature(t);
+    feature.sandbox.approve(ROOT);
+    assertAccepted(feature);
+    expireEvidence(feature.sandbox.evidenceFiles('approval').at(-1)!);
     assertRefused(feature);
   });
 

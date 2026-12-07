@@ -202,8 +202,9 @@ function findPrecheckFileArgProblem() {
 }
 
 function readPrecheckFile() {
-  if (A.precheckFile === undefined) return {}
   const file = readPreparedPrecheckFile()
+  if (A.precheckFile === undefined && file == null) return {}
+  if (A.precheckFile === undefined) return { problem: `args.prepared read the precheck file ${file.source}, but args.precheckFile is missing: pass the same path as args.precheckFile` }
   if (!isPrecheckFileShaped(file) || file.source !== A.precheckFile) return { problem: PRECHECK_FILE_NOT_READ }
   if (file.claim !== null) return { problem: `args.precheckFile claims "${file.claim}"; a reviewer brief states the request, never that the work is correct` }
   return file

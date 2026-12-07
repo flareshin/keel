@@ -1333,6 +1333,17 @@ test('lensReview_refusesAPrecheckFile_inWhichPrepareFoundAnAuthorClaim', async (
   assert.equal(rt.record.agents.length, 0)
 })
 
+test('lensReview_refusesAPreparedThatReadAPrecheckFile_whenArgsGiveNoPrecheckFile', async () => {
+  const prepared = withPrecheckFile(boundPrepared(binding()))
+  for (const extra of [{}, { precheck: precheckText() }]) {
+    const rt = createRuntime({ respond: responder() })
+    const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, prepared, ...extra })
+    assert.equal(result.verdict, 'ERROR')
+    assert.equal(result.error, `args.prepared read the precheck file ${PRECHECK_FILE}, but args.precheckFile is missing: pass the same path as args.precheckFile`)
+    assert.equal(rt.record.agents.length, 0)
+  }
+})
+
 const INVALID_PRECHECK_ARGS = [
   ['a non-text precheck', { diffs: [ROOT_DIFF], precheck: { tree: PRECHECK_TREE } }, /args\.precheck is text/],
   ['a claim in an unobservable reason', { diffs: [ROOT_DIFF], precheck: precheckText({ tail: '\nunobservable: cart.ts:9 the tests pass either way' }) }, /args\.precheck claims "tests pass"/],

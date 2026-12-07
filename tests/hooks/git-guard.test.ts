@@ -464,7 +464,13 @@ describe("HookSkipTest", () => {
   });
 
   it("bash_passes_whenASettingsWriteOnlyReadsPath", () => {
-    assertPassed(guard(`echo "$PATH" > /dev/null; echo '{"model": "opus"}' > ${writeSettings()}`));
+    assertPassed(guard(`echo "$PATH" "\${PATH}" > /dev/null; echo '{"model": "opus"}' > ${writeSettings()}`));
+  });
+
+  it("write_denied_whenTheSettingsContentDoesNotParseAndNamesAListedKey", () => {
+    const result = edit("Write", { file_path: writeSettings(), content: '{"env": {"NODE_OPTIONS": "x",}}' });
+    assertDenied(result, "F-hookskip");
+    assert.ok(result.stderr.includes("NODE_OPTIONS"), result.stderr);
   });
 
   it("settingsEnv_passes_whenTheKeyIsUnrelatedTheTargetIsNotASettingsFileOrTheNameIsOnlyMentioned", () => {

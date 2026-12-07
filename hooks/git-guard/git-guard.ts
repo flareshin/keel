@@ -623,9 +623,8 @@ function disableHooksViolation(target: string): Violation {
 
 function settingsEnvironmentEdits(toolArgs: Payload, edits: readonly unknown[], shown: string, path: string): Violation[] {
   if (!isClaudeSettingsFile(path)) return [];
-  const before = (tryReadText(path) ?? "").replaceAll("\r\n", "\n");
-  const after = fileAfterEdit(toolArgs, edits, before);
-  const names = after === null ? hookEnvironmentNamesIn(editedText(toolArgs, edits)) : hookEnvironmentSetBy(before, after);
+  const change = codeChange(toolArgs, edits, path);
+  const names = change === null ? hookEnvironmentNamesIn(editedText(toolArgs, edits)) : hookEnvironmentSetBy(change.before, change.after);
   return hookEnvironmentViolations(shown, names);
 }
 

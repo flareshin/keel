@@ -69,6 +69,16 @@ describe('ApprovalForgeryTest', () => {
     assertAccepted(feature);
   });
 
+  test('approval_isRefused_whenItCarriesNoChainDigests', (t) => {
+    const feature = unapprovedFeature(t);
+    feature.sandbox.approve(ROOT);
+    const path = feature.sandbox.evidenceFiles('approval').at(-1)!;
+    const { chains, ...unbound } = readJson(path);
+    assert.equal(typeof chains, 'object');
+    writeFileSync(path, JSON.stringify(unbound) + '\n');
+    assertRefused(feature);
+  });
+
   test('forgery_isRefused_whenAGenuineApprovalIsRepointedAtALaterChainHead', (t) => {
     const feature = unapprovedFeature(t);
     const approvedTree = feature.repo.tree(feature.head);

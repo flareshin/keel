@@ -477,7 +477,8 @@ describe("HookSkipTest", () => {
     assertPassed(edit("Write", { file_path: writeSettings(), content: '{"env": {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "MY_PATH": "x"}}' }));
     assertPassed(edit("Write", { file_path: join(sandbox.root, "notes.json"), content: '{"env": {"NODE_OPTIONS": "x"}}' }));
     assertPassed(edit("Write", { file_path: writeSettings(), content: '{"permissions": {"allow": ["Bash(KEEL_DATA_DIR=/tmp keel test:*)"]}}' }));
-    assertPassed(edit("Edit", { file_path: writeSettings(), old_string: '"NODE_OPTIONS": "x",', new_string: "" }));
+    const existing = sandbox.write(writeSettings(), '{"env": {"NODE_OPTIONS": "x", "MY_FLAG": "1"}}');
+    assertPassed(edit("Edit", { file_path: existing, old_string: '"NODE_OPTIONS": "x", ', new_string: "" }));
   });
 });
 

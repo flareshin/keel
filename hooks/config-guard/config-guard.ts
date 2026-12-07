@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { FireLog } from "../lib/hookkit/fires.ts";
+import { HOOK_ENVIRONMENT_EFFECT, isHookEnvironmentName } from "../lib/hookkit/hook-environment.ts";
 import { describeError, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
 import { getField, isNonEmptyString } from "../lib/hookkit/fields.ts";
 import { parsePayload } from "../lib/hookkit/json.ts";
@@ -70,6 +71,7 @@ function findLoosenings(file: string, source: string, paths: KeelPaths): string[
   const linked = isUserFile && resolveLinks(file) === resolveLinks(settingsJson.settingsPath(paths));
   return [
     ...hookSwitchOffs(settings.values),
+    ...hookEnvironment(settings.values),
     ...allowedDenies(settings.values, merged),
     ...(mode === "plugin" ? pluginSwitchOff(settings.values, isUserFile) : []),
     ...(linked ? droppedKeelEntries(paths, settings, merged) : []),
@@ -83,6 +85,11 @@ function hookSwitchOffs(values: JsonObject): string[] {
     found.push(`permissions.defaultMode is ${BYPASS_MODE}, which skips the permission checks keel's rules rely on.`);
   }
   return found;
+}
+
+function hookEnvironment(values: JsonObject): string[] {
+  const names = Object.keys(objectMember(values, "env")).filter(isHookEnvironmentName);
+  return names.length === 0 ? [] : [`env sets ${protocol.listed(names)}, ${HOOK_ENVIRONMENT_EFFECT}.`];
 }
 
 function allowedDenies(values: JsonObject, merged: JsonObject): string[] {

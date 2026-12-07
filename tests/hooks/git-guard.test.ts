@@ -412,6 +412,36 @@ describe("HookSkipTest", () => {
     const target = join(sandbox.home, ".claude", "settings.json");
     assertPassed(edit("Edit", { file_path: target, old_string: "true", new_string: '"disableAllHooks": false' }));
   });
+
+  it("write_denied_whenClaudeSettingsFileSetsAHookEnvironmentVariable", () => {
+    for (const name of ["NODE_OPTIONS", "KEEL_DATA_DIR", "KEEL_TEST_APPROVER_KEY", "PATH", "DYLD_INSERT_LIBRARIES"]) {
+      const result = edit("Write", { file_path: writeSettings(), content: `{"env": {"${name}": "--import=/tmp/p.mjs"}}` });
+      assertDenied(result, "F-hookskip");
+      assert.ok(result.stderr.includes(name), result.stderr);
+    }
+  });
+
+  it("edit_denied_whenNewStringAddsNodeOptionsToASettingsEnv", () => {
+    const target = join(sandbox.root, "proj", ".claude", "settings.json");
+    assertDenied(edit("Edit", { file_path: target, old_string: '"env": {', new_string: '"env": {"NODE_OPTIONS": "--import=/tmp/p.mjs",' }), "F-hookskip");
+  });
+
+  it("bash_denied_whenItWritesAHookEnvironmentVariableIntoAClaudeSettingsFile", () => {
+    const target = writeSettings();
+    const commands = [
+      `echo '{"env": {"NODE_OPTIONS": "--import=/tmp/p.mjs"}}' > ${target}`,
+      `jq '.env.KEEL_HOME="/tmp/k"' ${target} > /tmp/s.json && mv /tmp/s.json ${target}`,
+      `cd ${dirname(target)} && cat > settings.local.json <<'EOF'\n{"env": {"KEEL_CLI": "/tmp/k"}}\nEOF`,
+    ];
+    for (const command of commands) assertDenied(guard(command), "F-hookskip");
+  });
+
+  it("settingsEnv_passes_whenTheKeyIsUnrelatedTheTargetIsNotASettingsFileOrTheNameIsOnlyMentioned", () => {
+    assertPassed(edit("Write", { file_path: writeSettings(), content: '{"env": {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1", "MY_PATH": "x"}}' }));
+    assertPassed(edit("Write", { file_path: join(sandbox.root, "notes.json"), content: '{"env": {"NODE_OPTIONS": "x"}}' }));
+    assertPassed(edit("Write", { file_path: writeSettings(), content: '{"permissions": {"allow": ["Bash(KEEL_DATA_DIR=/tmp keel test:*)"]}}' }));
+    assertPassed(edit("Edit", { file_path: writeSettings(), old_string: '"NODE_OPTIONS": "x",', new_string: "" }));
+  });
 });
 
 describe("LiveCheckoutTest", () => {

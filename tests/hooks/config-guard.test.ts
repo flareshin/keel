@@ -157,6 +157,24 @@ describe("ConfigGuardLooseningTest", () => {
     assertBlocked(configChange("project_settings", projectSettingsPath()), /keel@keel/);
   });
 
+  it("change_isBlocked_whenLocalSettingsEnvSetsNodeOptions", () => {
+    writeJson(localSettingsPath(), { env: { NODE_OPTIONS: "--import=/tmp/p.mjs" } });
+    assertBlocked(configChange("local_settings", localSettingsPath()), /NODE_OPTIONS/);
+  });
+
+  it("change_isBlocked_whenProjectSettingsEnvSetsAKeelVariable", () => {
+    writeJson(projectSettingsPath(), { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1", KEEL_TEST_APPROVER_KEY: "/tmp/k.pem", PATH: "/tmp/bin" } });
+    const result = configChange("project_settings", projectSettingsPath());
+    assertBlocked(result, /KEEL_TEST_APPROVER_KEY/);
+    assert.match(result.stderr, /PATH/);
+    assert.doesNotMatch(result.stderr, /CLAUDE_CODE_EXPERIMENTAL_CODE_MODE/);
+  });
+
+  it("change_isBlocked_whenUserSettingsEnvSetsADyldVariable", () => {
+    writeJson(userSettingsPath(), { env: { DYLD_INSERT_LIBRARIES: "/tmp/x.dylib" } });
+    assertBlocked(configChange("user_settings", userSettingsPath()), /DYLD_INSERT_LIBRARIES/);
+  });
+
   it("change_namesEveryLoosening_whenOneFileLoosensTwice", () => {
     writeJson(projectSettingsPath(), { disableAllHooks: true, permissions: { defaultMode: "bypassPermissions" } });
     const result = configChange("project_settings", projectSettingsPath());
@@ -168,6 +186,11 @@ describe("ConfigGuardLooseningTest", () => {
 describe("ConfigGuardUnrelatedChangeTest", () => {
   it("change_passes_whenProjectSettingsChangeAnUnrelatedKey", () => {
     writeJson(projectSettingsPath(), { model: "opus", permissions: { allow: ["Bash(npm test:*)"], defaultMode: "acceptEdits" } });
+    assertPassed(configChange("project_settings", projectSettingsPath()));
+  });
+
+  it("change_passes_whenSettingsEnvSetsOnlyUnrelatedVariables", () => {
+    writeJson(projectSettingsPath(), { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1", MY_PATH: "x", NODE_ENV: "test" } });
     assertPassed(configChange("project_settings", projectSettingsPath()));
   });
 

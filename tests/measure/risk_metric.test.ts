@@ -52,11 +52,12 @@ describe("risk runner", () => {
     box.appendLog("keel-fires.jsonl", record)
   }
 
-  const givenReview = (evidenceId: string, fields: { createdAt?: string; repoRoot?: string } = {}): void => {
+  const givenReview = (evidenceId: string, fields: { createdAt?: string; repoRoot?: string; rootRunId?: string; since?: string; verdict?: string } = {}): void => {
     const createdAt = fields.createdAt ?? daysAgo(1, "08:00:00Z")
+    const rootRunId = fields.rootRunId ?? "rv-recent"
     box.write(`data/state/keel/evidence/review/${REPO.replace("/", "__")}/${evidenceId}.json`, JSON.stringify({
-      evidence_id: evidenceId, run_id: "rv-recent", root_run_id: "rv-recent", repo: REPO, since: null,
-      created_at: createdAt, expires_at: addDays(createdAt.slice(0, 10), 14) + createdAt.slice(10), verdict: "PASS",
+      evidence_id: evidenceId, run_id: rootRunId, root_run_id: rootRunId, repo: REPO, since: fields.since ?? null,
+      created_at: createdAt, expires_at: addDays(createdAt.slice(0, 10), 14) + createdAt.slice(10), verdict: fields.verdict ?? "PASS",
       review_base: "0".repeat(40), repo_root: fields.repoRoot ?? path.join(box.root, "missing"),
     }))
   }
@@ -135,6 +136,19 @@ describe("risk runner", () => {
     assert.deepEqual([result.status, result.count], ["PASS", 2])
     assert.deepEqual(result.items.map((item: { class: string; ships: number }) => [item.class, item.ships]), [["light", 1], ["standard", 1], ["unclassified", 1]])
     assert.deepEqual([itemFor(result, "light")["escaped_defects"], itemFor(result, "light")["baseline"]], ["no source", "deferred"])
+    assert.equal(itemFor(result, "light")["escaped_per_1000_ships"], "no source")
+  })
+
+  it("rootReview_countsShipsWhoseRootReviewReturnedNeedsFixes_ignoringLaterDeltaVerdicts_andNamesShipsWithNoRootEvidence", () => {
+    givenPass({ rootRunId: "rv-a", head: "a".repeat(40), risk: "heavy" })
+    givenPass({ rootRunId: "rv-b", head: "b".repeat(40), risk: "heavy" })
+    givenPass({ rootRunId: "rv-c", head: "c".repeat(40), risk: "heavy" })
+    givenPass({ rootRunId: null, head: "d".repeat(40), risk: "heavy" })
+    givenReview("review-a-root", { rootRunId: "rv-a", verdict: "NEEDS_FIXES" })
+    givenReview("review-a-fix", { rootRunId: "rv-a", since: "review-a-root", verdict: "PASS" })
+    givenReview("review-b-root", { rootRunId: "rv-b", verdict: "PASS" })
+    givenReview("review-c-fix", { rootRunId: "rv-c", since: "review-c-gone", verdict: "NEEDS_FIXES" })
+    assert.deepEqual(itemFor(runMetric(), "heavy")["root_review"], { reviewed_ships: 2, needs_fixes_at_root: 1, no_review_evidence: 2 })
   })
 
   it("denyLines_proceduralLines_probeSessions_andLinesBeforeTheWindow_areNotShips", () => {
@@ -739,6 +753,17 @@ describe("risk runner", () => {
     const result = runAttribution()
     assert.deepEqual([itemFor(result, "standard")["escaped_defects"].count, itemFor(result, "light")["escaped_defects"].count], [1, 0])
     assert.deepEqual(itemFor(result, "standard")["escaped_defects"].items[0], { repo: REPO, commit: fix, kind: "hotfix", traced_by: "blame", ship_head: bad })
+  })
+
+  it("escapedPer1000Ships_dividesTheClassEscapedDefectsByItsShips_andRoundsToATenth", () => {
+    const { bad, later, fix } = shippedDefectRepo()
+    givenPass({ head: bad, ts: daysAgo(30), risk: "standard" })
+    givenPass({ head: "e".repeat(40), ts: daysAgo(20), risk: "standard" })
+    givenPass({ head: "f".repeat(40), ts: daysAgo(20), risk: "standard" })
+    givenPass({ head: later, ts: daysAgo(20), risk: "light" })
+    givenDefects("revert", [defect(fix, [bad])])
+    const result = runAttribution()
+    assert.deepEqual([itemFor(result, "standard")["escaped_per_1000_ships"], itemFor(result, "light")["escaped_per_1000_ships"]], [333.3, 0])
   })
 
   it("escapedDefects_countInTheClassOfTheirShipOnlyWhenThatShipIsInTheWindow", () => {

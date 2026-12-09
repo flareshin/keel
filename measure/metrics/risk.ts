@@ -20,7 +20,7 @@ import { collectMetricItems, defectRunnerNames, isCountedFire, isWithinWindow, M
 const COMMAND: CommandSpec = {
   prog: "measure/metrics/risk",
   usage: "measure/metrics/risk --since YYYY-MM-DD",
-  description: "Report the DESIGN 6.1 risk pilot inputs per class: ships, escaped defects from the overlay defects-* runners, rework, review-to-approval time; name each input it cannot compute and list each defect it cannot trace to a ship.",
+  description: "Report the DESIGN 6.1 risk pilot inputs per class: ships, escaped defects from the overlay defects-* runners and their rate per 1000 ships, rework, review-to-approval time, root reviews that returned NEEDS_FIXES; name each input it cannot compute and list each defect it cannot trace to a ship.",
   argumentHelp: [["--since YYYY-MM-DD", "window start"]],
   options: { since: { type: "string" } },
 }
@@ -34,6 +34,8 @@ const DEFAULT_BRANCH_REF = "refs/remotes/origin/HEAD"
 const ORIGIN_BRANCH_PREFIX = "refs/remotes/origin/"
 const MS_PER_MINUTE = 60_000
 const PERCENT = 100
+const PER_THOUSAND = 1000
+const NEEDS_FIXES_VERDICT = "NEEDS_FIXES"
 const ESCAPED_DEFECTS_NO_SOURCE = "no source"
 const FULL_SHA = /^[0-9a-f]{40}$/
 const BASELINE_DEFERRED = "deferred"
@@ -83,9 +85,12 @@ type DefectTrace = { defect: Defect; ship: Ship } | { defect: Defect; reason: st
 
 interface ReviewRecord {
   evidenceId: string
+  rootRunId: string | null
   repo: string
   createdAt: string
   repoRoot: string | null
+  isRoot: boolean
+  verdict: string | null
 }
 
 interface EvidenceRead {
@@ -121,12 +126,15 @@ async function main(argv: string[]): Promise<number> {
   const traces = defectSources.defects.map((defect) => traceDefect(defect, allShips))
   const items = classesPresent(ships).map((riskClass) => {
     const classShips = ships.filter((ship) => ship.riskClass === riskClass)
+    const escaped = defectSources.hasUsableSource ? escapedDefectsOf(classShips, traces) : null
     return {
       class: riskClass,
       ships: classShips.length,
-      escaped_defects: defectSources.hasUsableSource ? escapedDefectsOf(classShips, traces) : ESCAPED_DEFECTS_NO_SOURCE,
+      escaped_defects: escaped ?? ESCAPED_DEFECTS_NO_SOURCE,
+      escaped_per_1000_ships: escaped === null ? ESCAPED_DEFECTS_NO_SOURCE : roundToTenth((escaped.count * PER_THOUSAND) / classShips.length),
       rework: summarizeRework(classShips.map((ship) => cachedRework(ship, cache, () => reworkOf(ship, allShips, now)))),
       review_to_approval: summarizeApprovalWait(classShips, reviews, firstApprovals),
+      root_review: summarizeRootReviews(classShips, reviews),
       baseline: BASELINE_DEFERRED,
     }
   })
@@ -260,9 +268,12 @@ function reviewRecords(evidence: JsonObject[]): ReviewRecord[] {
     .filter((review) => typeof review["evidence_id"] === "string" && typeof review["repo"] === "string")
     .map((review) => ({
       evidenceId: review["evidence_id"] as string,
+      rootRunId: typeof review["root_run_id"] === "string" ? review["root_run_id"] : null,
       repo: review["repo"] as string,
       createdAt: review["created_at"] as string,
       repoRoot: typeof review["repo_root"] === "string" ? review["repo_root"] : null,
+      isRoot: review["since"] === null || review["since"] === undefined,
+      verdict: typeof review["verdict"] === "string" ? review["verdict"] : null,
     }))
 }
 
@@ -292,6 +303,20 @@ function approvalWaitMs(ship: Ship, reviews: ReviewRecord[], firstApprovals: Map
   const headReview = reviews.find((review) => review.evidenceId === headEvidenceId)
   if (headReview === undefined) return null
   return Date.parse(approval["created_at"] as string) - Date.parse(headReview.createdAt)
+}
+
+function summarizeRootReviews(ships: Ship[], reviews: ReviewRecord[]) {
+  const rootVerdicts = ships.map((ship) => rootReviewOf(ship, reviews)?.verdict ?? null).filter((verdict): verdict is string => verdict !== null)
+  return {
+    reviewed_ships: rootVerdicts.length,
+    needs_fixes_at_root: rootVerdicts.filter((verdict) => verdict === NEEDS_FIXES_VERDICT).length,
+    no_review_evidence: ships.length - rootVerdicts.length,
+  }
+}
+
+function rootReviewOf(ship: Ship, reviews: ReviewRecord[]): ReviewRecord | undefined {
+  if (ship.rootRunId === null) return undefined
+  return reviews.find((review) => review.isRoot && review.rootRunId === ship.rootRunId && sameRepo(review.repo, ship.repo))
 }
 
 function roundToTenth(value: number): number {

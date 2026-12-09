@@ -77,6 +77,4 @@ guide. Do not enforce a line quota or commit after every slice automatically.
 Design ideas informed by [Matt Pocock's codebase-design](https://github.com/mattpocock/skills/blob/main/skills/engineering/codebase-design/SKILL.md),
 [Addy Osmani's incremental-implementation](https://github.com/addyosmani/agent-skills/blob/main/skills/incremental-implementation/SKILL.md),
 and [pstack architect](https://github.com/cursor/plugins/blob/main/pstack/skills/architect/SKILL.md),
-read on 2026-10-19. This guidance is written for keel: no mandatory terminology
-replacement, fixed model panel, test-boundary approval loop, auto-commit, or
-broken scaffold is imported. Shared rules remain in K3, K5 and the review policy.
+read on 2026-10-19. Shared rules remain in K3, K5 and the review policy.

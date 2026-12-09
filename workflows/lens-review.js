@@ -100,8 +100,9 @@ const PREPARE_SCHEMA = {
       required: ['lenses', 'guardrails'],
     },
     risk_class: { type: 'string', description: 'exact stdout of the risk class command; empty when it printed nothing' },
+    needs_fixes_rounds: { type: 'integer', description: 'the number the needs fixes rounds command printed; 0 when none was given or it printed no number' },
   },
-  required: ['diff_outputs', 'run_id_output', 'lenses_output', 'risk_class'],
+  required: ['diff_outputs', 'run_id_output', 'lenses_output', 'risk_class', 'needs_fixes_rounds'],
 }
 
 const argsProblem = findArgsProblem()
@@ -293,7 +294,8 @@ function buildPreparePrompt() {
   const steps = DIFFS.map((d, i) => `diff ${i}:\n${buildPrepareCommand(d)}`)
   const runIdStep = A.runId === undefined ? `run id:\n${DERIVE_RUN_ID_COMMAND}` : 'run id: none, return ""'
   const lensesStep = CALLER_LENSES === undefined ? `lenses:\n${LOAD_LENSES_COMMAND}` : 'lenses: none, return lenses [] and guardrails ""'
-  return `Mechanical step; do not modify any file and do not judge anything. Run each bash command below exactly as written, once. Copy the stdout of each diff, run id and risk class command verbatim (one line, no edits) into the matching field. The lenses command prints a JSON object: copy its lenses and guardrails values into the lenses_output fields, not as text. When a diff command exits non-zero, return "ERROR: " followed by its stderr for that diff instead.
+  const roundsStep = A.rootRunId === undefined ? 'needs fixes rounds: none, return 0' : `needs fixes rounds:\n${buildNeedsFixesRoundsCommand()}`
+  return `Mechanical step; do not modify any file and do not judge anything. Run each bash command below exactly as written, once. Copy the stdout of each diff, run id and risk class command verbatim (one line, no edits) into the matching field. The lenses command prints a JSON object: copy its lenses and guardrails values into the lenses_output fields, not as text. Return the number the needs fixes rounds command prints as needs_fixes_rounds. When a diff command exits non-zero, return "ERROR: " followed by its stderr for that diff instead.
 
 ${steps.join('\n\n')}
 
@@ -302,7 +304,14 @@ ${runIdStep}
 ${lensesStep}
 
 risk class:
-${buildRiskClassCommand()}`
+${buildRiskClassCommand()}
+
+${roundsStep}`
+}
+
+function buildNeedsFixesRoundsCommand() {
+  const request = JSON.stringify({ diffs: DIFFS.map(({ repo, base, head, since }) => ({ repo, base, head, since })), lenses: [], rootRunId: A.rootRunId })
+  return `${KEEL_ON_PATH_CHECK} && printf '%s' '${request}' | keel review prepare | jq -r '.needs_fixes_rounds // 0'`
 }
 
 function buildRiskClassCommand() {

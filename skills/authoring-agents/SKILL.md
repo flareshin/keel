@@ -28,7 +28,7 @@ Fold an agent back into the main loop, as a skill for its procedure and a tool o
 
 ## Write the definition
 
-An agent file is `agents/<name>.md` (keel-wide, linked through `settings/links.tsv`), `~/git/keel-overlay/agents/` (personal or company), or `.claude/agents/` in one repository.
+An agent file is `agents/<name>.md` (keel-wide: the plugin install serves it as `keel:<name>`; the link install links it through a `settings/links.tsv` row), `~/git/keel-overlay/agents/` (personal or company), or `.claude/agents/` in one repository.
 
 - **Frontmatter.** `name:` equals the file name; `description:` says when to dispatch it and when not, in one or two sentences; `tools:` lists only what the role needs (without it the agent inherits every tool, and keel's agent test requires it for keel agents); `effort:` or `model:` only when the role needs a pin. A reviewer or verifier leaves `model:` out so the model hook can raise it. The hook reads pins from `.claude/agents/<name>.md` in each directory from the dispatch's cwd up to its repository root (the closest wins), then `~/.claude/agents/<name>.md`; for a `keel:<name>` plugin agent from `agents/<name>.md` in the keel checkout the hook runs from, and for another plugin's `<plugin>:<name>` from `agents/<name>.md` under its install path in `installed_plugins.json`. It keeps a `model: haiku` pin only when `tools:` lists no Edit, MultiEdit, Write or NotebookEdit; it keeps any other pin as written, whatever tier it names. An agent it cannot find gets the hook's default model.
 - **Body.** Who it is, what it receives, what it returns and in what shape, and what it does not do. A research agent's body also carries the two research items under Done when in Write the brief. It never sees the main conversation, so state the working directory rule (absolute paths; cwd resets between Bash calls) and where its output goes.
@@ -53,7 +53,7 @@ Leave out your hypothesis as a fact, your verdict on the work and any "this look
 
 Adapted from Addy Osmani's "Which Claude model should you build with?" (claude.dev/blog, 2026-11-09).
 
-- Start at the hook's default (`sonnet`, `medium`), and give the agent a check it can run on its own work: a test, a build or a script that calls the endpoint. A self-check usually costs less than more effort.
+- Start at the hook's default (`sonnet`, `medium`; `haiku` for an `Explore` dispatch), and give the agent a check it can run on its own work: a test, a build or a script that calls the endpoint. A self-check usually costs less than more effort.
 - When the result is not good enough, change one thing at a time, in this order: give the agent that self-check, raise effort one level, then move to the next model up at a lower effort than the smaller model used. Past `high`, try the next model up before another effort level; effort does not add knowledge the model lacks.
 - When a grader or a test checks each item, run every item at `low` and rerun only the failures at `high`. In a published comparison this passed slightly more tasks than running every item at `high`, at under two thirds of the cost.
 - Put `haiku` only on work where a wrong answer is cheap to spot, such as finding files, running tests and reading logs. Code edits stay on `sonnet` or above, and a review or judgment dispatch either names `opus` or leaves `model` out and puts VERDICT, NEEDS_FIXES or review-lenses in its prompt, so the hook raises it to `opus`. The hook has no ceiling: a dispatch that names `fable`, or a tier released later, keeps that model even with a judgment marker, and the hook does not check that the name exists. A judgment marker raises only an omitted model, `haiku`, or a `haiku`, `sonnet` or `inherit` pin.
@@ -61,7 +61,7 @@ Adapted from Addy Osmani's "Which Claude model should you build with?" (claude.d
 
 ## Check it
 
-- A new definition: link it (`bin/link`), confirm `~/.claude/agents/<name>.md` resolves, and dispatch it once on a small real task; the first reply shows whether the return shape holds.
+- A new definition: dispatch it once on a small real task; the first reply shows whether the return shape holds. Until the file is loadable, pass its body as the brief to a `general-purpose` agent. A keel-wide file loads as `keel:<name>` once it is merged into `~/git/keel`, which the plugin reads in place; an overlay file needs its `links.tsv` row and a `bin/link --write`.
 - A brief: read it as the agent would, with no other context. Every path it names exists, and "done" is something the agent can run.
 
 ## Prune what is kept

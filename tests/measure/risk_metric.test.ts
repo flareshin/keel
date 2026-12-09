@@ -52,11 +52,12 @@ describe("risk runner", () => {
     box.appendLog("keel-fires.jsonl", record)
   }
 
-  const givenReview = (evidenceId: string, fields: { createdAt?: string; repoRoot?: string; rootRunId?: string; since?: string; verdict?: string } = {}): void => {
+  const givenReview = (evidenceId: string, fields: { createdAt?: string; repoRoot?: string; rootRunId?: string; since?: string; verdict?: string; repo?: string } = {}): void => {
     const createdAt = fields.createdAt ?? daysAgo(1, "08:00:00Z")
     const rootRunId = fields.rootRunId ?? "rv-recent"
-    box.write(`data/state/keel/evidence/review/${REPO.replace("/", "__")}/${evidenceId}.json`, JSON.stringify({
-      evidence_id: evidenceId, run_id: rootRunId, root_run_id: rootRunId, repo: REPO, since: fields.since ?? null,
+    const repo = fields.repo ?? REPO
+    box.write(`data/state/keel/evidence/review/${repo.replace("/", "__")}/${evidenceId}.json`, JSON.stringify({
+      evidence_id: evidenceId, run_id: rootRunId, root_run_id: rootRunId, repo, since: fields.since ?? null,
       created_at: createdAt, expires_at: addDays(createdAt.slice(0, 10), 14) + createdAt.slice(10), verdict: fields.verdict ?? "PASS",
       review_base: "0".repeat(40), repo_root: fields.repoRoot ?? path.join(box.root, "missing"),
     }))
@@ -149,6 +150,22 @@ describe("risk runner", () => {
     givenReview("review-b-root", { rootRunId: "rv-b", verdict: "PASS" })
     givenReview("review-c-fix", { rootRunId: "rv-c", since: "review-c-gone", verdict: "NEEDS_FIXES" })
     assert.deepEqual(itemFor(runMetric(), "heavy")["root_review"], { reviewed_ships: 2, needs_fixes_at_root: 1, no_review_evidence: 2 })
+  })
+
+  it("rootReview_ofARootRunReviewedInTwoRepos_givesEachShipItsOwnRepoVerdict", () => {
+    givenPass({ rootRunId: "rv-a", head: "a".repeat(40), risk: "heavy" })
+    givenPass({ rootRunId: "rv-a", head: "b".repeat(40), risk: "standard", repo: "example/other" })
+    givenReview("review-a-app", { rootRunId: "rv-a", verdict: "PASS" })
+    givenReview("review-a-other", { rootRunId: "rv-a", verdict: "NEEDS_FIXES", repo: "example/other" })
+    const result = runMetric()
+    assert.deepEqual(itemFor(result, "heavy")["root_review"], { reviewed_ships: 1, needs_fixes_at_root: 0, no_review_evidence: 0 })
+    assert.deepEqual(itemFor(result, "standard")["root_review"], { reviewed_ships: 1, needs_fixes_at_root: 1, no_review_evidence: 0 })
+  })
+
+  it("rootReview_countsAShipWhoseRootReviewHasExpiredButIsStillOnDisk_asNoReviewEvidence", () => {
+    givenPass({ rootRunId: "rv-a", head: "a".repeat(40), risk: "heavy" })
+    givenReview("review-a-root", { rootRunId: "rv-a", verdict: "NEEDS_FIXES", createdAt: daysAgo(20, "08:00:00Z") })
+    assert.deepEqual(itemFor(runMetric(), "heavy")["root_review"], { reviewed_ships: 0, needs_fixes_at_root: 0, no_review_evidence: 1 })
   })
 
   it("denyLines_proceduralLines_probeSessions_andLinesBeforeTheWindow_areNotShips", () => {

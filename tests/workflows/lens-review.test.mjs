@@ -336,6 +336,27 @@ async function runFixDelta({ priorRounds, isClean }) {
   return rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_D }], lenses: CALLER_LENSES, rootRunId: ROUND_ROOT, prepared })
 }
 
+test('lensReview_asksThePrepareAgentForTheRoundCount_whenADeltaHasNoPreparedMetadata', async () => {
+  const rt = createRuntime({ respond: responder({ audits: { contract: { findings: [finding('c1', 'high')] } }, verdicts: { c1: { verdict: 'CONFIRMED', evidence: 'reran' } } }) })
+  await rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_D }], lenses: CALLER_LENSES, rootRunId: ROUND_ROOT })
+  const prepare = rt.record.agents[0]
+  assert.match(preparePromptCommands(prepare.prompt).needsFixesRounds, /"rootRunId":"rv-20261001T000000Z-aaaaaa"[\s\S]*keel review prepare \| jq -r '\.needs_fixes_rounds \/\/ 0'/)
+  assert.ok(prepare.opts.schema.required.includes('needs_fixes_rounds'))
+})
+
+test('lensReview_stepsBackOnTheFallbackPath_whenThePrepareAgentReportsTwoPriorRounds', async () => {
+  const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', needs_fixes_rounds: 2 }
+  const rt = createRuntime({ respond: responder({ prepare, audits: { contract: { findings: [finding('c1', 'high')] } }, verdicts: { c1: { verdict: 'CONFIRMED', evidence: 'reran' } } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_D }], lenses: CALLER_LENSES, rootRunId: ROUND_ROOT })
+  assert.match(result.report, STEP_BACK)
+})
+
+test('lensReview_asksForNoRoundCount_whenARootReviewHasNoPreparedMetadata', async () => {
+  const rt = createRuntime({ respond: responder() })
+  await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(preparePromptCommands(rt.record.agents[0].prompt).needsFixesRounds, null)
+})
+
 async function runDelta({ impact, priorFindings, verdict = { verdict: 'CONFIRMED', evidence: 'reran' } }) {
   const audits = { contract: { findings: [finding('c1', impact)] } }
   const verdicts = { c1: verdict }

@@ -263,7 +263,7 @@ test('lensReview_auditsATrivialDiffAtLowEffort_whenThePrepareAgentRunsTheCommand
   assert.equal(result.effort, 'low')
 })
 
-test('lensReview_auditsAtHighEffort_whenThePrepareAgentFindsNoGatedRow', async () => {
+test('lensReview_auditsAtMediumEffort_whenThePrepareAgentFindsNoGatedRow', async () => {
   const box = createSandbox()
   const repo = commitTwice(box)
   box.env.KEEL_OVERLAY_DIR = join(box.root, 'no-overlay')
@@ -279,7 +279,7 @@ test('lensReview_auditsAtHighEffort_whenThePrepareAgentFindsNoGatedRow', async (
 
   assert.equal(result.verdict, 'PASS')
   assert.equal(prepared.risk_class, 'none')
-  assert.equal(result.effort, 'high')
+  assert.equal(result.effort, 'medium')
 })
 
 test('lensReview_failsInPrepareNamingTheTree_whenSinceIsACommit', async () => {

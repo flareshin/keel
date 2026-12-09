@@ -12,8 +12,8 @@ const DIFFS = A.diffs || null
 const CALLER_LENSES = A.lenses
 const PRIOR_FINDINGS = A.priorFindings
 const MODEL = A.model || 'opus'
-const UNTIERED_EFFORT = 'high'
-const TIER_EFFORT = { 'smoke-only': 'medium', standard: 'medium', heavy: 'high' }
+const AUDIT_EFFORT = 'medium'
+const TRIVIAL_EFFORT_TIERS = ['smoke-only', 'standard']
 const TRIVIAL_EFFORT = 'low'
 const TRIVIAL_MAX_FILES = 2
 const TRIVIAL_MAX_LINES = 10
@@ -457,9 +457,8 @@ function resolvePriorRounds(count) {
 
 function resolveEffort(riskClass, targets) {
   if (A.effort) return A.effort
-  if (!Object.hasOwn(TIER_EFFORT, riskClass)) return UNTIERED_EFFORT
-  if (riskClass !== 'heavy' && targets.every(isTrivialRootDiff)) return TRIVIAL_EFFORT
-  return TIER_EFFORT[riskClass]
+  if (TRIVIAL_EFFORT_TIERS.includes(riskClass) && targets.every(isTrivialRootDiff)) return TRIVIAL_EFFORT
+  return AUDIT_EFFORT
 }
 
 function isTrivialRootDiff(target) {

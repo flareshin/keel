@@ -28,12 +28,13 @@ import { CLAUDE_BINARY, findOnPath } from "./lib/evalkit/runner.ts"
 const DEFAULT_REPEAT = 3
 const DEFAULT_MODEL = "sonnet"
 const DEFAULT_TIMEOUT_SECONDS = 1800
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 const RAW_DIR_PREFIX = "keel-review-eval-"
 const SUMMARY_LOG = "keel-review-eval.jsonl"
 const REVIEWER_FILES = ["agents/auditor.md", "agents/reporter.md", "workflows/adversarial-audit.js", "workflows/lens-review.js", "workflows/review-lenses.json"]
 const COMMAND: CommandSpec = {
   prog: "measure/evals/review-eval",
-  usage: "measure/evals/review-eval [-h] [--split {train,holdout}] [--case CASE] [--repeat N] [--model MODEL] [--timeout-seconds S] [--dry-run] [--regrade RAW_DIR]",
+  usage: "measure/evals/review-eval [-h] [--split {train,holdout}] [--case CASE] [--repeat N] [--model MODEL] [--timeout-seconds S] [--effort LEVEL] [--dry-run] [--regrade RAW_DIR]",
   description: "Score the lens-review reviewer on known incidents and clean diffs.",
   argumentHelp: [
     ["--split {train,holdout}", "run one split only"],
@@ -41,12 +42,13 @@ const COMMAND: CommandSpec = {
     ["--repeat N", `reviews per case (default ${DEFAULT_REPEAT})`],
     ["--model MODEL", `model of the session that starts the workflow (default ${DEFAULT_MODEL}); the reviewer agents use lens-review's own`],
     ["--timeout-seconds S", `per-review limit (default ${DEFAULT_TIMEOUT_SECONDS})`],
+    ["--effort LEVEL", `lens-review's audit effort for every review, one of ${EFFORT_LEVELS.join(", ")} (default: lens-review picks it from the risk tier)`],
     ["--dry-run", "build every case repo and print the plan; run nothing"],
     ["--regrade RAW_DIR", "grade an earlier run's saved workflow records again; calls no claude"],
   ],
   options: {
     split: { type: "string" }, case: { type: "string" }, repeat: { type: "string" }, model: { type: "string" },
-    "timeout-seconds": { type: "string" }, "dry-run": { type: "boolean" }, regrade: { type: "string" },
+    "timeout-seconds": { type: "string" }, effort: { type: "string" }, "dry-run": { type: "boolean" }, regrade: { type: "string" },
   },
 }
 
@@ -56,6 +58,7 @@ interface ReviewEvalArgs {
   repeat: number
   model: string
   timeoutSeconds: number
+  effort: string | null
   dryRun: boolean
   regrade: string | undefined
 }
@@ -65,6 +68,7 @@ interface RunConfig {
   repeat: number
   model: string
   timeout_seconds: number
+  effort: string | null
   config_dir: string
   command: string[]
   reviewer: { [file: string]: string | null }
@@ -122,6 +126,7 @@ function parseReviewEvalArgs(argv: string[]): ReviewEvalArgs {
     repeat: positiveIntOption(COMMAND, "--repeat", stringOption(parsed, "repeat"), DEFAULT_REPEAT),
     model: stringOption(parsed, "model") ?? DEFAULT_MODEL,
     timeoutSeconds: positiveIntOption(COMMAND, "--timeout-seconds", stringOption(parsed, "timeout-seconds"), DEFAULT_TIMEOUT_SECONDS),
+    effort: choiceOption(COMMAND, "--effort", stringOption(parsed, "effort"), EFFORT_LEVELS) ?? null,
     dryRun: flagOption(parsed, "dry-run"),
     regrade: stringOption(parsed, "regrade"),
   }
@@ -151,7 +156,7 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
   const model = args.model
   return {
     full_run: args.split === undefined && args.caseId === undefined,
-    repeat: args.repeat, model, timeout_seconds: args.timeoutSeconds, config_dir: configDir,
+    repeat: args.repeat, model, timeout_seconds: args.timeoutSeconds, effort: args.effort, config_dir: configDir,
     command: reviewCommand(model), reviewer: reviewerFingerprint(servedFilesRoot(configDir, env.keelHome())),
     cases: cases.map((planned) => ({ id: planned.id, split: planned.split, clean: planned.isClean })),
   }
@@ -179,7 +184,7 @@ function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): { grade
   const lensPrompts: LensPrompts = {}
   for (const planned of cases) {
     for (let index = 1; index <= config.repeat; index++) {
-      const run = runReview(planned, config.command, config.config_dir, config.timeout_seconds)
+      const run = runReview(planned, config.command, config.config_dir, config.timeout_seconds, config.effort)
       const fault = runFault(run, config.timeout_seconds)
       const record = run.workflowRecord
       const grade = fault === null && record !== null ? gradeResult(planned, index, record["result"]) : null
@@ -213,6 +218,7 @@ function saveRun(rawDir: string, reviewed: ReviewCase, index: number, run: Revie
 interface Report {
   full_run: boolean
   repeat: number
+  effort: string | null
   reviewer: RunConfig["reviewer"]
   raw_dir: string
   numbers: SuiteNumbers
@@ -223,7 +229,7 @@ interface Report {
 
 function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], lensPrompts: LensPrompts, rawDir: string): Report {
   return {
-    full_run: config.full_run, repeat: config.repeat, reviewer: config.reviewer, raw_dir: rawDir,
+    full_run: config.full_run, repeat: config.repeat, effort: config.effort, reviewer: config.reviewer, raw_dir: rawDir,
     numbers: suiteNumbers(grades), faults, lens_prompts: lensPrompts,
     cases: config.cases.map((planned) => ({
       id: planned.id, split: planned.split, clean: planned.clean,
@@ -233,7 +239,7 @@ function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], len
 }
 
 function summaryLine(report: Report): object {
-  return { ts: utcSeconds(new Date()), reviewer: report.reviewer, repeat: report.repeat, numbers: report.numbers, faults: report.faults.length, lens_prompts: report.lens_prompts, raw_dir: path.basename(report.raw_dir) }
+  return { ts: utcSeconds(new Date()), reviewer: report.reviewer, repeat: report.repeat, effort: report.effort, numbers: report.numbers, faults: report.faults.length, lens_prompts: report.lens_prompts, raw_dir: path.basename(report.raw_dir) }
 }
 
 function floatText(value: number | null): string {

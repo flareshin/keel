@@ -48,9 +48,10 @@ export function reviewCommand(model: string): string[] {
   ]
 }
 
-export function reviewPrompt(reviewCase: ReviewCase, repo: string, base: string, head: string): string {
+export function reviewPrompt(reviewCase: ReviewCase, repo: string, base: string, head: string, effort: string | null): string {
   const workflowArgs: JsonObject = { diffs: [{ repo, base, head }] }
   if (reviewCase.requirement) workflowArgs["requirement"] = reviewCase.requirement
+  if (effort !== null) workflowArgs["effort"] = effort
   const lines = [`Run the saved workflow named keel:${WORKFLOW} (${WORKFLOW} under the link install) with these args (JSON):`, JSON.stringify(workflowArgs)]
   if (reviewCase.callerSkill) {
     lines.push(`Before running it, load the skill ${reviewCase.callerSkill} and follow it for this diff: pass the lenses it says fire as args.lenses.`)
@@ -93,11 +94,11 @@ function hasLine(repo: string, relativePath: string, line: number): boolean {
   }
 }
 
-export function runReview(reviewCase: ReviewCase, command: string[], configDir: string, timeoutSeconds: number): ReviewRun {
+export function runReview(reviewCase: ReviewCase, command: string[], configDir: string, timeoutSeconds: number, effort: string | null): ReviewRun {
   const parent = resolveLinks(fs.mkdtempSync(path.join(os.tmpdir(), "tmp")))
   try {
     const { repo, base, head } = buildCaseRepo(reviewCase, parent)
-    const claudeRun = runClaude(command, reviewPrompt(reviewCase, repo, base, head), repo, timeoutSeconds, WAIT_FOR_BACKGROUND_WORKFLOW)
+    const claudeRun = runClaude(command, reviewPrompt(reviewCase, repo, base, head, effort), repo, timeoutSeconds, WAIT_FOR_BACKGROUND_WORKFLOW)
     const projectDir = projectDirFor(repo, configDir)
     const sessionId = summarizeStream(splitLines(claudeRun.streamText)).init?.["session_id"]
     const record = findWorkflowRecord(projectDir, typeof sessionId === "string" ? sessionId : null)

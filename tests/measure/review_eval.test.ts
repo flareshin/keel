@@ -155,7 +155,7 @@ describe("build", () => {
   it("reviewPrompt_namesThePluginWorkflowFirst_andTheLinkNameAsFallback", () => {
     writeCase(keel, "mean-1")
     const reviewCase = loadReviewCases([keel])[0] as ReviewCase
-    const firstLine = reviewPrompt(reviewCase, "/r", "b", "h").split("\n")[0]
+    const firstLine = reviewPrompt(reviewCase, "/r", "b", "h", null).split("\n")[0]
     assert.equal(firstLine, "Run the saved workflow named keel:lens-review (lens-review under the link install) with these args (JSON):")
   })
 
@@ -474,6 +474,28 @@ describe("review-eval cli", () => {
     assert.equal(completed.status, 0, completed.stderr)
     assert.deepEqual([report.numbers.train.recall, report.numbers.train.noise_rate, report.numbers.case_agreement], [0, 0, null])
     assert.deepEqual(summaryLines().map((line) => line.numbers.train.noise_rate), [0])
+  })
+
+  it("effort_reachesEveryReviewsWorkflowArgs_andTheSummaryLine", () => {
+    play([{ result: result() }, { result: result() }, { result: result() }])
+    const [completed, report] = runEval("--repeat", "1", "--effort", "medium")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(calls().map((call) => JSON.parse(call.prompt.split("\n")[1]).effort), ["medium", "medium", "medium"])
+    assert.deepEqual([report.effort, summaryLines()[0].effort], ["medium", "medium"])
+  })
+
+  it("noEffort_leavesTheWorkflowArgsWithoutOne_andLogsANullEffort", () => {
+    play([{ result: result() }, { result: result() }, { result: result() }])
+    const [completed] = runEval("--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual(calls().map((call) => "effort" in JSON.parse(call.prompt.split("\n")[1])), [false, false, false])
+    assert.equal(summaryLines()[0].effort, null)
+  })
+
+  it("exitTwo_whenEffortIsNotALevel", () => {
+    const [completed] = runEval("--effort", "huge", "--dry-run")
+    assert.equal(completed.status, 2)
+    assert.equal(fs.existsSync(path.join(scenarios, "calls.jsonl")), false)
   })
 
   it("prompt_namesTheWorkflowTheBuiltRangeAndTheCallerSkill", () => {

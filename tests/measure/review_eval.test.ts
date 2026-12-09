@@ -250,6 +250,17 @@ describe("grade", () => {
     assert.equal(gradeResult(defect, 1, result([finding("xcalc.ts:6", "{{REPO}}/xcalc.ts")])).hit, false)
   })
 
+  it("aFindingAcrossSeveralFiles_isLocatedByItsStaticRepro", () => {
+    const acrossFiles = (file: string, repro: string) => ({ ...finding("N/A", file), repro })
+    const hitOf = (file: string, repro: string) => gradeResult(defect, 1, result([acrossFiles(file, repro)])).hit
+    assert.equal(hitOf("N/A - two files: calc.ts and other.ts", "static: rule at calc.ts:6 and other.ts:6"), true)
+    assert.equal(hitOf("N/A - two files carry the duplicate", "static: rule at src/lib/calc.ts:6 duplicated at other.ts:6"), true)
+    assert.equal(hitOf("N/A - two files", "static: rule at /tmp/x/app/calc.ts:6 duplicates other.ts"), true)
+    assert.equal(hitOf("N/A - two files", "static: rule at calc.ts:10 and other.ts:10"), false)
+    assert.equal(hitOf("N/A - two files", "static: rule at other.ts:6"), false)
+    assert.equal(hitOf("N/A - two files", ""), false)
+  })
+
   it("nonBlockingFindingAtTheLine_isAMiss", () => {
     const grade = gradeResult(defect, 1, result([], [finding("calc.ts:6", "{{REPO}}/calc.ts", "low")]))
     assert.deepEqual([grade.hit, grade.passed, grade.blocking], [false, false, 0])

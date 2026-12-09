@@ -9,6 +9,7 @@ const BARE_LINE_REF = /:(\d+)(?:-(\d+))?/g
 const ROUNDING_TIE_SCALE = 32
 const VERIFIER_FAILED_VERDICT = "UNVERIFIED"
 const DESCRIPTION_FIELDS = ["summary", "evidence", "proposal", "repro"]
+const NOT_ONE_FILE = "N/A"
 
 export class RunGrade {
   readonly case: ReviewCase
@@ -109,19 +110,24 @@ function atLocation(finding: JsonValue, location: Location): boolean {
   if (!isJsonObject(finding)) return false
   const low = location.line - LINE_TOLERANCE
   const high = location.line + LINE_TOLERANCE
-  return quotedLines(finding, location.file).some(([start, end]) => start <= high && end >= low)
+  return claimedLines(finding, location.file).some(([start, end]) => start <= high && end >= low)
 }
 
-function quotedLines(finding: JsonObject, expectedFile: string): LineRange[] {
+function claimedLines(finding: JsonObject, expectedFile: string): LineRange[] {
+  const file = textOf(finding["file"])
   const quote = textOf(finding["quote"])
-  const ranges: LineRange[] = []
-  for (const match of quote.matchAll(PATH_LINE_REF)) {
-    if (sameFile(match[1] as string, expectedFile)) ranges.push(toRange(match[2] as string, match[3]))
-  }
-  if (sameFile(textOf(finding["file"]), expectedFile)) {
+  const ranges = pathLineRanges(quote, expectedFile)
+  if (file.startsWith(NOT_ONE_FILE)) ranges.push(...pathLineRanges(textOf(finding["repro"]), expectedFile))
+  if (sameFile(file, expectedFile)) {
     for (const match of quote.matchAll(BARE_LINE_REF)) ranges.push(toRange(match[1] as string, match[2]))
   }
   return ranges
+}
+
+function pathLineRanges(text: string, expectedFile: string): LineRange[] {
+  return [...text.matchAll(PATH_LINE_REF)]
+    .filter((match) => sameFile(match[1] as string, expectedFile))
+    .map((match) => toRange(match[2] as string, match[3]))
 }
 
 function textOf(value: JsonValue | undefined): string {

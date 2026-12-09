@@ -181,11 +181,12 @@ function servedReviewerRoot(configDir: string): string | null {
 
 function reviewerFingerprint(servedRoot: string | null): ReviewerFingerprint {
   const fingerprint: ReviewerFingerprint = {}
-  for (const name of REVIEWER_FILES) {
-    const servedPath = servedRoot === null ? null : path.join(servedRoot, name)
-    fingerprint[name] = servedPath !== null && isFile(servedPath) ? createHash("sha256").update(fs.readFileSync(servedPath)).digest("hex") : null
-  }
+  for (const name of REVIEWER_FILES) fingerprint[name] = servedRoot === null ? null : fileSha256(path.join(servedRoot, name))
   return fingerprint
+}
+
+function fileSha256(file: string): string | null {
+  return isFile(file) ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : null
 }
 
 function createRawDir(config: RunConfig): string {

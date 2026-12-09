@@ -699,6 +699,18 @@ describe("review-eval cli", () => {
     assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({}), null])
   })
 
+  for (const [name, listed] of [["NotJson", "not json"], ["NotAList", "{}"], ["AnEntryWithoutAnInstallPath", '[{"id":"keel@keel"}]']]) {
+    it(`reviewerFingerprint_isAllNullAndWarned_whenThePluginListIs${name}`, () => {
+      givenPluginServedFrom(null)
+      fs.writeFileSync(path.join(scenarios, "plugins.json"), listed)
+      play([{ result: result() }])
+      const [completed, report] = runEval("--repeat", "1")
+      assert.equal(completed.status, 0, completed.stderr)
+      assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({}), null])
+      assert.ok(completed.stderr.includes("review-eval: reviewer files not fingerprinted: plugin list output is not"), completed.stderr)
+    })
+  }
+
   it("reviewerChangedDuringTheRun_isRecordedAfterTheRunThatSawIt_andWarned", () => {
     const servedRoot = path.join(box.root, "served-keel")
     givenPluginServedFrom({ readFromFolder: servedRoot })

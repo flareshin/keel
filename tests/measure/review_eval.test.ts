@@ -699,7 +699,8 @@ describe("review-eval cli", () => {
     assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({}), null])
   })
 
-  for (const [name, listed] of [["NotJson", "not json"], ["NotAList", "{}"], ["AnEntryWithoutAnInstallPath", '[{"id":"keel@keel"}]']]) {
+  const UNREADABLE_PLUGIN_LISTS: [string, string][] = [["NotJson", "not json"], ["NotAList", "{}"], ["AnEntryWithoutAnInstallPath", '[{"id":"keel@keel"}]']]
+  for (const [name, listed] of UNREADABLE_PLUGIN_LISTS) {
     it(`reviewerFingerprint_isAllNullAndWarned_whenThePluginListIs${name}`, () => {
       givenPluginServedFrom(null)
       fs.writeFileSync(path.join(scenarios, "plugins.json"), listed)

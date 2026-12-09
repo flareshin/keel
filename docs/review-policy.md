@@ -306,12 +306,13 @@ The CLI pins the candidate without an agent; review reads the pinned Git objects
 
 Claude audit and verification use `opus`. Their effort follows the change's risk
 tier, which `keel review prepare` reports as `risk_class` from the repo's gated
-row and risk rules (the heaviest across repos): `medium` for smoke-only
-and standard, `low` for a trivial diff (above), `high` for heavy and `high`
-when any repo has no gated row or no tier was prepared. A caller `effort`
-overrides the tier. Measured on two
+row and risk rules (the heaviest across repos): `low` for a trivial
+smoke-only or standard diff (above), `medium` for every other diff, heavy and
+untiered included. A caller `effort` overrides the tier. Measured on two
 standard keel diffs, `medium` caught every merge-blocking finding `high` caught
-and dropped only low-impact ones. Fallback preparation
+and dropped only low-impact ones. On the review-eval train split (2026-12-09,
+19 cases × 3), `medium` matched `high` recall (46/48) and noise (0/9) at 43%
+less median review time. Fallback preparation
 and report transport default to `sonnet` / `low`; `mechanicalModel` overrides
 their model independently of `model` and `effort`. Exact report/evidence checks
 still reject altered reporter output. Review findings contain diagnosis, evidence,

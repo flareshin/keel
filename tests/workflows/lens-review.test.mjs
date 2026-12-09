@@ -121,10 +121,10 @@ test('lensReview_usesSonnetForTransportAndOpusForJudgment_whenModelsAreOmitted',
   assert.equal(result.verdict, 'NEEDS_FIXES')
   assert.deepEqual(rt.record.agents.map(({ opts }) => [opts.label, opts.model, opts.effort]), [
     ['prepare', 'sonnet', 'low'],
-    ['audit:contract', 'opus', 'high'],
-    ['audit:writing-readable-code', 'opus', 'high'],
-    ['audit:rule-checks', 'opus', 'high'],
-    ['verify:contract', 'opus', 'high'],
+    ['audit:contract', 'opus', 'medium'],
+    ['audit:writing-readable-code', 'opus', 'medium'],
+    ['audit:rule-checks', 'opus', 'medium'],
+    ['verify:contract', 'opus', 'medium'],
     ['report', 'sonnet', 'low'],
   ])
   assert.equal(evidenceLines(result.report).length, 1)
@@ -169,13 +169,11 @@ async function runWithRiskClass(riskClass, extraArgs = {}, diffStat = NON_TRIVIA
   return { result, auditEfforts }
 }
 
-test('lensReview_scalesAuditEffortWithThePreparedRiskClass_whenNoEffortIsGiven', async () => {
-  const cases = [['smoke-only', 'medium'], ['standard', 'medium'], ['heavy', 'high'], ['light', 'high'],
-    [undefined, 'high'], [null, 'high'], ['unknown', 'high'], ['__proto__', 'high']]
-  for (const [riskClass, effort] of cases) {
+test('lensReview_auditsAtMedium_whateverThePreparedRiskClass_whenNoEffortIsGiven', async () => {
+  for (const riskClass of ['smoke-only', 'standard', 'heavy', 'light', undefined, null, 'unknown', '__proto__']) {
     const { result, auditEfforts } = await runWithRiskClass(riskClass)
-    assert.equal(result.effort, effort, String(riskClass))
-    assert.deepEqual(auditEfforts, [effort, effort, effort], String(riskClass))
+    assert.equal(result.effort, 'medium', String(riskClass))
+    assert.deepEqual(auditEfforts, ['medium', 'medium', 'medium'], String(riskClass))
   }
 })
 
@@ -185,8 +183,8 @@ test('lensReview_auditsATrivialDiffAtLowEffort_whenTheTierIsNotHeavy', async () 
     ['standard', ' 2 files changed, 6 insertions(+), 4 deletions(-)', 'low'],
     ['standard', ' 2 files changed, 6 insertions(+), 5 deletions(-)', 'medium'],
     ['standard', ' 3 files changed, 3 insertions(+)', 'medium'],
-    ['heavy', ' 1 file changed, 1 insertion(+)', 'high'],
-    [null, ' 1 file changed, 1 insertion(+)', 'high'],
+    ['heavy', ' 1 file changed, 1 insertion(+)', 'medium'],
+    [null, ' 1 file changed, 1 insertion(+)', 'medium'],
     ['standard', '', 'medium'],
   ]
   for (const [riskClass, diffStat, effort] of cases) {

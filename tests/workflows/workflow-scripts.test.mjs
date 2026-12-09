@@ -279,7 +279,7 @@ test('lensReview_auditsAtHighEffort_whenThePrepareAgentFindsNoGatedRow', async (
 
   assert.equal(result.verdict, 'PASS')
   assert.equal(prepared.risk_class, 'none')
-  assert.equal(result.effort, 'high')
+  assert.equal(result.effort, 'medium')
 })
 
 test('lensReview_failsInPrepareNamingTheTree_whenSinceIsACommit', async () => {

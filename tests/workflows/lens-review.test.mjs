@@ -1685,6 +1685,31 @@ test('lensReview_givesNoBreakdown_whenTheReviewIsIncomplete', async () => {
   assert.match(scoreBreakdown(result.report), /^Score breakdown \([^)]*\): n\/a \(the review is incomplete\)$/)
 })
 
+function scoreRelay(report) {
+  return report.split('\n\n').find((block) => block.startsWith('Score relay'))
+}
+
+test('lensReview_tellsTheCallerToRelayEveryLensScoreAndDeduction_afterTheBreakdown', async () => {
+  const rt = createRuntime({ respond: responder({}) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  const blocks = result.report.split('\n\n')
+  assert.equal(blocks.indexOf(scoreRelay(result.report)), blocks.indexOf(scoreBreakdown(result.report)) + 1)
+  assert.match(scoreRelay(result.report), /every lens with its score, lowest first, full marks included/)
+  assert.match(scoreRelay(result.report), /\(high -22 blocks the merge, medium -11 blocks the merge, low -1 does not block;/)
+  assert.match(scoreRelay(result.report), /explain each deduction in the breakdown: what the problem is, why it matters, how it is fixed\.$/)
+})
+
+test('lensReview_tellsTheCallerOnlyHighBlocks_inAFixDelta', async () => {
+  const [result] = await runDelta({ impact: 'low', priorFindings: ['a.py:3 drops the null check'] })
+  assert.match(scoreRelay(result.report), /\(high -22 blocks the merge, medium -11 does not block, low -1 does not block;/)
+})
+
+test('lensReview_tellsTheCallerWhyTheScoreIsNa_whenTheReviewIsIncomplete', async () => {
+  const rt = createRuntime({ respond: responder({ audits: { 'rule-checks': null } }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(scoreRelay(result.report), 'Score relay: tell the owner the score is n/a and name the lens that did not run or the finding left unverified.')
+})
+
 test('reviewScore_readsBackTheScoreAndLensScores_thatTheWorkflowReportWrites', async () => {
   const audits = { contract: { findings: [finding('c1', 'medium')] }, 'writing-readable-code': { findings: [finding('r1', 'low')] } }
   const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' }, r1: { verdict: 'CONFIRMED', evidence: 'reran' } }

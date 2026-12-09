@@ -4,28 +4,20 @@ import { dataLines } from "./datafiles.ts"
 import { InvalidUtf8Error, isFile, isSystemError, readUtf8, resolveLinks } from "./files.ts"
 import { GitError, runGitOrThrow } from "./gitutil.ts"
 import { isJsonObject, parseJson } from "./json.ts"
-import type { JsonObject, JsonValue } from "./json.ts"
-import { FAIL, PASS, stderrExcerpt, WARN } from "./metrics.ts"
+import type { JsonValue } from "./json.ts"
+import { FAIL, PASS, WARN } from "./metrics.ts"
 import { isUnder, mainWorktreeOverlay } from "./overlay_checkout.ts"
-import { runProcess } from "./subprocess.ts"
-import { TimeoutExpired } from "./timeout.ts"
+import { installedPlugins, PluginListUnavailable } from "./plugin_list.ts"
+import type { Plugin } from "./plugin_list.ts"
 import { assertion, firstItems } from "./smoke_context.ts"
 import type { Assertion, SmokeContext } from "./smoke_context.ts"
 
 const REVIEWED_MODS_FILE = "reviewed-mods.txt"
-const PLUGIN_LIST_TIMEOUT_SECONDS = 60
-
-class PluginListUnavailable extends Error {}
-
-interface Plugin {
-  id: string
-  installPath: string
-}
 
 export function checkModTrust(ctx: SmokeContext): Assertion[] {
   let plugins: Plugin[]
   try {
-    plugins = installedPlugins()
+    plugins = installedPlugins(process.env["KEEL_CLAUDE"] || "claude")
   } catch (error) {
     if (error instanceof PluginListUnavailable) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${error.message}`)]
     throw error
@@ -42,33 +34,6 @@ export function checkModTrust(ctx: SmokeContext): Assertion[] {
     return [assertion("mod-trust", "all", FAIL, detail)]
   }
   return [assertion("mod-trust", "all", PASS, `no unreviewed mod among ${plugins.length} plugins (${mods.length} mods)`)]
-}
-
-function installedPlugins(): Plugin[] {
-  const cli = process.env["KEEL_CLAUDE"] || "claude"
-  let completed
-  try {
-    completed = runProcess([cli, "plugin", "list", "--json"], { stdin: "ignore", timeoutSeconds: PLUGIN_LIST_TIMEOUT_SECONDS })
-  } catch (error) {
-    if (error instanceof TimeoutExpired || isSystemError(error)) throw new PluginListUnavailable(`${cli} plugin list --json: ${(error as Error).message}`)
-    throw error
-  }
-  if (completed.returncode !== 0) {
-    throw new PluginListUnavailable(`${cli} plugin list --json exited ${completed.returncode}: ${stderrExcerpt(completed)}`)
-  }
-  let plugins: JsonValue
-  try {
-    plugins = parseJson(completed.stdout)
-  } catch (error) {
-    if (error instanceof SyntaxError) throw new PluginListUnavailable("plugin list output is not JSON")
-    throw error
-  }
-  if (!isPluginList(plugins)) throw new PluginListUnavailable('plugin list output is not [{"id", "installPath"}, ...]')
-  return plugins
-}
-
-function isPluginList(value: JsonValue): value is JsonObject[] & Plugin[] {
-  return Array.isArray(value) && value.every((plugin) => isJsonObject(plugin) && typeof plugin["id"] === "string" && typeof plugin["installPath"] === "string")
 }
 
 function reviewedIdsIn(reviewedFile: string): Set<string> {

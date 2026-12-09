@@ -15,6 +15,7 @@ import * as env from "../lib/measurekit/env.ts"
 import { isFile, readUtf8 } from "../lib/measurekit/files.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject } from "../lib/measurekit/json.ts"
+import { PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
 import { CaseError, SPLITS } from "./lib/evalkit/cases.ts"
 import { cliConfigDir, servedFilesRoot } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
@@ -71,11 +72,16 @@ interface RunConfig {
   effort: string | null
   config_dir: string
   command: string[]
-  reviewer: { [file: string]: string | null }
+  reviewer_root: string | null
+  reviewer: ReviewerFingerprint
   cases: { id: string; split: string; clean: boolean }[]
 }
 
+type ReviewerFingerprint = { [file: string]: string | null }
+
 type LensPrompts = { [caseRun: string]: string | null }
+
+type ReviewerChanges = { [caseRun: string]: ReviewerFingerprint }
 
 interface Fault {
   case: string
@@ -109,8 +115,8 @@ function main(argv: string[]): number {
     return EXIT_OK
   }
   const rawDir = createRawDir(config)
-  const { grades, faults, lensPrompts } = runAll(cases, config, rawDir)
-  const report = buildReport(config, grades, faults, lensPrompts, rawDir)
+  const { grades, faults, lensPrompts, reviewerChanges } = runAll(cases, config, rawDir)
+  const report = buildReport(config, grades, faults, lensPrompts, reviewerChanges, rawDir)
   if (config.full_run) appendJsonl(path.join(env.logsDir(), SUMMARY_LOG), summaryLine(report))
   printJson(report)
   printSummary(report)
@@ -154,19 +160,30 @@ function planProblem(cases: ReviewCase[]): string | null {
 function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
   const configDir = cliConfigDir()
   const model = args.model
+  const reviewerRoot = servedReviewerRoot(configDir)
   return {
     full_run: args.split === undefined && args.caseId === undefined,
     repeat: args.repeat, model, timeout_seconds: args.timeoutSeconds, effort: args.effort, config_dir: configDir,
-    command: reviewCommand(model), reviewer: reviewerFingerprint(servedFilesRoot(configDir, env.keelHome())),
+    command: reviewCommand(model), reviewer_root: reviewerRoot, reviewer: reviewerFingerprint(reviewerRoot),
     cases: cases.map((planned) => ({ id: planned.id, split: planned.split, clean: planned.isClean })),
   }
 }
 
-function reviewerFingerprint(servedRoot: string): { [file: string]: string | null } {
-  const fingerprint: { [file: string]: string | null } = {}
+function servedReviewerRoot(configDir: string): string | null {
+  try {
+    return servedFilesRoot(configDir, env.keelHome(), CLAUDE_BINARY)
+  } catch (error) {
+    if (!(error instanceof PluginListUnavailable)) throw error
+    process.stderr.write(`review-eval: reviewer files not fingerprinted: ${error.message}\n`)
+    return null
+  }
+}
+
+function reviewerFingerprint(servedRoot: string | null): ReviewerFingerprint {
+  const fingerprint: ReviewerFingerprint = {}
   for (const name of REVIEWER_FILES) {
-    const servedPath = path.join(servedRoot, name)
-    fingerprint[name] = isFile(servedPath) ? createHash("sha256").update(fs.readFileSync(servedPath)).digest("hex") : null
+    const servedPath = servedRoot === null ? null : path.join(servedRoot, name)
+    fingerprint[name] = servedPath !== null && isFile(servedPath) ? createHash("sha256").update(fs.readFileSync(servedPath)).digest("hex") : null
   }
   return fingerprint
 }
@@ -178,10 +195,19 @@ function createRawDir(config: RunConfig): string {
   return rawDir
 }
 
-function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): { grades: RunGrade[]; faults: Fault[]; lensPrompts: LensPrompts } {
+interface RunAllResult {
+  grades: RunGrade[]
+  faults: Fault[]
+  lensPrompts: LensPrompts
+  reviewerChanges: ReviewerChanges
+}
+
+function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): RunAllResult {
   const grades: RunGrade[] = []
   const faults: Fault[] = []
   const lensPrompts: LensPrompts = {}
+  const reviewerChanges: ReviewerChanges = {}
+  let lastReviewer = config.reviewer
   for (const planned of cases) {
     for (let index = 1; index <= config.repeat; index++) {
       const run = runReview(planned, config.command, config.config_dir, config.timeout_seconds, config.effort)
@@ -194,9 +220,15 @@ function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): { grade
       else if (grade !== null) grades.push(grade)
       const outcome = fault !== null ? "FAULT " + fault : describe(grade as RunGrade)
       process.stderr.write(`  ${planned.id} ${index}/${config.repeat}: ${outcome}\n`)
+      const reviewer = reviewerFingerprint(config.reviewer_root)
+      if (stringifySorted(reviewer) !== stringifySorted(lastReviewer)) {
+        reviewerChanges[`${planned.id}-${index}`] = reviewer
+        process.stderr.write(`review-eval: reviewer files changed during ${planned.id}-${index}; compare this run's numbers with care\n`)
+        lastReviewer = reviewer
+      }
     }
   }
-  return { grades, faults, lensPrompts }
+  return { grades, faults, lensPrompts, reviewerChanges }
 }
 
 function describe(grade: RunGrade): string {
@@ -219,7 +251,9 @@ interface Report {
   full_run: boolean
   repeat: number
   effort: string | null
-  reviewer: RunConfig["reviewer"]
+  reviewer_root: string | null
+  reviewer: ReviewerFingerprint
+  reviewer_changes: ReviewerChanges
   raw_dir: string
   numbers: SuiteNumbers
   faults: Fault[]
@@ -227,9 +261,10 @@ interface Report {
   cases: { id: string; split: string; clean: boolean; runs: { run: number; pass: boolean; blocking: number }[] }[]
 }
 
-function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], lensPrompts: LensPrompts, rawDir: string): Report {
+function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], lensPrompts: LensPrompts, reviewerChanges: ReviewerChanges, rawDir: string): Report {
   return {
-    full_run: config.full_run, repeat: config.repeat, effort: config.effort, reviewer: config.reviewer, raw_dir: rawDir,
+    full_run: config.full_run, repeat: config.repeat, effort: config.effort,
+    reviewer_root: config.reviewer_root, reviewer: config.reviewer, reviewer_changes: reviewerChanges, raw_dir: rawDir,
     numbers: suiteNumbers(grades), faults, lens_prompts: lensPrompts,
     cases: config.cases.map((planned) => ({
       id: planned.id, split: planned.split, clean: planned.clean,
@@ -239,7 +274,11 @@ function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], len
 }
 
 function summaryLine(report: Report): object {
-  return { ts: utcSeconds(new Date()), reviewer: report.reviewer, repeat: report.repeat, effort: report.effort, numbers: report.numbers, faults: report.faults.length, lens_prompts: report.lens_prompts, raw_dir: path.basename(report.raw_dir) }
+  return {
+    ts: utcSeconds(new Date()), reviewer_root: report.reviewer_root, reviewer: report.reviewer, reviewer_changes: report.reviewer_changes,
+    repeat: report.repeat, effort: report.effort, numbers: report.numbers, faults: report.faults.length, lens_prompts: report.lens_prompts,
+    raw_dir: path.basename(report.raw_dir),
+  }
 }
 
 function floatText(value: number | null): string {

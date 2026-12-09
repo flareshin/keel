@@ -663,15 +663,61 @@ describe("review-eval cli", () => {
     assert.deepEqual([report.reviewer, summaryLines()[0].reviewer], [expected, expected])
   })
 
-  it("reviewerFingerprint_hashesTheKeelCheckoutsFiles_underThePluginInstall", () => {
+  function givenPluginServedFrom(plugin: object | null): void {
     writeUnder(box.data, "state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
     writeUnder(box.data, "workflows/lens-review.js", "stale linked copy\n")
+    writeUnder(box.keel, "workflows/lens-review.js", "the eval's own checkout, not served\n")
+    fs.writeFileSync(path.join(scenarios, "plugins.json"), JSON.stringify(plugin === null ? [] : [{ id: "keel@keel", installPath: path.join(box.data, "plugins", "cache", "keel"), ...plugin }]))
+  }
+
+  it("reviewerFingerprint_hashesTheFolderThePluginIsReadFrom_notTheEvalsCheckout", () => {
+    const servedRoot = path.join(box.root, "served-keel")
+    givenPluginServedFrom({ readFromFolder: servedRoot })
     const served = { "workflows/lens-review.js": "export const meta = { name: 'lens-review' }\n", "workflows/review-lenses.json": "{}\n", "agents/reporter.md": "# reporter\n" }
-    for (const [file, text] of Object.entries(served)) writeUnder(box.keel, file, text)
+    for (const [file, text] of Object.entries(served)) writeUnder(servedRoot, file, text)
     play([{ result: result() }])
     const [completed, report] = runEval("--repeat", "1")
     assert.equal(completed.status, 0, completed.stderr)
-    assert.deepEqual(report.reviewer, reviewerWith(served))
+    assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith(served), servedRoot])
+  })
+
+  it("reviewerFingerprint_hashesTheInstallPath_whenThePluginIsNotReadFromAFolder", () => {
+    const installPath = path.join(box.data, "plugins", "cache", "keel")
+    givenPluginServedFrom({})
+    writeUnder(installPath, "agents/auditor.md", "# cached auditor\n")
+    play([{ result: result() }])
+    const [completed, report] = runEval("--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({ "agents/auditor.md": "# cached auditor\n" }), installPath])
+  })
+
+  it("reviewerFingerprint_isAllNull_whenThePluginListNamesNoKeel", () => {
+    givenPluginServedFrom(null)
+    play([{ result: result() }])
+    const [completed, report] = runEval("--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({}), null])
+  })
+
+  it("reviewerChangedDuringTheRun_isRecordedAfterTheRunThatSawIt_andWarned", () => {
+    const servedRoot = path.join(box.root, "served-keel")
+    givenPluginServedFrom({ readFromFolder: servedRoot })
+    writeUnder(servedRoot, "workflows/lens-review.js", "before pull\n")
+    play([{ result: result() }, { result: result(), writes: { [path.join(servedRoot, "workflows/lens-review.js")]: "after pull\n" } }, { result: result() }])
+    const [completed, report] = runEval("--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    const changedRun = "mean-1-1"
+    const after = reviewerWith({ "workflows/lens-review.js": "after pull\n" })
+    assert.deepEqual(report.reviewer, reviewerWith({ "workflows/lens-review.js": "before pull\n" }))
+    assert.deepEqual([report.reviewer_changes, summaryLines()[0].reviewer_changes], [{ [changedRun]: after }, { [changedRun]: after }])
+    assert.ok(completed.stderr.includes(`reviewer files changed during ${changedRun}`), completed.stderr)
+  })
+
+  it("reviewerUnchanged_recordsNoChanges", () => {
+    play([{ result: result() }])
+    const [completed, report] = runEval("--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    assert.deepEqual([report.reviewer_changes, summaryLines()[0].reviewer_changes], [{}, {}])
   })
 
   it("dryRun_buildsEveryCaseAndCallsNothing", () => {

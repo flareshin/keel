@@ -19,10 +19,12 @@ interface Round {
   sleep?: number
   exit?: number
   stderr?: string
+  writes?: { [file: string]: string }
 }
 
 const SCENARIO_DIR = process.env["KEEL_TEST_SCENARIOS"] as string
 const CALLS_LOG = path.join(SCENARIO_DIR, "calls.jsonl")
+const PLUGIN_LIST = path.join(SCENARIO_DIR, "plugins.json")
 const SECOND_MS = 1000
 
 function previousCalls(): number {
@@ -49,7 +51,13 @@ function sleep(seconds: number): void {
   if (seconds > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * SECOND_MS)
 }
 
+function listPlugins(): number {
+  fs.writeSync(1, fs.existsSync(PLUGIN_LIST) ? fs.readFileSync(PLUGIN_LIST, "utf8") : "[]")
+  return 0
+}
+
 function main(): number {
+  if (process.argv.slice(2).join(" ") === "plugin list --json") return listPlugins()
   const prompt = fs.readFileSync(0, "utf8")
   const callIndex = previousCalls()
   fs.appendFileSync(CALLS_LOG, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), prompt, bgWaitCeiling: process.env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] ?? null }) + "\n")
@@ -58,6 +66,7 @@ function main(): number {
   const sessionId = `session-${callIndex}`
   fs.writeSync(1, JSON.stringify({ type: "system", subtype: "init", session_id: sessionId, model: "stub-model" }) + "\n")
   recordsOf(round).forEach((record, index) => writeRecord(sessionId, index, record))
+  for (const [file, text] of Object.entries(round.writes ?? {})) fs.writeFileSync(file, text)
   if (round.stderr !== undefined) fs.writeSync(2, round.stderr)
   sleep(round.sleep ?? 0)
   fs.writeSync(1, JSON.stringify({ type: "result", subtype: "success", result: "VERDICT: done" }) + "\n")

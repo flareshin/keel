@@ -1,7 +1,8 @@
 import fs from "node:fs"
 import path from "node:path"
 
-import { GITLINK_MODE, stateDir } from "../../lib/evidence/env.ts"
+import { NEEDS_FIXES } from "../../lib/evidence/chain.ts"
+import { GITLINK_MODE, iso, stateDir } from "../../lib/evidence/env.ts"
 import { writeTextAtomic } from "../../lib/link/atomic.ts"
 import { GitError as EvidenceGitError, treeEntry } from "../../lib/evidence/gitcmd.ts"
 import * as store from "../../lib/evidence/store.ts"
@@ -35,7 +36,6 @@ const ORIGIN_BRANCH_PREFIX = "refs/remotes/origin/"
 const MS_PER_MINUTE = 60_000
 const PERCENT = 100
 const PER_THOUSAND = 1000
-const NEEDS_FIXES_VERDICT = "NEEDS_FIXES"
 const ESCAPED_DEFECTS_NO_SOURCE = "no source"
 const FULL_SHA = /^[0-9a-f]{40}$/
 const BASELINE_DEFERRED = "deferred"
@@ -90,6 +90,7 @@ interface ReviewRecord {
   createdAt: string
   repoRoot: string | null
   isRoot: boolean
+  isLive: boolean
   verdict: string | null
 }
 
@@ -117,9 +118,9 @@ async function main(argv: string[]): Promise<number> {
   const ships = allShips.filter((ship) => isWithinWindow({ ts: ship.shippedAt }, since))
   const reviewEvidence = readEvidence("review")
   const approvalEvidence = readEvidence("approval")
-  const reviews = reviewRecords(reviewEvidence.readable)
-  const firstApprovals = firstApprovalByRootRun(approvalEvidence.readable)
   const now = new Date()
+  const reviews = reviewRecords(reviewEvidence.readable, iso(now))
+  const firstApprovals = firstApprovalByRootRun(approvalEvidence.readable)
   const cache = readReworkCache()
   const defectSources = await readDefectSources(since)
   locateShipHeads(allShips, defectSources.defects, reviews)
@@ -263,7 +264,7 @@ function readEvidence(kind: string): EvidenceRead {
   return { readable, unreadable: files.length - readable.length }
 }
 
-function reviewRecords(evidence: JsonObject[]): ReviewRecord[] {
+function reviewRecords(evidence: JsonObject[], nowIso: string): ReviewRecord[] {
   return evidence
     .filter((review) => typeof review["evidence_id"] === "string" && typeof review["repo"] === "string")
     .map((review) => ({
@@ -273,6 +274,7 @@ function reviewRecords(evidence: JsonObject[]): ReviewRecord[] {
       createdAt: review["created_at"] as string,
       repoRoot: typeof review["repo_root"] === "string" ? review["repo_root"] : null,
       isRoot: review["since"] === null || review["since"] === undefined,
+      isLive: typeof review["expires_at"] === "string" && compareCodePoints(review["expires_at"], nowIso) >= 0,
       verdict: typeof review["verdict"] === "string" ? review["verdict"] : null,
     }))
 }
@@ -309,14 +311,14 @@ function summarizeRootReviews(ships: Ship[], reviews: ReviewRecord[]) {
   const rootVerdicts = ships.map((ship) => rootReviewOf(ship, reviews)?.verdict ?? null).filter((verdict): verdict is string => verdict !== null)
   return {
     reviewed_ships: rootVerdicts.length,
-    needs_fixes_at_root: rootVerdicts.filter((verdict) => verdict === NEEDS_FIXES_VERDICT).length,
+    needs_fixes_at_root: rootVerdicts.filter((verdict) => verdict === NEEDS_FIXES).length,
     no_review_evidence: ships.length - rootVerdicts.length,
   }
 }
 
 function rootReviewOf(ship: Ship, reviews: ReviewRecord[]): ReviewRecord | undefined {
   if (ship.rootRunId === null) return undefined
-  return reviews.find((review) => review.isRoot && review.rootRunId === ship.rootRunId && sameRepo(review.repo, ship.repo))
+  return reviews.find((review) => review.isRoot && review.isLive && review.rootRunId === ship.rootRunId && sameRepo(review.repo, ship.repo))
 }
 
 function roundToTenth(value: number): number {

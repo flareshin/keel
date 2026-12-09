@@ -692,10 +692,8 @@ function describeScoreBreakdown(score, outcome, audit) {
 
 function describeScoreRelay(score) {
   if (score.value === null) return 'Score relay: tell the owner the score is n/a and name the lens that did not run or the finding left unverified.'
-  const blocking = PRIOR_FINDINGS ? FIX_DELTA_BLOCKING_IMPACT : BLOCKING_IMPACT
-  const severities = Object.entries(SCORE_PENALTY)
-    .map(([impact, penalty]) => `${impact} -${penalty} ${blocking.includes(impact) ? 'blocks the merge' : 'does not block'}`).join(', ')
-  return `Score relay: a total alone hides which part is weak. Tell the owner, in the owner's language, the total and a table of every lens with its score, lowest first, full marks included; name each severity in words with its cost (${severities}; a low skips the verifier, so it is not verified); and under the table explain each deduction in the breakdown: what the problem is, why it matters, how it is fixed.`
+  const costs = Object.entries(SCORE_PENALTY).map(([impact, penalty]) => `${impact} -${penalty}`).join(', ')
+  return `Score relay: a total alone hides which part is weak. Tell the owner, in the owner's language, the total and a table of every lens with its score, lowest first, full marks included; name each severity in words with its cost (${costs}; a low skips the verifier, so it is not verified); say a deduction blocks the merge only when its finding is listed under Merge-blocking, since severity alone does not decide that; and under the table explain each deduction in the breakdown: what the problem is, why it matters, how it is fixed.`
 }
 
 function byPenaltyDescending(a, b) {

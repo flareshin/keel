@@ -1694,14 +1694,18 @@ test('lensReview_tellsTheCallerToRelayEveryLensScoreAndDeduction_afterTheBreakdo
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   const blocks = result.report.split('\n\n')
   assert.equal(blocks.indexOf(scoreRelay(result.report)), blocks.indexOf(scoreBreakdown(result.report)) + 1)
-  assert.match(scoreRelay(result.report), /every lens with its score, lowest first, full marks included/)
-  assert.match(scoreRelay(result.report), /\(high -22 blocks the merge, medium -11 blocks the merge, low -1 does not block;/)
-  assert.match(scoreRelay(result.report), /explain each deduction in the breakdown: what the problem is, why it matters, how it is fixed\.$/)
+  assert.equal(scoreRelay(result.report), "Score relay: a total alone hides which part is weak. Tell the owner, in the owner's language, the total and a table of every lens with its score, lowest first, full marks included; name each severity in words with its cost (high -22, medium -11, low -1; a low skips the verifier, so it is not verified); say a deduction blocks the merge only when its finding is listed under Merge-blocking, since severity alone does not decide that; and under the table explain each deduction in the breakdown: what the problem is, why it matters, how it is fixed.")
 })
 
-test('lensReview_tellsTheCallerOnlyHighBlocks_inAFixDelta', async () => {
-  const [result] = await runDelta({ impact: 'low', priorFindings: ['a.py:3 drops the null check'] })
-  assert.match(scoreRelay(result.report), /\(high -22 blocks the merge, medium -11 does not block, low -1 does not block;/)
+test('lensReview_relayClaimsNoBlockBySeverity_whenAMediumWithoutReproPasses', async () => {
+  const audits = { contract: { findings: [{ ...finding('c1', 'medium'), repro: '' }] } }
+  const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' } }
+  const rt = createRuntime({ respond: responder({ audits, verdicts }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.verdict, 'PASS')
+  assert.match(scoreBreakdown(result.report), /-11 contract\/c1 \[medium\]/)
+  assert.doesNotMatch(scoreRelay(result.report), /medium -11 blocks/)
+  assert.match(scoreRelay(result.report), /blocks the merge only when its finding is listed under Merge-blocking/)
 })
 
 test('lensReview_tellsTheCallerWhyTheScoreIsNa_whenTheReviewIsIncomplete', async () => {

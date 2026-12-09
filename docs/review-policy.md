@@ -311,8 +311,10 @@ smoke-only or standard diff (above), `medium` for every other diff, heavy and
 untiered included. A caller `effort` overrides the tier. Measured on two
 standard keel diffs, `medium` caught every merge-blocking finding `high` caught
 and dropped only low-impact ones. On the review-eval train split (2026-12-09,
-19 cases × 3), `medium` matched `high` recall (46/48) and noise (0/9) at 43%
-less median review time. Fallback preparation
+19 untiered case repos × 3), `medium` matched `high` recall (46/48) and noise
+(0/9) at 43% less median review time; on the holdout split (7 × 2) `medium`
+hit 6/12 against 7/12 with no case dropping from 2/2 to 0/2. Heavy diffs were
+not measured apart. Fallback preparation
 and report transport default to `sonnet` / `low`; `mechanicalModel` overrides
 their model independently of `model` and `effort`. Exact report/evidence checks
 still reject altered reporter output. Review findings contain diagnosis, evidence,

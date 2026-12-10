@@ -16,7 +16,7 @@ import * as env from "../lib/measurekit/env.ts"
 import { readUtf8 } from "../lib/measurekit/files.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject } from "../lib/measurekit/json.ts"
-import { PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
+import { pluginListCli, PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
 import { CaseError, SPLITS } from "./lib/evalkit/cases.ts"
 import { cliConfigDir, servedFilesRoot, sha256 } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
@@ -172,7 +172,7 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
 
 function servedReviewerRoot(configDir: string): string | null {
   try {
-    const root = servedFilesRoot(configDir, CLAUDE_BINARY)
+    const root = servedFilesRoot(configDir, pluginListCli())
     if (root === null) warnUnfingerprinted(`the plugin list names no ${KEEL_PLUGIN_ID}`)
     return root
   } catch (error) {

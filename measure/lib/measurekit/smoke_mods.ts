@@ -23,17 +23,17 @@ export function checkModTrust(ctx: SmokeContext): Assertion[] {
     if (error instanceof PluginListUnavailable) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${error.message}`)]
     throw error
   }
-  const pathless = plugins.find((plugin) => plugin.installPath === undefined && !plugin.id.endsWith(BUILTIN_SUFFIX))
-  if (pathless !== undefined) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${pathless.id} is listed without an installPath`)]
+  const pathless = plugins.find((plugin) => servedFolder(plugin) === undefined && !plugin.id.endsWith(BUILTIN_SUFFIX))
+  if (pathless !== undefined) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${pathless.id} is listed without readFromFolder or installPath`)]
   const reviewedFile = path.join(ctx.overlayDir, REVIEWED_MODS_FILE)
   const reviewedIds = reviewedIdsIn(reviewedFile)
   const mainOverlay = mainWorktreeOverlay(ctx.overlayDir)
-  const mods = plugins.filter(isInstalledMod)
+  const mods = plugins.flatMap(servedMod)
   const unreviewed = mods
-    .filter((plugin) => !reviewedIds.has(plugin.id) && !isCommittedOverlayMod(plugin.installPath, mainOverlay))
+    .filter((plugin) => !reviewedIds.has(plugin.id) && !isCommittedOverlayMod(plugin.folder, mainOverlay))
     .map((plugin) => plugin.id)
   if (unreviewed.length > 0) {
-    const detail = `unreviewed mods: ${firstItems(unreviewed)}; read each with \`claude plugin validate <installPath>\`, then add its id to ${reviewedFile} or uninstall it`
+    const detail = `unreviewed mods: ${firstItems(unreviewed)}; read each with \`claude plugin validate <dir>\`, then add its id to ${reviewedFile} or uninstall it`
     return [assertion("mod-trust", "all", FAIL, detail)]
   }
   return [assertion("mod-trust", "all", PASS, `no unreviewed mod among ${plugins.length} plugins (${mods.length} mods)`)]
@@ -44,8 +44,13 @@ function reviewedIdsIn(reviewedFile: string): Set<string> {
   return new Set(dataLines(reviewedFile).map(([, line]) => line.trim()))
 }
 
-function isInstalledMod(plugin: Plugin): plugin is Plugin & { installPath: string } {
-  return plugin.installPath !== undefined && isMod(plugin.installPath)
+function servedFolder(plugin: Plugin): string | undefined {
+  return plugin.readFromFolder ?? plugin.installPath
+}
+
+function servedMod(plugin: Plugin): { id: string; folder: string }[] {
+  const folder = servedFolder(plugin)
+  return folder !== undefined && isMod(folder) ? [{ id: plugin.id, folder }] : []
 }
 
 function isMod(installPath: string): boolean {

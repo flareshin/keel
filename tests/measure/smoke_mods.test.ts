@@ -201,9 +201,21 @@ describe("mod-trust", () => {
     assertStatus("WARN", "mod check could not run: ")
   })
 
-  it("modTrust_warns_whenAPluginOtherThanABuiltinHasNoInstallPath", () => {
+  it("modTrust_warns_whenAPluginOtherThanABuiltinHasNoFolder", () => {
     harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", path: "/somewhere" }]))
-    assertStatus("WARN", "mod check could not run: a-mod@market is listed without an installPath")
+    assertStatus("WARN", "mod check could not run: a-mod@market is listed without readFromFolder or installPath")
+  })
+
+  it("modTrust_judgesTheFolderThePluginIsReadFrom_overItsInstallPath", () => {
+    const installPath = pluginDir("plugins/cache/a-mod", HOOKS_ONLY)
+    const readFromFolder = pluginDir("plugins/served/a-mod", MOD_HOOKS)
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", installPath, readFromFolder }]))
+    assertStatus("FAIL", "unreviewed mods: a-mod@market")
+  })
+
+  it("modTrust_judgesAPluginListedWithOnlyTheFolderItIsReadFrom", () => {
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", readFromFolder: pluginDir("plugins/served/a-mod", MOD_HOOKS) }]))
+    assertStatus("FAIL", "unreviewed mods: a-mod@market")
   })
 
   it("modTrust_warns_whenAPluginEntryHasANonStringInstallPath", () => {

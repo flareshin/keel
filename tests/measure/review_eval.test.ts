@@ -667,7 +667,8 @@ describe("review-eval cli", () => {
     writeUnder(box.data, "state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
     writeUnder(box.data, "workflows/lens-review.js", "stale linked copy\n")
     writeUnder(box.keel, "workflows/lens-review.js", "the eval's own checkout, not served\n")
-    fs.writeFileSync(path.join(scenarios, "plugins.json"), JSON.stringify(plugin === null ? [] : [{ id: "keel@keel", installPath: path.join(box.data, "plugins", "cache", "keel"), ...plugin }]))
+    fs.writeFileSync(path.join(scenarios, "plugins.json"), "[]")
+    box.write("stubs/plugins.json", JSON.stringify(plugin === null ? [] : [{ id: "keel@keel", installPath: path.join(box.data, "plugins", "cache", "keel"), ...plugin }]))
   }
 
   it("reviewerFingerprint_hashesTheFolderThePluginIsReadFrom_notTheEvalsCheckout", () => {
@@ -708,7 +709,7 @@ describe("review-eval cli", () => {
   for (const [name, listed] of UNREADABLE_PLUGIN_LISTS) {
     it(`reviewerFingerprint_isAllNullAndWarned_whenThePluginListIs${name}`, () => {
       givenPluginServedFrom(null)
-      fs.writeFileSync(path.join(scenarios, "plugins.json"), listed)
+      box.write("stubs/plugins.json", listed)
       play([{ result: result() }])
       const [completed, report] = runEval("--repeat", "1")
       assert.equal(completed.status, 0, completed.stderr)

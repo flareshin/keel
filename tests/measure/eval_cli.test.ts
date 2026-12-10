@@ -8,7 +8,7 @@ import path from "node:path"
 import { graderCommit } from "../../measure/evals/lib/evalkit/grade.ts"
 import { QUESTION_PROTOCOL } from "../../measure/evals/lib/evalkit/runner.ts"
 import { skillCatalogSha256 } from "../../measure/evals/lib/evalkit/skillcatalog.ts"
-import { ASK_EVENT, ASK_TEXT, EDIT_EVENT, MODEL, EvalSandbox, caseRow, initEvent, readJson, readJsonl, resultEvent, toolUse } from "./eval_helpers.ts"
+import { ASK_EVENT, ASK_TEXT, EDIT_EVENT, MODEL, SKILL, EvalSandbox, caseRow, initEvent, readJson, readJsonl, resultEvent, toolUse } from "./eval_helpers.ts"
 import type { RawRun } from "./eval_helpers.ts"
 import { CHECKOUT, charterRow, readText } from "./helpers.ts"
 
@@ -49,6 +49,48 @@ describe("eval cli", () => {
     const config = readJson(path.join(report.raw_dir as string, "config.json"))
     assert.deepEqual([config.keel_live, config.link_mode, config.claude_md_sha256], [true, "plugin", null])
     assert.equal(config.skill_md_sha256, createHash("sha256").update("# skill\n").digest("hex"))
+  })
+
+  it("fullRun_fingerprintsAndInjectsTheFilesThePluginServes_notTheCheckoutTheEvalRunsFrom", () => {
+    box.installKeelPlugin()
+    const served = path.join(box.root, "served")
+    box.write(`served/skills/${SKILL}/SKILL.md`, "# served skill\n")
+    box.write("served/PRINCIPLES.md", "# Served principles\n")
+    box.installPlugins([{ id: "keel@keel", installPath: path.join(box.root, "stale-cache"), readFromFolder: served }])
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.deepEqual([completed.status, report.eval_id], [0, "K4"], completed.stderr)
+    const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex")
+    const config = readJson(path.join(report.raw_dir, "config.json"))
+    assert.deepEqual(
+      [config.served_keel_root, config.principles_md_sha256, config.skill_md_sha256, config.session_context_sha256, config.skill_catalog_sha256],
+      [served, sha256("# Served principles\n"), sha256("# served skill\n"), sha256("# Served principles\n"), skillCatalogSha256(served, box.data)],
+    )
+    const argv: string[] = box.stubCalls()[0].argv
+    assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Served principles\n\n" + QUESTION_PROTOCOL)
+  })
+
+  it("fullRun_writesTheBaselineLine_whenThePluginListNamesNoKeel_underThePluginInstall", () => {
+    box.installKeelPlugin()
+    box.installPlugins([])
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const config = readJson(path.join(report.raw_dir, "config.json"))
+    assert.deepEqual(
+      [report.eval_id, config.keel_live, config.served_keel_root, config.principles_md_sha256, config.skill_md_sha256, config.session_context_sha256],
+      ["K4-v1baseline", false, null, null, null, null],
+    )
+  })
+
+  it("run_exitsTwoBeforeAnyRun_whenThePluginListCannotBeRead_underThePluginInstall", () => {
+    box.installKeelPlugin()
+    box.write("stubs/plugins.json", "{not json")
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const completed = box.runEval("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 2, completed.stderr)
+    assert.match(completed.stderr, /^eval: cannot find the folder the keel plugin is served from: plugin list output is not JSON/m)
+    assert.deepEqual([box.stubCalls().length, box.rawDirs().length], [0, 0])
   })
 
   it("fullRun_appendsTheSessionStartHookTextBeforeTheQuestionProtocol_andFingerprintsIt_underThePluginInstall", () => {

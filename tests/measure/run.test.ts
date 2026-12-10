@@ -275,6 +275,16 @@ describe("measure run", () => {
       assert.match(result.error, /measure\/evals\/eval --model m demo/)
     })
 
+    it("run_countsThePass_whenTheNewestLineMeasuredTheFilesThePluginServes_whileTheCheckoutDiffers", () => {
+      box.write(SKILL_FILE, "# skill in the checkout measure runs from\n")
+      box.write("served/skills/demo-skill/SKILL.md", "# served skill\n")
+      box.write("served/PRINCIPLES.md", "# Served principles\n")
+      box.installPlugins([{ id: "keel@keel", installPath: path.join(box.root, "stale-cache"), readFromFolder: path.join(box.root, "served") }])
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# served skill\n", "# Served principles\n") })
+      const [completed, result] = box.runJson("run", ["C-demo"])
+      assert.deepEqual([completed.status, result.count, result.status], [0, 1, "PASS"], completed.stderr)
+    })
+
     it("run_failsAsStale_whenThePrinciplesChangedAfterTheNewestPass", () => {
       box.write(SKILL_FILE, "# skill\n")
       givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# skill\n", "# Old principles\n") })

@@ -127,6 +127,7 @@ export class EvalSandbox extends MeasureSandbox {
     this.write("keel/PRINCIPLES.md", "# Principles\n")
     this.write("data/state/keel/link-state.json", JSON.stringify({ schema: 1, mode: "plugin" }))
     this.write("data/settings.json", JSON.stringify({ enabledPlugins: { "keel@keel": true } }))
+    this.installPlugins([{ id: "keel@keel", installPath: this.keel }])
   }
 
   writeRawDir(name: string, runs: RawRun[], options: { summaryEvalId?: string; repeat?: number; keelLive?: boolean; cases?: string[]; evalId?: string } = {}): string {

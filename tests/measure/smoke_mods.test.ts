@@ -63,7 +63,7 @@ describe("mod-trust", () => {
       ["empty-modules@market", pluginDir("plugins/empty-modules", JSON.stringify({ modules: [] }))],
       ["no-hooks@market", path.join(harness.box.root, "plugins", "no-hooks")],
     )
-    assertStatus("PASS", "no unreviewed mod among 3 plugins")
+    assertStatus("PASS", "no unreviewed mod among 3 plugins (0 mods)")
   })
 
   it("modTrust_skipsABuiltinPlugin_whichTheCliListsWithoutAnInstallPath", () => {

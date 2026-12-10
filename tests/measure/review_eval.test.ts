@@ -473,6 +473,11 @@ describe("pathsPastSeal", () => {
     assert.deepEqual(pathsPastSeal({ result: { cited } }, sealedNotes, "/h"), ["/h/.claude/projects/-h-git-svc/memory/incident.md", "/h/notes/vault/Learnings/x.md"])
   })
 
+  it("skipsTheWorkflowArgs_whoseLensPromptsMayNameASealedDir_withoutTheReviewerReadingIt", () => {
+    const record = { args: { lenses: [{ prompt: "memory slugs live at ~/git/svc/memory/<slug>.md" }] }, result: { summary: "read /h/git/svc/A.java" } }
+    assert.deepEqual(pathsPastSeal(record, seal, "/h"), ["/h/git/svc/A.java"])
+  })
+
   it("cutsACitedPathUnderASealedDirWithSpaces_atItsFirstSpaceAfterTheSealedDir", () => {
     const spaced = { sealed_dirs: ["/h/Documents/my notes/vault"], readable_roots: [] }
     const record = { result: { summary: "per ~/Documents/my notes/vault/Harness/Work log.md the route moved" } }

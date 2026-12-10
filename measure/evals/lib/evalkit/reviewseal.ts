@@ -23,7 +23,8 @@ export function sealArguments(seal: ReadSeal, writableDir: string): string[] {
 }
 
 export function pathsPastSeal(record: JsonObject, seal: ReadSeal, homeDir: string): string[] {
-  const text = JSON.stringify(record).replaceAll("~/", homeDir + "/")
+  const { args: _workflowInput, ...reviewerOutput } = record
+  const text = JSON.stringify(reviewerOutput).replaceAll("~/", homeDir + "/")
   const paths = seal.sealed_dirs.flatMap((sealed) => {
     const rootsInside = seal.readable_roots.filter((root) => isUnder(root, sealed))
     const cited = new RegExp(sealedPattern(sealed) + `(?:/[^${PATH_END}]*)?(?![^${PATH_END}])`, "g")

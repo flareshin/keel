@@ -13,6 +13,7 @@ import { assertion, firstItems } from "./smoke_context.ts"
 import type { Assertion, SmokeContext } from "./smoke_context.ts"
 
 const REVIEWED_MODS_FILE = "reviewed-mods.txt"
+const BUILTIN_SUFFIX = "@builtin"
 
 export function checkModTrust(ctx: SmokeContext): Assertion[] {
   let plugins: Plugin[]
@@ -22,6 +23,8 @@ export function checkModTrust(ctx: SmokeContext): Assertion[] {
     if (error instanceof PluginListUnavailable) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${error.message}`)]
     throw error
   }
+  const pathless = plugins.find((plugin) => plugin.installPath === undefined && !plugin.id.endsWith(BUILTIN_SUFFIX))
+  if (pathless !== undefined) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${pathless.id} is listed without an installPath`)]
   const reviewedFile = path.join(ctx.overlayDir, REVIEWED_MODS_FILE)
   const reviewedIds = reviewedIdsIn(reviewedFile)
   const mainOverlay = mainWorktreeOverlay(ctx.overlayDir)

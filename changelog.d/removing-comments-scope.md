@@ -1,2 +1,0 @@
-### Changed
-- removing-comments runs on an explicit request to strip the comments of named files, with those files as the scope; the comment-reviewer agent takes named files in place of a review base. Files that neither the diff changes nor the request names stay out of scope. Steps 4 and 6 and the K5.14 rule read the scope as the diff's files or the named files, and a standalone cleanup reports in the reply. C-no-comments gains train case r4, a named-file cleanup.

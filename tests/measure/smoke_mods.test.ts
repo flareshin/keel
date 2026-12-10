@@ -213,6 +213,13 @@ describe("mod-trust", () => {
     assertStatus("FAIL", "unreviewed mods: a-mod@market")
   })
 
+  it("modTrust_stillJudgesTheInstallPath_whenTheFolderThePluginIsReadFromIsNoMod", () => {
+    const installPath = pluginDir("plugins/cache/a-mod", MOD_HOOKS)
+    const readFromFolder = pluginDir("plugins/served/a-mod", HOOKS_ONLY)
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", installPath, readFromFolder }]))
+    assertStatus("FAIL", "unreviewed mods: a-mod@market")
+  })
+
   it("modTrust_judgesAPluginListedWithOnlyTheFolderItIsReadFrom", () => {
     harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", readFromFolder: pluginDir("plugins/served/a-mod", MOD_HOOKS) }]))
     assertStatus("FAIL", "unreviewed mods: a-mod@market")

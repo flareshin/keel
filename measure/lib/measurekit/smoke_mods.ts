@@ -23,15 +23,15 @@ export function checkModTrust(ctx: SmokeContext): Assertion[] {
     if (error instanceof PluginListUnavailable) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${error.message}`)]
     throw error
   }
-  const pathless = plugins.find((plugin) => servedFolder(plugin) === undefined && !plugin.id.endsWith(BUILTIN_SUFFIX))
+  const pathless = plugins.find((plugin) => listedFolders(plugin).length === 0 && !plugin.id.endsWith(BUILTIN_SUFFIX))
   if (pathless !== undefined) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${pathless.id} is listed without readFromFolder or installPath`)]
   const reviewedFile = path.join(ctx.overlayDir, REVIEWED_MODS_FILE)
   const reviewedIds = reviewedIdsIn(reviewedFile)
   const mainOverlay = mainWorktreeOverlay(ctx.overlayDir)
-  const mods = plugins.flatMap(servedMod)
+  const mods = plugins.flatMap(modFolders)
   const unreviewed = mods
-    .filter((plugin) => !reviewedIds.has(plugin.id) && !isCommittedOverlayMod(plugin.folder, mainOverlay))
-    .map((plugin) => plugin.id)
+    .filter((mod) => !reviewedIds.has(mod.id) && !mod.folders.every((folder) => isCommittedOverlayMod(folder, mainOverlay)))
+    .map((mod) => mod.id)
   if (unreviewed.length > 0) {
     const detail = `unreviewed mods: ${firstItems(unreviewed)}; read each with \`claude plugin validate <dir>\`, then add its id to ${reviewedFile} or uninstall it`
     return [assertion("mod-trust", "all", FAIL, detail)]
@@ -44,13 +44,13 @@ function reviewedIdsIn(reviewedFile: string): Set<string> {
   return new Set(dataLines(reviewedFile).map(([, line]) => line.trim()))
 }
 
-function servedFolder(plugin: Plugin): string | undefined {
-  return plugin.readFromFolder ?? plugin.installPath
+function listedFolders(plugin: Plugin): string[] {
+  return [...new Set([plugin.readFromFolder, plugin.installPath].filter((folder) => folder !== undefined))]
 }
 
-function servedMod(plugin: Plugin): { id: string; folder: string }[] {
-  const folder = servedFolder(plugin)
-  return folder !== undefined && isMod(folder) ? [{ id: plugin.id, folder }] : []
+function modFolders(plugin: Plugin): { id: string; folders: string[] }[] {
+  const folders = listedFolders(plugin).filter(isMod)
+  return folders.length > 0 ? [{ id: plugin.id, folders }] : []
 }
 
 function isMod(installPath: string): boolean {

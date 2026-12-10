@@ -647,6 +647,20 @@ describe("review-eval cli", () => {
     assert.deepEqual(regradeReport.past_seal, { "mean-1-1": [outside] })
   })
 
+  it("regrade_refusesARawDirWhoseSealIsMalformed", () => {
+    play([{ result: result() }])
+    const [, report] = runEval("--case", "mean-1", "--repeat", "1")
+    const configFile = path.join(report.raw_dir, "config.json")
+    const config = JSON.parse(readText(configFile))
+    const malformed = ["sealed", { sealed_dirs: "/h/git", readable_roots: [] }, { sealed_dirs: ["/h/git"] }]
+    const refusals = malformed.map((seal) => {
+      fs.writeFileSync(configFile, JSON.stringify({ ...config, seal }))
+      const [regraded] = runEval("--regrade", report.raw_dir)
+      return regraded.status !== 0 && regraded.stderr.includes("holds a malformed seal")
+    })
+    assert.deepEqual(refusals, [true, true, true])
+  })
+
   it("runWithoutAWorkflowRecord_isAFault_notAMiss", () => {
     play([{ record: false }])
     const [completed, report] = runEval("--case", "mean-1", "--repeat", "1")

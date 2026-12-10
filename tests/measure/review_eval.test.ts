@@ -451,7 +451,7 @@ describe("pathsPastSeal", () => {
   })
 
   it("isEmpty_forARecordThatStaysInsideTheReadableRoots", () => {
-    assert.deepEqual(pathsPastSeal({ result: { summary: "read /h/git/keel/workflows/lens-review.js" } }, seal, "/h"), [])
+    assert.deepEqual(pathsPastSeal({ result: { summary: "read /h/git/keel/workflows/lens-review.js, then ls /h/git/keel-overlay" } }, seal, "/h"), [])
   })
 })
 

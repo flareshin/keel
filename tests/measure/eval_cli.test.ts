@@ -54,7 +54,8 @@ describe("eval cli", () => {
   it("fullRun_fingerprintsAndInjectsTheFilesThePluginServes_notTheCheckoutTheEvalRunsFrom", () => {
     box.installKeelPlugin()
     const served = path.join(box.root, "served")
-    box.write(`served/skills/${SKILL}/SKILL.md`, "# served skill\n")
+    const servedSkill = "---\nname: refining-requests\ndescription: The copy the plugin serves.\n---\n"
+    box.write(`served/skills/${SKILL}/SKILL.md`, servedSkill)
     box.write("served/PRINCIPLES.md", "# Served principles\n")
     box.installPlugins([{ id: "keel@keel", installPath: path.join(box.root, "stale-cache"), readFromFolder: served }])
     box.seedSuite(box.askScenario(), box.editScenario())
@@ -64,8 +65,9 @@ describe("eval cli", () => {
     const config = readJson(path.join(report.raw_dir, "config.json"))
     assert.deepEqual(
       [config.served_keel_root, config.principles_md_sha256, config.skill_md_sha256, config.session_context_sha256, config.skill_catalog_sha256],
-      [served, sha256("# Served principles\n"), sha256("# served skill\n"), sha256("# Served principles\n"), skillCatalogSha256(served, box.data)],
+      [served, sha256("# Served principles\n"), sha256(servedSkill), sha256("# Served principles\n"), skillCatalogSha256(served, box.data)],
     )
+    assert.notEqual(config.skill_catalog_sha256, skillCatalogSha256(box.keel, box.data))
     const argv: string[] = box.stubCalls()[0].argv
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Served principles\n\n" + QUESTION_PROTOCOL)
   })

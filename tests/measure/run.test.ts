@@ -275,14 +275,17 @@ describe("measure run", () => {
       assert.match(result.error, /measure\/evals\/eval --model m demo/)
     })
 
-    it("run_countsThePass_whenTheNewestLineMeasuredTheFilesThePluginServes_whileTheCheckoutDiffers", () => {
-      box.write(SKILL_FILE, "# skill in the checkout measure runs from\n")
-      box.write("served/skills/demo-skill/SKILL.md", "# served skill\n")
+    it("run_countsThePassWithoutANote_whenTheNewestLineMeasuredTheFilesThePluginServes_whileTheCheckoutDiffers", () => {
+      const servedSkill = "---\nname: demo-skill\ndescription: The copy the plugin serves.\n---\n"
+      box.write(SKILL_FILE, "---\nname: demo-skill\ndescription: The checkout measure runs from.\n---\n")
+      box.write("served/skills/demo-skill/SKILL.md", servedSkill)
       box.write("served/PRINCIPLES.md", "# Served principles\n")
       box.installPlugins([{ id: "keel@keel", installPath: path.join(box.root, "stale-cache"), readFromFolder: path.join(box.root, "served") }])
-      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf("# served skill\n", "# Served principles\n") })
+      const servedCatalog = skillCatalogSha256(path.join(box.root, "served"), box.data)
+      assert.notEqual(servedCatalog, skillCatalogSha256(box.keel, box.data))
+      givenEvalLine({ ts: NOW_TS, pass: true, ...fingerprintOf(servedSkill, "# Served principles\n"), skill_catalog_sha256: servedCatalog })
       const [completed, result] = box.runJson("run", ["C-demo"])
-      assert.deepEqual([completed.status, result.count, result.status], [0, 1, "PASS"], completed.stderr)
+      assert.deepEqual([completed.status, result.count, result.status, result.note], [0, 1, "PASS", undefined], completed.stderr)
     })
 
     it("run_failsAsStale_whenThePrinciplesChangedAfterTheNewestPass", () => {

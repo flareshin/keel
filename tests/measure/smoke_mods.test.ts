@@ -201,8 +201,8 @@ describe("mod-trust", () => {
     assertStatus("WARN", "mod check could not run: ")
   })
 
-  it("modTrust_warns_whenAPluginEntryHasNoInstallPath", () => {
-    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", path: "/somewhere" }]))
+  it("modTrust_warns_whenAPluginEntryHasANonStringInstallPath", () => {
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", installPath: 7 }]))
     assertStatus("WARN", "mod check could not run: ")
   })
 })

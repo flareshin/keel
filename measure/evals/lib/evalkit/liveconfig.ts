@@ -128,7 +128,7 @@ export function servedKeelRoot(configDir: string, keelHome: string, cli: string)
 
 function keelPluginRoot(cli: string): string | null {
   const keel = installedPlugins(cli).find((plugin) => plugin.id === KEEL_PLUGIN_ID)
-  return keel === undefined ? null : keel.readFromFolder ?? keel.installPath
+  return keel?.readFromFolder ?? keel?.installPath ?? null
 }
 
 export function projectDirFor(cwd: string, configDir: string): string {

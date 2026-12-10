@@ -11,7 +11,7 @@ export class PluginListUnavailable extends Error {}
 
 export interface Plugin {
   id: string
-  installPath: string
+  installPath?: string
   readFromFolder?: string
 }
 
@@ -37,11 +37,15 @@ export function installedPlugins(cli: string): Plugin[] {
     if (error instanceof SyntaxError) throw new PluginListUnavailable("plugin list output is not JSON")
     throw error
   }
-  if (!isPluginList(plugins)) throw new PluginListUnavailable('plugin list output is not [{"id", "installPath"}, ...]')
+  if (!isPluginList(plugins)) throw new PluginListUnavailable('plugin list output is not [{"id", "installPath"?, "readFromFolder"?}, ...]')
   return plugins
 }
 
 function isPluginList(value: JsonValue): value is JsonObject[] & Plugin[] {
-  return Array.isArray(value) && value.every((plugin) => isJsonObject(plugin) && typeof plugin["id"] === "string" && typeof plugin["installPath"] === "string" &&
-    (plugin["readFromFolder"] === undefined || typeof plugin["readFromFolder"] === "string"))
+  return Array.isArray(value) && value.every((plugin) => isJsonObject(plugin) && typeof plugin["id"] === "string" &&
+    isAbsentOrString(plugin["installPath"]) && isAbsentOrString(plugin["readFromFolder"]))
+}
+
+function isAbsentOrString(value: JsonValue | undefined): boolean {
+  return value === undefined || typeof value === "string"
 }

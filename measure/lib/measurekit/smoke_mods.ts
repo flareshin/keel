@@ -25,7 +25,7 @@ export function checkModTrust(ctx: SmokeContext): Assertion[] {
   const reviewedFile = path.join(ctx.overlayDir, REVIEWED_MODS_FILE)
   const reviewedIds = reviewedIdsIn(reviewedFile)
   const mainOverlay = mainWorktreeOverlay(ctx.overlayDir)
-  const mods = plugins.filter((plugin) => isMod(plugin.installPath))
+  const mods = plugins.filter(isInstalledMod)
   const unreviewed = mods
     .filter((plugin) => !reviewedIds.has(plugin.id) && !isCommittedOverlayMod(plugin.installPath, mainOverlay))
     .map((plugin) => plugin.id)
@@ -39,6 +39,10 @@ export function checkModTrust(ctx: SmokeContext): Assertion[] {
 function reviewedIdsIn(reviewedFile: string): Set<string> {
   if (!isFile(reviewedFile)) return new Set()
   return new Set(dataLines(reviewedFile).map(([, line]) => line.trim()))
+}
+
+function isInstalledMod(plugin: Plugin): plugin is Plugin & { installPath: string } {
+  return plugin.installPath !== undefined && isMod(plugin.installPath)
 }
 
 function isMod(installPath: string): boolean {

@@ -15,7 +15,7 @@ import { compactUtcSeconds, utcSeconds } from "../lib/measurekit/dates.ts"
 import * as env from "../lib/measurekit/env.ts"
 import { readUtf8 } from "../lib/measurekit/files.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
-import type { JsonObject } from "../lib/measurekit/json.ts"
+import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
 import { pluginListCli, PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
 import { CaseError, SPLITS } from "./lib/evalkit/cases.ts"
 import { cliConfigDir, servedFilesRoot, sha256 } from "./lib/evalkit/liveconfig.ts"
@@ -354,7 +354,7 @@ function regrade(rawDir: string, cases: ReviewCase[]): number {
     process.stderr.write(`review-eval: case(s) ${unknown.join(", ")} are no longer in the case files\n`)
     return EXIT_USAGE
   }
-  const seal = readSeal(null, cliConfigDir())
+  const seal = recordedSeal(rawDir)
   const pastSeal: PastSeal = {}
   const graded = records.filter((record) => !record["fault"]).map((record) => {
     const reviewed = byId.get(record["case"] as string) as ReviewCase
@@ -370,6 +370,24 @@ function regrade(rawDir: string, cases: ReviewCase[]): number {
   })
   process.stderr.write(`review-eval: regrade ${same}/${graded.length} runs graded the same\n`)
   return same === graded.length ? EXIT_OK : EXIT_NEGATIVE
+}
+
+function recordedSeal(rawDir: string): ReadSeal {
+  const config = parseJson(readUtf8(path.join(rawDir, "config.json")))
+  if (!isJsonObject(config)) throw new TypeError(`config.json of ${rawDir} is not an object: ${displayText(config)}`)
+  const seal = config["seal"]
+  if (seal !== undefined) {
+    if (!isJsonObject(seal) || typeof seal["sealed_dir"] !== "string" || !isStringList(seal["readable_roots"])) {
+      throw new TypeError(`config.json of ${rawDir} holds a malformed seal: ${displayText(seal)}`)
+    }
+    return { sealed_dir: seal["sealed_dir"], readable_roots: seal["readable_roots"] }
+  }
+  const reviewerRoot = config["reviewer_root"]
+  return readSeal(typeof reviewerRoot === "string" ? reviewerRoot : null, cliConfigDir())
+}
+
+function isStringList(value: JsonValue | undefined): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string")
 }
 
 function savedWorkflow(rawDir: string, reviewed: ReviewCase, record: JsonObject): JsonObject {

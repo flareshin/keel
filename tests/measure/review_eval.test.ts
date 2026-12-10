@@ -573,6 +573,21 @@ describe("review-eval cli", () => {
     assert.deepEqual([report.past_seal, regradeReport.past_seal], [{ "mean-1-1": [outside] }, { "mean-1-1": [outside] }])
   })
 
+  it("regrade_judgesPastSealByTheRunsRecordedSeal_orByItsRecordedReviewerRootWhenItHasNone", () => {
+    const servedRoot = path.join(box.root, "home", "git", "served-keel")
+    const cited = path.join(servedRoot, "docs", "review-policy.md")
+    play([{ result: result([], [finding(`${cited}:30 says so`)]) }])
+    const [, report] = runEval("--case", "mean-1", "--repeat", "1")
+    const configFile = path.join(report.raw_dir, "config.json")
+    const config = JSON.parse(readText(configFile))
+    fs.writeFileSync(configFile, JSON.stringify({ ...config, seal: { ...config.seal, readable_roots: [...config.seal.readable_roots, servedRoot] } }))
+    const [, withSeal] = runEval("--regrade", report.raw_dir)
+    delete config.seal
+    fs.writeFileSync(configFile, JSON.stringify({ ...config, reviewer_root: servedRoot }))
+    const [, withReviewerRootOnly] = runEval("--regrade", report.raw_dir)
+    assert.deepEqual([report.past_seal, withSeal.past_seal, withReviewerRootOnly.past_seal], [{ "mean-1-1": [cited] }, {}, {}])
+  })
+
   it("runWithoutAWorkflowRecord_isAFault_notAMiss", () => {
     play([{ record: false }])
     const [completed, report] = runEval("--case", "mean-1", "--repeat", "1")

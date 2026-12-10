@@ -701,7 +701,7 @@ describe("review-eval cli", () => {
   })
 
   const UNREADABLE_PLUGIN_LISTS: [string, string][] = [
-    ["NotJson", "not json"], ["NotAList", "{}"], ["AnEntryWithoutAnInstallPath", '[{"id":"keel@keel"}]'],
+    ["NotJson", "not json"], ["NotAList", "{}"], ["AnEntryWithANumericInstallPath", '[{"id":"keel@keel","installPath":7}]'],
     ["ANullEntry", "[null]"], ["AnEntryWithANumericId", '[{"id":7,"installPath":"/x"}]'],
     ["AnEntryWithANumericReadFromFolder", '[{"id":"keel@keel","installPath":"/x","readFromFolder":7}]'],
   ]

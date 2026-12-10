@@ -66,6 +66,11 @@ describe("mod-trust", () => {
     assertStatus("PASS", "no unreviewed mod among 3 plugins")
   })
 
+  it("modTrust_skipsABuiltinPlugin_whichTheCliListsWithoutAnInstallPath", () => {
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "cc-plugin-easel@builtin", version: "unknown", scope: "user", enabled: true }]))
+    assertStatus("PASS", "no unreviewed mod among 1 plugins")
+  })
+
   it("modTrust_countsAPluginAsAMod_whenItsHooksJsonDoesNotParse", () => {
     install(["broken@market", pluginDir("plugins/broken", '{"modules": ["./r.js"],}')])
     assertStatus("FAIL", "unreviewed mods: broken@market")

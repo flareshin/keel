@@ -72,6 +72,19 @@ describe("eval cli", () => {
     assert.equal(argv[argv.indexOf("--append-system-prompt") + 1], "# Served principles\n\n" + QUESTION_PROTOCOL)
   })
 
+  it("fullRun_findsTheServedKeel_whenThePluginListAlsoHoldsABuiltinPluginWithoutAnInstallPath", () => {
+    box.installKeelPlugin()
+    box.write("stubs/plugins.json", JSON.stringify([
+      { id: "cc-plugin-easel@builtin", version: "unknown", scope: "user", enabled: true },
+      { id: "keel@keel", installPath: path.join(box.root, "stale-cache"), readFromFolder: box.keel },
+    ]))
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const [completed, report] = box.runEvalJson("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 0, completed.stderr)
+    const config = readJson(path.join(report.raw_dir, "config.json"))
+    assert.deepEqual([report.eval_id, config.keel_live, config.served_keel_root], ["K4", true, box.keel])
+  })
+
   it("fullRun_writesTheBaselineLine_whenThePluginListNamesNoKeel_underThePluginInstall", () => {
     box.installKeelPlugin()
     box.installPlugins([])

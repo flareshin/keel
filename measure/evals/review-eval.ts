@@ -172,7 +172,7 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
 
 function servedReviewerRoot(configDir: string): string | null {
   try {
-    const root = servedFilesRoot(configDir, env.keelHome(), CLAUDE_BINARY)
+    const root = servedFilesRoot(configDir, CLAUDE_BINARY)
     if (root === null) warnUnfingerprinted(`the plugin list names no ${KEEL_PLUGIN_ID}`)
     return root
   } catch (error) {

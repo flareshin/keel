@@ -10,8 +10,9 @@ import { expandHome, isDir, isExecutable, isFile, isSystemError } from "./files.
 import { FIRES_LOG, isSyntheticSession, PROCEDURAL_KIND } from "./fireslog.ts"
 import { isJsonObject, parseJson } from "./json.ts"
 import type { JsonObject, JsonValue } from "./json.ts"
+import { pluginListCli } from "./plugin_list.ts"
 import { runProcess, runProcessAsync } from "./subprocess.ts"
-import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isConfigReadError } from "../../evals/lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, configFingerprint, isConfigReadError, servedKeelRoot } from "../../evals/lib/evalkit/liveconfig.ts"
 import type { ConfigFingerprint } from "../../evals/lib/evalkit/liveconfig.ts"
 import { SKILL_CATALOG_KEY, skillCatalogSha256 } from "../../evals/lib/evalkit/skillcatalog.ts"
 import { TimeoutExpired } from "./timeout.ts"
@@ -109,18 +110,25 @@ function staleReason(evalId: string, newest: JsonObject, skill: string): string 
 
 function currentFingerprint(evalId: string, skill: string): ConfigFingerprint {
   try {
-    return configFingerprint(cliConfigDir(), env.keelHome(), skill)
+    return configFingerprint(cliConfigDir(), currentKeelRoot(), skill)
   } catch (error) {
     if (isConfigReadError(error)) throw new MetricError(`cannot fingerprint the current config of eval ${evalId}: ${error.message}`)
     throw error
   }
 }
 
+let servedRoot: { keelRoot: string | null } | undefined
+
+function currentKeelRoot(): string | null {
+  servedRoot ??= { keelRoot: servedKeelRoot(cliConfigDir(), env.keelHome(), pluginListCli()) }
+  return servedRoot.keelRoot
+}
+
 function skillCatalogNote(evalId: string, newest: JsonObject): string | null {
   const recorded = newest[SKILL_CATALOG_KEY]
   if (typeof recorded !== "string") return null
   try {
-    if (skillCatalogSha256(env.keelHome(), cliConfigDir()) === recorded) return null
+    if (skillCatalogSha256(currentKeelRoot(), cliConfigDir()) === recorded) return null
   } catch (error) {
     if (isConfigReadError(error)) return `cannot hash the current skill catalog to compare with eval ${evalId}'s newest pass: ${error.message}`
     throw error

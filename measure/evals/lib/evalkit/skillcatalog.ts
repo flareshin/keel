@@ -12,8 +12,9 @@ const CONTINUATION_LINE = /^\s+\S/
 
 type CatalogEntry = [name: string | null, description: string | null]
 
-export function skillCatalogSha256(keelHome: string, configDir: string): string {
-  const skillFiles = new Set([...skillFilesUnder(keelHome), ...skillFilesUnder(configDir)].map(resolveLinks))
+export function skillCatalogSha256(keelRoot: string | null, configDir: string): string {
+  const keelSkillFiles = keelRoot === null ? [] : skillFilesUnder(keelRoot)
+  const skillFiles = new Set([...keelSkillFiles, ...skillFilesUnder(configDir)].map(resolveLinks))
   const entries = [...skillFiles].map((file) => JSON.stringify(catalogEntry(readUtf8(file)))).sort()
   return createHash("sha256").update(entries.join("\n")).digest("hex")
 }

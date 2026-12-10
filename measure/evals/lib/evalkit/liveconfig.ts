@@ -128,7 +128,10 @@ export function servedKeelRoot(configDir: string, keelHome: string, cli: string)
 
 function keelPluginRoot(cli: string): string | null {
   const keel = installedPlugins(cli).find((plugin) => plugin.id === KEEL_PLUGIN_ID)
-  return keel?.readFromFolder ?? keel?.installPath ?? null
+  if (keel === undefined) return null
+  const root = keel.readFromFolder ?? keel.installPath
+  if (root === undefined) throw new PluginListUnavailable(`${KEEL_PLUGIN_ID} is listed without readFromFolder or installPath`)
+  return root
 }
 
 export function projectDirFor(cwd: string, configDir: string): string {

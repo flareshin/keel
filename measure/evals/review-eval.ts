@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { createHash, randomBytes } from "node:crypto"
+import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 
+import { KEEL_PLUGIN_ID } from "../../lib/link/settings_json.ts"
 import {
   choiceOption, EXIT_NEGATIVE, EXIT_OK, EXIT_USAGE, flagOption, noPositionals, parseCommandLine, positiveIntOption, printJson, runMain,
   stringOption, usageError,
@@ -12,12 +13,12 @@ import type { CommandSpec } from "../lib/measurekit/cli.ts"
 import { appendJsonl, readJsonl } from "../lib/measurekit/datafiles.ts"
 import { compactUtcSeconds, utcSeconds } from "../lib/measurekit/dates.ts"
 import * as env from "../lib/measurekit/env.ts"
-import { isFile, readUtf8 } from "../lib/measurekit/files.ts"
+import { readUtf8 } from "../lib/measurekit/files.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject } from "../lib/measurekit/json.ts"
 import { PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
 import { CaseError, SPLITS } from "./lib/evalkit/cases.ts"
-import { cliConfigDir, servedFilesRoot } from "./lib/evalkit/liveconfig.ts"
+import { cliConfigDir, servedFilesRoot, sha256 } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "./lib/evalkit/reviewcases.ts"
 import { gradeResult, suiteNumbers } from "./lib/evalkit/reviewgrade.ts"
@@ -171,22 +172,24 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
 
 function servedReviewerRoot(configDir: string): string | null {
   try {
-    return servedFilesRoot(configDir, env.keelHome(), CLAUDE_BINARY)
+    const root = servedFilesRoot(configDir, env.keelHome(), CLAUDE_BINARY)
+    if (root === null) warnUnfingerprinted(`the plugin list names no ${KEEL_PLUGIN_ID}`)
+    return root
   } catch (error) {
     if (!(error instanceof PluginListUnavailable)) throw error
-    process.stderr.write(`review-eval: reviewer files not fingerprinted: ${error.message}\n`)
+    warnUnfingerprinted(error.message)
     return null
   }
 }
 
-function reviewerFingerprint(servedRoot: string | null): ReviewerFingerprint {
-  const fingerprint: ReviewerFingerprint = {}
-  for (const name of REVIEWER_FILES) fingerprint[name] = servedRoot === null ? null : fileSha256(path.join(servedRoot, name))
-  return fingerprint
+function warnUnfingerprinted(reason: string): void {
+  process.stderr.write(`review-eval: reviewer files not fingerprinted: ${reason}\n`)
 }
 
-function fileSha256(file: string): string | null {
-  return isFile(file) ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : null
+function reviewerFingerprint(servedRoot: string | null): ReviewerFingerprint {
+  const fingerprint: ReviewerFingerprint = {}
+  for (const name of REVIEWER_FILES) fingerprint[name] = servedRoot === null ? null : sha256(path.join(servedRoot, name))
+  return fingerprint
 }
 
 function createRawDir(config: RunConfig): string {

@@ -691,12 +691,13 @@ describe("review-eval cli", () => {
     assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({ "agents/auditor.md": "# cached auditor\n" }), installPath])
   })
 
-  it("reviewerFingerprint_isAllNull_whenThePluginListNamesNoKeel", () => {
+  it("reviewerFingerprint_isAllNullAndWarned_whenThePluginListNamesNoKeel", () => {
     givenPluginServedFrom(null)
     play([{ result: result() }])
     const [completed, report] = runEval("--repeat", "1")
     assert.equal(completed.status, 0, completed.stderr)
     assert.deepEqual([report.reviewer, report.reviewer_root], [reviewerWith({}), null])
+    assert.ok(completed.stderr.includes("review-eval: reviewer files not fingerprinted: the plugin list names no keel@keel"), completed.stderr)
   })
 
   const UNREADABLE_PLUGIN_LISTS: [string, string][] = [

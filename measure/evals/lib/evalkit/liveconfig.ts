@@ -153,7 +153,7 @@ function isGenerated(file: string): boolean {
   return firstLine(file) === GENERATED_CLAUDE_MD_HEADER
 }
 
-function sha256(file: string): string | null {
+export function sha256(file: string): string | null {
   if (!isFile(file)) return null
   return createHash("sha256").update(fs.readFileSync(file)).digest("hex")
 }

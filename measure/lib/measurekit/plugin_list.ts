@@ -15,6 +15,10 @@ export interface Plugin {
   readFromFolder?: string
 }
 
+export function pluginListCli(): string {
+  return process.env["KEEL_CLAUDE"] || "claude"
+}
+
 export function installedPlugins(cli: string): Plugin[] {
   let completed
   try {

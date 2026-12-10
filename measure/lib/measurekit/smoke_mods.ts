@@ -7,7 +7,7 @@ import { isJsonObject, parseJson } from "./json.ts"
 import type { JsonValue } from "./json.ts"
 import { FAIL, PASS, WARN } from "./metrics.ts"
 import { isUnder, mainWorktreeOverlay } from "./overlay_checkout.ts"
-import { installedPlugins, PluginListUnavailable } from "./plugin_list.ts"
+import { installedPlugins, pluginListCli, PluginListUnavailable } from "./plugin_list.ts"
 import type { Plugin } from "./plugin_list.ts"
 import { assertion, firstItems } from "./smoke_context.ts"
 import type { Assertion, SmokeContext } from "./smoke_context.ts"
@@ -17,7 +17,7 @@ const REVIEWED_MODS_FILE = "reviewed-mods.txt"
 export function checkModTrust(ctx: SmokeContext): Assertion[] {
   let plugins: Plugin[]
   try {
-    plugins = installedPlugins(process.env["KEEL_CLAUDE"] || "claude")
+    plugins = installedPlugins(pluginListCli())
   } catch (error) {
     if (error instanceof PluginListUnavailable) return [assertion("mod-trust", "all", WARN, `mod check could not run: ${error.message}`)]
     throw error

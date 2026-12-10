@@ -16,9 +16,10 @@ import { GitError } from "../lib/measurekit/gitutil.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
 import { allRows, enforcingSkill, loadLedgersFrom } from "../lib/measurekit/ledger.ts"
+import { pluginListCli, PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
 import { Case, CaseError, GRADED_CHANGE, GRADED_KEEP, loadCases, READABLE_CHANGE, selectCases, SPLITS, splitGaps } from "./lib/evalkit/cases.ts"
 import { faultReason, graderCommit, LEFTOVER_FAULT, runPasses } from "./lib/evalkit/grade.ts"
-import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, emptyVaultDirToRecreate, isConfigReadError, isKeelLive, runConfigFingerprint, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
+import { CONFIG_FINGERPRINT_KEYS, cliConfigDir, emptyVaultDirToRecreate, isConfigReadError, isKeelLive, runConfigFingerprint, servedKeelRoot, sessionContextToInject, suiteEvalId } from "./lib/evalkit/liveconfig.ts"
 import { SKILL_CATALOG_KEY, skillCatalogSha256 } from "./lib/evalkit/skillcatalog.ts"
 import { CLAUDE_BINARY, claudeCommand, DEFAULT_MAX_TURNS, findOnPath, runOnce, UNLOCKABLE_TOOLS } from "./lib/evalkit/runner.ts"
 import type { RunRecord } from "./lib/evalkit/runner.ts"
@@ -83,6 +84,7 @@ interface Plan {
   skillCatalogSha256: string | null
   fixture: string
   configDir: string
+  keelRoot: string | null
   keelLive: boolean
   timeoutSeconds: number
   emptyVaultDir: string | null
@@ -173,14 +175,15 @@ function buildPlan(args: EvalArgs): Plan {
   if (!isDir(fixture)) throw new PlanError(`no fixture repo at ${fixture}`)
   if (findOnPath(CLAUDE_BINARY) === null) throw new PlanError(`no \`${CLAUDE_BINARY}\` on PATH`)
   const configDir = cliConfigDir()
+  const keelRoot = readServedKeelRoot(configDir, keelHome)
   const model = args.model as string
   const settings = suiteRunSettings(keelHome, evalId)
-  const sessionContext = readSessionContext(configDir, keelHome, skill)
+  const sessionContext = readSessionContext(configDir, keelRoot, skill)
   const emptyVaultDir = sessionContext === null ? null : emptyVaultDirToRecreate()
   const command = claudeCommand(model, settings.unlockedTools, settings.maxTurns, sessionContext, emptyVaultDir)
   return {
-    evalId, skill, cases, fullRun, repeat: args.repeat, model, command, sessionContext, skillCatalogSha256: readSkillCatalog(keelHome, configDir), fixture, configDir,
-    keelLive: isKeelLive(configDir, keelHome, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds, emptyVaultDir,
+    evalId, skill, cases, fullRun, repeat: args.repeat, model, command, sessionContext, skillCatalogSha256: readSkillCatalog(keelRoot, configDir), fixture, configDir, keelRoot,
+    keelLive: isKeelLive(configDir, keelRoot, skill), timeoutSeconds: args.timeoutSeconds ?? settings.timeoutSeconds, emptyVaultDir,
   }
 }
 
@@ -192,18 +195,27 @@ function skillEnforcing(evalId: string, keelHome: string, overlayDir: string): s
   return skill
 }
 
-function readSessionContext(configDir: string, keelHome: string, skill: string): string | null {
+function readServedKeelRoot(configDir: string, keelHome: string): string | null {
   try {
-    return sessionContextToInject(configDir, keelHome, skill)
+    return servedKeelRoot(configDir, keelHome, pluginListCli())
+  } catch (error) {
+    if (error instanceof PluginListUnavailable) throw new PlanError(`cannot find the folder the keel plugin is served from: ${error.message}`)
+    throw error
+  }
+}
+
+function readSessionContext(configDir: string, keelRoot: string | null, skill: string): string | null {
+  try {
+    return sessionContextToInject(configDir, keelRoot, skill)
   } catch (error) {
     if (isSystemError(error)) throw new PlanError(`keel principles did not load: ${error.message}`)
     throw error
   }
 }
 
-function readSkillCatalog(keelHome: string, configDir: string): string {
+function readSkillCatalog(keelRoot: string | null, configDir: string): string {
   try {
-    return skillCatalogSha256(keelHome, configDir)
+    return skillCatalogSha256(keelRoot, configDir)
   } catch (error) {
     if (isConfigReadError(error)) throw new PlanError(`cannot hash the skill catalog: ${error.message}`)
     throw error
@@ -347,7 +359,7 @@ function loadRawDir(evalId: string, rawDir: string): { plan: Plan; results: RunR
   const plan: Plan = {
     evalId, skill: skillEnforcing(evalId, keelHome, overlayDir), cases: configured.filter((configuredCase) => (runsPerCase.get(configuredCase.id) ?? 0) > 0),
     fullRun, repeat, model: (config["model_observed"] || config["model_requested"]) as string, command: config["command"] as string[], sessionContext: null, skillCatalogSha256: null,
-    fixture: fixtureOf(keelHome, evalId), configDir: config["config_dir"] as string, keelLive: config["keel_live"] as boolean, timeoutSeconds,
+    fixture: fixtureOf(keelHome, evalId), configDir: config["config_dir"] as string, keelRoot: null, keelLive: config["keel_live"] as boolean, timeoutSeconds,
     emptyVaultDir: null,
   }
   const results = records.map((record) => regradedRun(rawDir, byId.get(recordCase(record)) as Case, record, plan))
@@ -439,10 +451,10 @@ function saveRun(rawDir: string, result: RunResult): void {
 function saveConfig(rawDir: string, plan: Plan, results: RunResult[], started: Date): void {
   const firstInit = results.map((result) => result.record.facts.stream.init).find((init) => init !== null) ?? {}
   const config: JsonObject = {
-    eval_id: plan.evalId, summary_eval_id: summaryEvalId(plan), keel_live: plan.keelLive, config_dir: plan.configDir, keel_home: env.keelHome(),
+    eval_id: plan.evalId, summary_eval_id: summaryEvalId(plan), keel_live: plan.keelLive, config_dir: plan.configDir, keel_home: env.keelHome(), served_keel_root: plan.keelRoot,
     model_requested: plan.model, model_observed: firstInit["model"] ?? null, cli_version: firstInit["claude_code_version"] ?? null,
     repeat: plan.repeat, cases: plan.cases.map((planned) => planned.id), command: plan.command, timeout_seconds: plan.timeoutSeconds,
-    started_ts: utcSeconds(started), ...runConfigFingerprint(plan.configDir, env.keelHome(), plan.skill, plan.sessionContext),
+    started_ts: utcSeconds(started), ...runConfigFingerprint(plan.configDir, plan.keelRoot, plan.skill, plan.sessionContext),
     [SKILL_CATALOG_KEY]: plan.skillCatalogSha256,
   }
   writeText(path.join(rawDir, "config.json"), stringifySorted(config, JSON_INDENT) + "\n")

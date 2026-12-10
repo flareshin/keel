@@ -171,7 +171,7 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
 
 function servedReviewerRoot(configDir: string): string | null {
   try {
-    return servedFilesRoot(configDir, env.keelHome(), CLAUDE_BINARY)
+    return servedFilesRoot(configDir, CLAUDE_BINARY)
   } catch (error) {
     if (!(error instanceof PluginListUnavailable)) throw error
     process.stderr.write(`review-eval: reviewer files not fingerprinted: ${error.message}\n`)

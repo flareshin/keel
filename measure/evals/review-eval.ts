@@ -25,6 +25,8 @@ import { gradeResult, suiteNumbers } from "./lib/evalkit/reviewgrade.ts"
 import type { MeasuredRecall, RunGrade, SplitNumbers, StageNumbers, StageRecall, SuiteNumbers } from "./lib/evalkit/reviewgrade.ts"
 import { BuildError, buildCaseRepo, lensPromptHash, reviewCommand, runFault, runReview } from "./lib/evalkit/reviewrun.ts"
 import type { ReviewRun } from "./lib/evalkit/reviewrun.ts"
+import { pathsPastSeal } from "./lib/evalkit/reviewseal.ts"
+import type { ReadSeal } from "./lib/evalkit/reviewseal.ts"
 import { CLAUDE_BINARY, findOnPath } from "./lib/evalkit/runner.ts"
 
 const DEFAULT_REPEAT = 3
@@ -33,6 +35,8 @@ const DEFAULT_TIMEOUT_SECONDS = 1800
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"]
 const RAW_DIR_PREFIX = "keel-review-eval-"
 const SUMMARY_LOG = "keel-review-eval.jsonl"
+const OWNER_CHECKOUTS = "git"
+const SERVED_SKILLS = "skills"
 const REVIEWER_FILES = ["agents/auditor.md", "agents/reporter.md", "workflows/adversarial-audit.js", "workflows/lens-review.js", "workflows/review-lenses.json"]
 const COMMAND: CommandSpec = {
   prog: "measure/evals/review-eval",
@@ -75,6 +79,7 @@ interface RunConfig {
   command: string[]
   reviewer_root: string | null
   reviewer: ReviewerFingerprint
+  seal: ReadSeal
   cases: { id: string; split: string; clean: boolean }[]
 }
 
@@ -83,6 +88,8 @@ type ReviewerFingerprint = { [file: string]: string | null }
 type LensPrompts = { [caseRun: string]: string | null }
 
 type ReviewerChanges = { [caseRun: string]: ReviewerFingerprint }
+
+type PastSeal = { [caseRun: string]: string[] }
 
 interface Fault {
   case: string
@@ -116,12 +123,12 @@ function main(argv: string[]): number {
     return EXIT_OK
   }
   const rawDir = createRawDir(config)
-  const { grades, faults, lensPrompts, reviewerChanges } = runAll(cases, config, rawDir)
-  const report = buildReport(config, grades, faults, lensPrompts, reviewerChanges, rawDir)
+  const runs = runAll(cases, config, rawDir)
+  const report = buildReport(config, runs, rawDir)
   if (config.full_run) appendJsonl(path.join(env.logsDir(), SUMMARY_LOG), summaryLine(report))
   printJson(report)
   printSummary(report)
-  return faults.length > 0 ? EXIT_NEGATIVE : EXIT_OK
+  return report.faults.length > 0 ? EXIT_NEGATIVE : EXIT_OK
 }
 
 function parseReviewEvalArgs(argv: string[]): ReviewEvalArgs {
@@ -162,12 +169,19 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
   const configDir = cliConfigDir()
   const model = args.model
   const reviewerRoot = servedReviewerRoot(configDir)
+  const seal = readSeal(reviewerRoot, configDir)
   return {
     full_run: args.split === undefined && args.caseId === undefined,
     repeat: args.repeat, model, timeout_seconds: args.timeoutSeconds, effort: args.effort, config_dir: configDir,
-    command: reviewCommand(model), reviewer_root: reviewerRoot, reviewer: reviewerFingerprint(reviewerRoot),
+    command: reviewCommand(model, seal, env.dataDir()), reviewer_root: reviewerRoot, reviewer: reviewerFingerprint(reviewerRoot), seal,
     cases: cases.map((planned) => ({ id: planned.id, split: planned.split, clean: planned.isClean })),
   }
+}
+
+function readSeal(reviewerRoot: string | null, configDir: string): ReadSeal {
+  const roots = [env.keelHome(), env.overlayDir(), reviewerRoot, path.join(configDir, SERVED_SKILLS)]
+  const readable = roots.filter((root): root is string => root !== null).map((root) => path.resolve(root))
+  return { sealed_dir: path.join(os.homedir(), OWNER_CHECKOUTS), readable_roots: [...new Set(readable)] }
 }
 
 function servedReviewerRoot(configDir: string): string | null {
@@ -204,6 +218,7 @@ interface RunAllResult {
   faults: Fault[]
   lensPrompts: LensPrompts
   reviewerChanges: ReviewerChanges
+  pastSeal: PastSeal
 }
 
 function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): RunAllResult {
@@ -211,6 +226,7 @@ function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): RunAllR
   const faults: Fault[] = []
   const lensPrompts: LensPrompts = {}
   const reviewerChanges: ReviewerChanges = {}
+  const pastSeal: PastSeal = {}
   let lastReviewer = config.reviewer
   for (const planned of cases) {
     for (let index = 1; index <= config.repeat; index++) {
@@ -219,6 +235,8 @@ function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): RunAllR
       const record = run.workflowRecord
       const grade = fault === null && record !== null ? gradeResult(planned, index, record["result"]) : null
       lensPrompts[`${planned.id}-${index}`] = record === null ? null : lensPromptHash(record, run.repo)
+      const escaped = record === null ? [] : pathsPastSeal(record, config.seal, os.homedir())
+      if (escaped.length > 0) pastSeal[`${planned.id}-${index}`] = escaped
       saveRun(rawDir, planned, index, run, fault, grade)
       if (fault !== null) faults.push({ case: planned.id, run: index, reason: fault })
       else if (grade !== null) grades.push(grade)
@@ -232,7 +250,7 @@ function runAll(cases: ReviewCase[], config: RunConfig, rawDir: string): RunAllR
       }
     }
   }
-  return { grades, faults, lensPrompts, reviewerChanges }
+  return { grades, faults, lensPrompts, reviewerChanges, pastSeal }
 }
 
 function describe(grade: RunGrade): string {
@@ -258,6 +276,8 @@ interface Report {
   reviewer_root: string | null
   reviewer: ReviewerFingerprint
   reviewer_changes: ReviewerChanges
+  seal: ReadSeal
+  past_seal: PastSeal
   raw_dir: string
   numbers: SuiteNumbers
   faults: Fault[]
@@ -265,10 +285,12 @@ interface Report {
   cases: { id: string; split: string; clean: boolean; runs: { run: number; pass: boolean; blocking: number }[] }[]
 }
 
-function buildReport(config: RunConfig, grades: RunGrade[], faults: Fault[], lensPrompts: LensPrompts, reviewerChanges: ReviewerChanges, rawDir: string): Report {
+function buildReport(config: RunConfig, runs: RunAllResult, rawDir: string): Report {
+  const { grades, faults, lensPrompts, reviewerChanges, pastSeal } = runs
   return {
     full_run: config.full_run, repeat: config.repeat, effort: config.effort,
-    reviewer_root: config.reviewer_root, reviewer: config.reviewer, reviewer_changes: reviewerChanges, raw_dir: rawDir,
+    reviewer_root: config.reviewer_root, reviewer: config.reviewer, reviewer_changes: reviewerChanges,
+    seal: config.seal, past_seal: pastSeal, raw_dir: rawDir,
     numbers: suiteNumbers(grades), faults, lens_prompts: lensPrompts,
     cases: config.cases.map((planned) => ({
       id: planned.id, split: planned.split, clean: planned.clean,
@@ -332,20 +354,28 @@ function regrade(rawDir: string, cases: ReviewCase[]): number {
     process.stderr.write(`review-eval: case(s) ${unknown.join(", ")} are no longer in the case files\n`)
     return EXIT_USAGE
   }
-  const graded = records.filter((record) => !record["fault"]).map((record) => ({ record, grade: regraded(rawDir, byId.get(record["case"] as string) as ReviewCase, record) }))
+  const seal = readSeal(null, cliConfigDir())
+  const pastSeal: PastSeal = {}
+  const graded = records.filter((record) => !record["fault"]).map((record) => {
+    const reviewed = byId.get(record["case"] as string) as ReviewCase
+    const workflow = savedWorkflow(rawDir, reviewed, record)
+    const escaped = pathsPastSeal(workflow, seal, os.homedir())
+    if (escaped.length > 0) pastSeal[`${reviewed.id}-${record["run"]}`] = escaped
+    return { record, grade: gradeResult(reviewed, record["run"] as number, workflow["result"]) }
+  })
   const same = graded.filter(({ record, grade }) => record["hit"] === grade.hit && record["blocking"] === grade.blocking).length
   printJson({
-    regraded_from: path.basename(path.normalize(rawDir)), runs: graded.length, same_grade: same,
+    regraded_from: path.basename(path.normalize(rawDir)), runs: graded.length, same_grade: same, past_seal: pastSeal,
     numbers: suiteNumbers(graded.map(({ grade }) => grade)),
   })
   process.stderr.write(`review-eval: regrade ${same}/${graded.length} runs graded the same\n`)
   return same === graded.length ? EXIT_OK : EXIT_NEGATIVE
 }
 
-function regraded(rawDir: string, reviewed: ReviewCase, record: JsonObject): RunGrade {
+function savedWorkflow(rawDir: string, reviewed: ReviewCase, record: JsonObject): JsonObject {
   const workflow = parseJson(readUtf8(path.join(rawDir, `${reviewed.id}-${record["run"]}.workflow.json`)))
   if (!isJsonObject(workflow)) throw new TypeError(`workflow record of ${reviewed.id} is not an object: ${displayText(workflow)}`)
-  return gradeResult(reviewed, record["run"] as number, workflow["result"])
+  return workflow
 }
 
 function writeJson(file: string, value: object): void {

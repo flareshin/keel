@@ -10,6 +10,8 @@ import type { JsonObject, JsonValue } from "../../../lib/measurekit/json.ts"
 import { projectDirFor } from "./liveconfig.ts"
 import { describeLocation } from "./reviewcases.ts"
 import type { ReviewCase } from "./reviewcases.ts"
+import { sealArguments } from "./reviewseal.ts"
+import type { ReadSeal } from "./reviewseal.ts"
 import { CLAUDE_BINARY, NEUTRAL_PROJECT_NAME, projectIdentity, runClaude, UNSIGNED } from "./runner.ts"
 import { summarizeStream } from "./stream.ts"
 
@@ -41,10 +43,10 @@ export interface CaseRepo {
   head: string
 }
 
-export function reviewCommand(model: string): string[] {
+export function reviewCommand(model: string, seal: ReadSeal, writableDir: string): string[] {
   return [
     CLAUDE_BINARY, "-p", "--model", model, "--output-format", "stream-json", "--verbose", "--strict-mcp-config",
-    "--allowedTools", ALLOWED_TOOLS, "--disallowedTools", DENIED_TOOLS, "--max-turns", String(MAX_TURNS),
+    "--allowedTools", ALLOWED_TOOLS, "--disallowedTools", DENIED_TOOLS, "--max-turns", String(MAX_TURNS), ...sealArguments(seal, writableDir),
   ]
 }
 

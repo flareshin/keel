@@ -11,6 +11,7 @@ import { loadReviewCases } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import { gradeResult, roundToFourDecimals, suiteNumbers } from "../../measure/evals/lib/evalkit/reviewgrade.ts"
 import { BuildError, buildCaseRepo, lensPromptHash, reviewPrompt } from "../../measure/evals/lib/evalkit/reviewrun.ts"
+import { pathsPastSeal } from "../../measure/evals/lib/evalkit/reviewseal.ts"
 import { runGitOrThrow } from "../../measure/lib/measurekit/gitutil.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
 import { CHECKOUT, MeasureSandbox, readText } from "./helpers.ts"
@@ -434,6 +435,26 @@ describe("lensPromptHash", () => {
   })
 })
 
+describe("pathsPastSeal", () => {
+  const seal = { sealed_dir: "/h/git", readable_roots: ["/h/git/keel", "/h/git/keel-overlay"] }
+
+  it("listsEachCitedPathUnderTheSealedDir_outsideTheReadableRoots_once", () => {
+    const record = {
+      result: { summary: "see /h/git/svc/A.java:4 and `/h/git/svc/A.java`", cited: ["/h/git/keel/docs/x.md", "/h/git/keel-overlay/y", "/h/git/keel-other/z.ts", "/h/gitlab/q"] },
+    }
+    assert.deepEqual(pathsPastSeal(record, seal, "/h"), ["/h/git/keel-other/z.ts", "/h/git/svc/A.java"])
+  })
+
+  it("readsTheHomeTildeSpelling_andTheSealedDirAlone", () => {
+    const record = { result: { summary: "ran ls /h/git, then grep -rn deactivate ~/git/svc/src" } }
+    assert.deepEqual(pathsPastSeal(record, seal, "/h"), ["/h/git", "/h/git/svc/src"])
+  })
+
+  it("isEmpty_forARecordThatStaysInsideTheReadableRoots", () => {
+    assert.deepEqual(pathsPastSeal({ result: { summary: "read /h/git/keel/workflows/lens-review.js" } }, seal, "/h"), [])
+  })
+})
+
 describe("review-eval cli", () => {
   let box: MeasureSandbox
   let scenarios: string
@@ -524,6 +545,32 @@ describe("review-eval cli", () => {
     assert.ok(call.argv.includes("--disallowedTools"))
     assert.ok(!call.argv.join(" ").includes("disableAllHooks"))
     assert.deepEqual(summaryLines(), [])
+  })
+
+  it("everyReview_readsOnlyTheKeelCheckoutsUnderHomeGit_andTheRunRecordsTheSeal", () => {
+    play([{ result: result() }])
+    const [completed, report] = runEval("--case", "mean-1", "--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    const argv: string[] = calls()[0].argv
+    const settings = JSON.parse(argv[argv.indexOf("--settings") + 1] as string)
+    const sealed = path.join(box.root, "home", "git")
+    const linkModeReviewerRoot = box.data
+    const readable = [box.keel, box.overlay, linkModeReviewerRoot, path.join(box.data, "skills")]
+    assert.equal(settings.permissions.blockFileToolReadsOutsideWorkingDirectories, true)
+    assert.deepEqual([settings.sandbox.enabled, settings.sandbox.failIfUnavailable, settings.sandbox.allowUnsandboxedCommands], [true, true, false])
+    assert.deepEqual(settings.sandbox.filesystem, { denyRead: [sealed], allowRead: readable, allowWrite: [box.data] })
+    assert.deepEqual(argv.filter((_, index) => argv[index - 1] === "--add-dir"), readable)
+    assert.deepEqual(report.seal, { sealed_dir: sealed, readable_roots: readable })
+  })
+
+  it("aRunWhoseRecordCitesACheckoutPastTheSeal_isListed_inTheReportAndTheRegrade", () => {
+    const outside = path.join(box.root, "home", "git", "other-service", "Client.java")
+    play([{ result: result([], [finding(`${outside}:43 still calls the route`)]) }, { result: result() }])
+    const [completed, report] = runEval("--case", "mean-1", "--repeat", "2")
+    assert.equal(completed.status, 0, completed.stderr)
+    const [regraded, regradeReport] = runEval("--regrade", report.raw_dir)
+    assert.equal(regraded.status, 0, regraded.stderr)
+    assert.deepEqual([report.past_seal, regradeReport.past_seal], [{ "mean-1-1": [outside] }, { "mean-1-1": [outside] }])
   })
 
   it("runWithoutAWorkflowRecord_isAFault_notAMiss", () => {

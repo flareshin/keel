@@ -85,6 +85,16 @@ describe("eval cli", () => {
     assert.deepEqual([report.eval_id, config.keel_live, config.served_keel_root], ["K4", true, box.keel])
   })
 
+  it("run_exitsTwoBeforeAnyRun_whenThePluginListNamesKeelWithoutAFolder_underThePluginInstall", () => {
+    box.installKeelPlugin()
+    box.write("stubs/plugins.json", JSON.stringify([{ id: "keel@keel", version: "unknown" }]))
+    box.seedSuite(box.askScenario(), box.editScenario())
+    const completed = box.runEval("K4", "--model", MODEL, ...RUN_ONCE)
+    assert.equal(completed.status, 2, completed.stderr)
+    assert.match(completed.stderr, /^eval: cannot find the folder the keel plugin is served from: keel@keel is listed without readFromFolder or installPath/m)
+    assert.deepEqual([box.stubCalls().length, box.rawDirs().length], [0, 0])
+  })
+
   it("fullRun_writesTheBaselineLine_whenThePluginListNamesNoKeel_underThePluginInstall", () => {
     box.installKeelPlugin()
     box.installPlugins([])

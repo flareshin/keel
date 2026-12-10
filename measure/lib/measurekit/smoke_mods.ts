@@ -53,16 +53,16 @@ function modFolders(plugin: Plugin): { id: string; folders: string[] }[] {
   return folders.length > 0 ? [{ id: plugin.id, folders }] : []
 }
 
-function isMod(installPath: string): boolean {
-  if (!isFile(path.join(installPath, "hooks", "hooks.json"))) return false
-  const modules = listedModules(installPath)
+function isMod(folder: string): boolean {
+  if (!isFile(path.join(folder, "hooks", "hooks.json"))) return false
+  const modules = listedModules(folder)
   return modules === null || modules.length > 0
 }
 
-function listedModules(installPath: string): string[] | null {
+function listedModules(folder: string): string[] | null {
   let hooks: JsonValue
   try {
-    hooks = parseJson(readUtf8(path.join(installPath, "hooks", "hooks.json")))
+    hooks = parseJson(readUtf8(path.join(folder, "hooks", "hooks.json")))
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof InvalidUtf8Error || isSystemError(error)) return null
     throw error
@@ -73,8 +73,8 @@ function listedModules(installPath: string): string[] | null {
   return modules as string[]
 }
 
-function isCommittedOverlayMod(installPath: string, overlay: string | null): boolean {
-  const mod = resolveLinks(installPath)
+function isCommittedOverlayMod(folder: string, overlay: string | null): boolean {
+  const mod = resolveLinks(folder)
   const modules = listedModules(mod)
   if (overlay === null || !isUnder(mod, new Set([overlay])) || modules === null) return false
   const moduleFiles = new Set(modules.map((module) => path.relative(overlay, resolveLinks(path.join(mod, "hooks", module)))))

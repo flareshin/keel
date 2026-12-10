@@ -220,6 +220,15 @@ describe("mod-trust", () => {
     assertStatus("FAIL", "unreviewed mods: a-mod@market")
   })
 
+  it("modTrust_fails_whenOnlyOneOfAPluginsModFoldersIsACommittedOverlayMod", () => {
+    const committed = commitOverlayMod()
+    const uncommitted = pluginDir("plugins/served/own", MOD_HOOKS)
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "own@overlay", installPath: committed, readFromFolder: uncommitted }]))
+    assertStatus("FAIL", "unreviewed mods: own@overlay")
+    harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "own@overlay", installPath: uncommitted, readFromFolder: committed }]))
+    assertStatus("FAIL", "unreviewed mods: own@overlay")
+  })
+
   it("modTrust_judgesAPluginListedWithOnlyTheFolderItIsReadFrom", () => {
     harness.box.write("stubs/plugins.json", JSON.stringify([{ id: "a-mod@market", readFromFolder: pluginDir("plugins/served/a-mod", MOD_HOOKS) }]))
     assertStatus("FAIL", "unreviewed mods: a-mod@market")

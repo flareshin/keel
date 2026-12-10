@@ -13,12 +13,12 @@ import type { CommandSpec } from "../lib/measurekit/cli.ts"
 import { appendJsonl, readJsonl } from "../lib/measurekit/datafiles.ts"
 import { compactUtcSeconds, utcSeconds } from "../lib/measurekit/dates.ts"
 import * as env from "../lib/measurekit/env.ts"
-import { readUtf8 } from "../lib/measurekit/files.ts"
+import { expandHome, readUtf8 } from "../lib/measurekit/files.ts"
 import { displayText, isJsonObject, JSON_INDENT, parseJson, stringifySorted } from "../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../lib/measurekit/json.ts"
 import { pluginListCli, PluginListUnavailable } from "../lib/measurekit/plugin_list.ts"
 import { CaseError, SPLITS } from "./lib/evalkit/cases.ts"
-import { cliConfigDir, servedFilesRoot, sha256 } from "./lib/evalkit/liveconfig.ts"
+import { cliConfigDir, declaredVaultRoot, servedFilesRoot, sha256 } from "./lib/evalkit/liveconfig.ts"
 import { loadReviewCases, selectReviewCases } from "./lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "./lib/evalkit/reviewcases.ts"
 import { gradeResult, suiteNumbers } from "./lib/evalkit/reviewgrade.ts"
@@ -37,6 +37,7 @@ const RAW_DIR_PREFIX = "keel-review-eval-"
 const SUMMARY_LOG = "keel-review-eval.jsonl"
 const OWNER_CHECKOUTS = "git"
 const SERVED_SKILLS = "skills"
+const SESSION_MEMORY_DIRS = path.join("projects", "*", "memory")
 const REVIEWER_FILES = ["agents/auditor.md", "agents/reporter.md", "workflows/adversarial-audit.js", "workflows/lens-review.js", "workflows/review-lenses.json"]
 const COMMAND: CommandSpec = {
   prog: "measure/evals/review-eval",
@@ -181,7 +182,9 @@ function runConfig(args: ReviewEvalArgs, cases: ReviewCase[]): RunConfig {
 function readSeal(reviewerRoot: string | null, configDir: string): ReadSeal {
   const roots = [env.keelHome(), env.overlayDir(), reviewerRoot, path.join(configDir, SERVED_SKILLS)]
   const readable = roots.filter((root): root is string => root !== null).map((root) => path.resolve(root))
-  return { sealed_dir: path.join(os.homedir(), OWNER_CHECKOUTS), readable_roots: [...new Set(readable)] }
+  const vaultRoot = declaredVaultRoot(env.overlayDir())
+  const sealed = [path.join(os.homedir(), OWNER_CHECKOUTS), vaultRoot === null ? null : path.resolve(expandHome(vaultRoot)), path.join(configDir, SESSION_MEMORY_DIRS)]
+  return { sealed_dirs: sealed.filter((dir): dir is string => dir !== null), readable_roots: [...new Set(readable)] }
 }
 
 function servedReviewerRoot(configDir: string): string | null {
@@ -377,13 +380,19 @@ function recordedSeal(rawDir: string): ReadSeal {
   if (!isJsonObject(config)) throw new TypeError(`config.json of ${rawDir} is not an object: ${displayText(config)}`)
   const seal = config["seal"]
   if (seal !== undefined) {
-    if (!isJsonObject(seal) || typeof seal["sealed_dir"] !== "string" || !isStringList(seal["readable_roots"])) {
+    const sealedDirs = isJsonObject(seal) ? recordedSealedDirs(seal) : undefined
+    if (!isJsonObject(seal) || !isStringList(sealedDirs) || !isStringList(seal["readable_roots"])) {
       throw new TypeError(`config.json of ${rawDir} holds a malformed seal: ${displayText(seal)}`)
     }
-    return { sealed_dir: seal["sealed_dir"], readable_roots: seal["readable_roots"] }
+    return { sealed_dirs: sealedDirs, readable_roots: seal["readable_roots"] }
   }
   const reviewerRoot = config["reviewer_root"]
   return readSeal(typeof reviewerRoot === "string" ? reviewerRoot : null, cliConfigDir())
+}
+
+function recordedSealedDirs(seal: JsonObject): JsonValue | undefined {
+  const singleDir = seal["sealed_dir"]
+  return typeof singleDir === "string" ? [singleDir] : seal["sealed_dirs"]
 }
 
 function isStringList(value: JsonValue | undefined): value is string[] {

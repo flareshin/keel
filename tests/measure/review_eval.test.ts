@@ -11,7 +11,7 @@ import { loadReviewCases } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import { gradeResult, roundToFourDecimals, suiteNumbers } from "../../measure/evals/lib/evalkit/reviewgrade.ts"
 import { BuildError, buildCaseRepo, lensPromptHash, reviewPrompt } from "../../measure/evals/lib/evalkit/reviewrun.ts"
-import { pathsPastSeal } from "../../measure/evals/lib/evalkit/reviewseal.ts"
+import { pathsPastSeal, sealArguments } from "../../measure/evals/lib/evalkit/reviewseal.ts"
 import { runGitOrThrow } from "../../measure/lib/measurekit/gitutil.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
 import { CHECKOUT, MeasureSandbox, readText } from "./helpers.ts"
@@ -435,8 +435,18 @@ describe("lensPromptHash", () => {
   })
 })
 
+describe("sealArguments", () => {
+  it("deniesFileToolReadsOfEachSealedDir_butNotOfOneThatHoldsAReadableRoot", () => {
+    const seal = { sealed_dirs: ["/h/git", "/h/notes/vault", "/h/.claude/projects/*/memory"], readable_roots: ["/h/git/keel", "/h/.claude"] }
+    const argv = sealArguments(seal, "/h/.claude")
+    const settings = JSON.parse(argv[argv.indexOf("--settings") + 1] as string)
+    assert.deepEqual(settings.permissions.deny, ["Read(//h/notes/vault/**)", "Read(//h/.claude/projects/*/memory/**)"])
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, seal.sealed_dirs)
+  })
+})
+
 describe("pathsPastSeal", () => {
-  const seal = { sealed_dir: "/h/git", readable_roots: ["/h/git/keel", "/h/git/keel-overlay"] }
+  const seal = { sealed_dirs: ["/h/git"], readable_roots: ["/h/git/keel", "/h/git/keel-overlay"] }
 
   it("listsEachCitedPathUnderTheSealedDir_outsideTheReadableRoots_once", () => {
     const record = {
@@ -452,6 +462,21 @@ describe("pathsPastSeal", () => {
 
   it("isEmpty_forARecordThatStaysInsideTheReadableRoots", () => {
     assert.deepEqual(pathsPastSeal({ result: { summary: "read /h/git/keel/workflows/lens-review.js, then ls /h/git/keel-overlay" } }, seal, "/h"), [])
+  })
+
+  it("listsCitationsUnderEverySealedDir_aStarMatchingOneSegment_evenInsideAReadableRootAboveTheSealedDir", () => {
+    const sealedNotes = { sealed_dirs: ["/h/git", "/h/notes/vault", "/h/.claude/projects/*/memory"], readable_roots: ["/h/git/keel", "/h/.claude"] }
+    const cited = [
+      "/h/notes/vault/Learnings/x.md", "~/.claude/projects/-h-git-svc/memory/incident.md", "/h/.claude/projects/-h-git-svc/s.jsonl",
+      "/h/.claude/projects/a/b/memory/y.md", "/h/.claude/skills/z/SKILL.md", "/h/git/keel/docs/x.md",
+    ]
+    assert.deepEqual(pathsPastSeal({ result: { cited } }, sealedNotes, "/h"), ["/h/.claude/projects/-h-git-svc/memory/incident.md", "/h/notes/vault/Learnings/x.md"])
+  })
+
+  it("cutsACitedPathUnderASealedDirWithSpaces_atItsFirstSpaceAfterTheSealedDir", () => {
+    const spaced = { sealed_dirs: ["/h/Documents/my notes/vault"], readable_roots: [] }
+    const record = { result: { summary: "per ~/Documents/my notes/vault/Harness/Work log.md the route moved" } }
+    assert.deepEqual(pathsPastSeal(record, spaced, "/h"), ["/h/Documents/my notes/vault/Harness/Work"])
   })
 })
 
@@ -553,14 +578,31 @@ describe("review-eval cli", () => {
     assert.equal(completed.status, 0, completed.stderr)
     const argv: string[] = calls()[0].argv
     const settings = JSON.parse(argv[argv.indexOf("--settings") + 1] as string)
-    const sealed = path.join(box.root, "home", "git")
+    const memory = path.join(box.data, "projects", "*", "memory")
+    const sealed = [path.join(box.root, "home", "git"), memory]
     const linkModeReviewerRoot = box.data
     const readable = [box.keel, box.overlay, linkModeReviewerRoot, path.join(box.data, "skills")]
-    assert.equal(settings.permissions.blockFileToolReadsOutsideWorkingDirectories, true)
+    assert.deepEqual(settings.permissions, { blockFileToolReadsOutsideWorkingDirectories: true, deny: sealed.map((dir) => `Read(/${dir}/**)`) })
     assert.deepEqual([settings.sandbox.enabled, settings.sandbox.failIfUnavailable, settings.sandbox.allowUnsandboxedCommands], [true, true, false])
-    assert.deepEqual(settings.sandbox.filesystem, { denyRead: [sealed], allowRead: readable, allowWrite: [box.data] })
+    assert.deepEqual(settings.sandbox.filesystem, { denyRead: sealed, allowRead: readable, allowWrite: [box.data] })
     assert.deepEqual(argv.filter((_, index) => argv[index - 1] === "--add-dir"), readable)
-    assert.deepEqual(report.seal, { sealed_dir: sealed, readable_roots: readable })
+    assert.deepEqual(report.seal, { sealed_dirs: sealed, readable_roots: readable })
+  })
+
+  it("theVaultTheOverlayDeclares_isSealedForBashAndTheFileTools_andItsCitationsArePastTheSeal", () => {
+    box.write("overlay/measure/evals/vault-root", "~/notes/vault/\n")
+    const vault = path.join(box.root, "home", "notes", "vault")
+    const memoryNote = path.join(box.data, "projects", "-home-git-svc", "memory", "incident.md")
+    play([{ result: result([], [finding(`${vault}/Learnings/route.md and ${memoryNote} name the moved route`)]) }])
+    const [completed, report] = runEval("--case", "mean-1", "--repeat", "1")
+    assert.equal(completed.status, 0, completed.stderr)
+    const argv: string[] = calls()[0].argv
+    const settings = JSON.parse(argv[argv.indexOf("--settings") + 1] as string)
+    const memory = path.join(box.data, "projects", "*", "memory")
+    const sealed = [path.join(box.root, "home", "git"), vault, memory]
+    assert.deepEqual(settings.sandbox.filesystem.denyRead, sealed)
+    assert.deepEqual(settings.permissions.deny, sealed.map((dir) => `Read(/${dir}/**)`))
+    assert.deepEqual(report.past_seal, { "mean-1-1": [memoryNote, path.join(vault, "Learnings", "route.md")] })
   })
 
   it("aRunWhoseRecordCitesACheckoutPastTheSeal_isListed_inTheReportAndTheRegrade", () => {
@@ -586,6 +628,18 @@ describe("review-eval cli", () => {
     fs.writeFileSync(configFile, JSON.stringify({ ...config, reviewer_root: servedRoot }))
     const [, withReviewerRootOnly] = runEval("--regrade", report.raw_dir)
     assert.deepEqual([report.past_seal, withSeal.past_seal, withReviewerRootOnly.past_seal], [{ "mean-1-1": [cited] }, {}, {}])
+  })
+
+  it("regrade_readsARawDirWhoseSealHoldsOneSealedDir", () => {
+    const outside = path.join(box.root, "home", "git", "other-service", "Client.java")
+    play([{ result: result([], [finding(`${outside}:43 still calls the route`)]) }])
+    const [, report] = runEval("--case", "mean-1", "--repeat", "1")
+    const configFile = path.join(report.raw_dir, "config.json")
+    const config = JSON.parse(readText(configFile))
+    fs.writeFileSync(configFile, JSON.stringify({ ...config, seal: { sealed_dir: path.join(box.root, "home", "git"), readable_roots: config.seal.readable_roots } }))
+    const [regraded, regradeReport] = runEval("--regrade", report.raw_dir)
+    assert.equal(regraded.status, 0, regraded.stderr)
+    assert.deepEqual(regradeReport.past_seal, { "mean-1-1": [outside] })
   })
 
   it("runWithoutAWorkflowRecord_isAFault_notAMiss", () => {

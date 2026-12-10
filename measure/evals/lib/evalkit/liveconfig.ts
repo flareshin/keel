@@ -106,7 +106,7 @@ function emptyVaultDir(): string {
   return path.join(fs.realpathSync(os.tmpdir()), `${EMPTY_VAULT_DIR_NAME}-${process.pid}`)
 }
 
-function declaredVaultRoot(overlayDir: string): string | null {
+export function declaredVaultRoot(overlayDir: string): string | null {
   const declaration = path.join(overlayDir, VAULT_ROOT_DECLARATION)
   if (!isFile(declaration)) return null
   const vaultRoot = firstLine(declaration).trim()

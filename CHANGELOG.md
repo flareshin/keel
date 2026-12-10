@@ -8,6 +8,118 @@ All notable changes to keel are recorded here. The format follows
 
 New entries go in `changelog.d/`, one file per branch; `changelog.d/README.md` explains the format.
 
+## [1.1.12] - 2026-12-10
+
+### Added
+
+- env-preflight reads ledger `status=observe` for `S-jdk`. While the row observes, each `mvn` build that does not pin the required JDK logs a `would-deny` fire and the call runs; an active row, or an unreadable or malformed ledger, still denies. `validateRow` now takes `observe` on env-preflight rows as well as git-guard rows.
+
+- lens-review and `keel review prepare` take `precheckFile`, the absolute path of a precheck census, in place of an inline `precheck` that is too large to pass in one tool call. prepare reads the file, decides its survivors, pins a copy under the keel state directory and records a short digest; the review binds the precheck from that digest and hands the lenses the pinned path to read. `keel evidence gc` deletes a pinned copy not rewritten within the 14-day evidence lifetime.
+
+- git-guard scans what a `git push` publishes for secrets: the added lines of every commit not yet on a remote, against the generic patterns and the known values, and its file names against the generic patterns, so a secret that a later commit removed is still caught. A push that holds a merge of three or more parents is denied, since git prints no diff the scan can read for it. `measure/boundary --diff` scans a git diff given on stdin.
+
+- `measure/evals/review-eval --effort LEVEL` runs every review at one lens-review audit effort, so two runs can compare effort levels; the summary line records it as `effort`.
+
+- Tests pin two hand-copied lists to their source: lens-review's disposition format names exactly the kinds `undisposedSurvivors` accepts, and the C-no-comments grader counts a commit whose subject is the one the removing-comments skill prescribes.
+
+- Every `/lens-review` report now carries a `Score:` line right after the verdict: 100 minus 22 per high, 11 per medium and 1 per low finding the review kept against the new code (formula v2; pre-existing and refuted findings do not count; lows are counted as the auditor reported them, since lows are not verified), floored at 0. A `Lens scores` line under it gives the same score for each lens that ran, with its high/medium/low counts.
+- A `Score breakdown` block after the findings lists every deduction under its lens, worst first, with the finding id and summary, and counts the pre-existing and refuted findings that were not deducted.
+- An incomplete review (a lens did not run or a blocking finding went unverified) scores `n/a`, and each score names its round (`root` or `delta`) and formula version.
+- `keel evidence write-review` appends each scored review to `keel-review-scores.jsonl` in the logs directory (evidence id, repo, run ids, verdict, changed paths, score, per-impact counts, per-lens scores, version, round), so evals and trend reports can read code quality per review without parsing reports.
+- When the score log cannot be written, the review evidence still stands, `write-review` answers `score_error`, and report-gate warns K1 `score log not written: …`, as it already did for the findings log.
+- The score formula lives in `workflows/review-score.json` as an append-only list of versions; a workflow test fails when the newest version and the weights `lens-review.js` applies drift apart.
+- `measure/metrics/review-scores` rescores past review reports from the workflow journals under each formula version (distribution, per-lens averages, lowest runs, and the runs a new version moves), and with `--backfill --versions N` adds those scores to `keel-review-scores.jsonl` once per run.
+- Score formula v2 (22/11/1) replaces v1 (25/10/3): a lone medium now puts its lens under 90 like the merge-blocking rule it mirrors, a high costs two mediums, and an unverified low is a 1-point nudge that cannot fail a lens. Chosen by rescoring 1116 past root reviews; v1 scores stay in the log under `score_version` 1 and are not comparable with v2.
+
+- `measure/metrics/risk` reports, per class, `escaped_per_1000_ships` (escaped defects per 1000 ships, rounded to a tenth; `no source` when no defect runner ran) and `root_review` (`reviewed_ships`, `needs_fixes_at_root`, `no_review_evidence`): how many ships' root reviews returned NEEDS_FIXES, read from review evidence that has not expired.
+
+- Every `/lens-review` report now ends its score section with a `Score relay` line that tells the calling agent to give the owner the total plus a table of every lens score (lowest first, full marks included), each severity in words with its cost, that a deduction blocks the merge only when its finding is listed under Merge-blocking, and a plain explanation of each deduction. An incomplete review tells the caller to name the lens that did not run or the finding left unverified. The `Score:` and `Lens scores` lines keep their format, so the score log and rescoring read them unchanged.
+
+### Changed
+
+- ship-gate's Stop reminder to call the advisor no longer fires on six or more tool calls alone. It now needs a file edited outside the temp directories through an edit tool, or a Bash command that can write files in a turn of six or more tool calls. The Bash check reads the command's text and errs toward counting. No turn that was silent before is blocked now.
+
+- The 1.1.9 Code Mode entry says the Desktop app does not run Code Mode. On 2026-12-06 a notice in a Desktop Code-tab session read "Code Mode is on for new sessions that don't use Auto or Bypass." keel has not observed a Desktop Code Mode session, so the 1.1.9 claim is now unconfirmed either way. `docs/DESIGN.md` section 9 no longer calls Code Mode terminal-only and quotes the notice.
+
+- An eval run points the injected vault at an empty dir named for its own process (`keel-eval-empty-vault-<pid>` under the temp dir) and removes that dir after its runs, so two eval processes no longer share or clear each other's empty vault.
+
+- `measure/evals/eval` and `measure/run` hash the keel files the plugin actually serves: under the plugin install, the `readFromFolder` that `claude plugin list --json` reports for `keel@keel`, else its `installPath`, never the checkout the eval runs from. `config.json` records it as `served_keel_root`. A plugin list that fails, does not parse or lists `keel@keel` with no folder makes eval exit 2 before any run.
+- `measure/evals/review-eval` reads the plugin list through `KEEL_CLAUDE` (else `claude`), like eval, `measure/run` and `measure/smoke`.
+- mod-trust judges every folder a plugin lists (`readFromFolder` and `installPath`) and fails when either holds an unreviewed mod.
+
+- `keel review prepare` refuses `priorFindings` when the review at `since` is not NEEDS_FIXES and says to run a plain delta. Before, the whole review ran and `write-review` refused its evidence at the end.
+
+- Ledger: F-force-push is measured by its `.bad.json` hook fixture existing on the live checkout instead of by counted denies, so smoke no longer fails when no force push was attempted in 60 days. The deny itself is unchanged.
+
+- The always-loaded text is shorter: the principles leave approval details to ship-gate's messages and `docs/review-policy.md`, and `authoring-agents` and `improving-agents` have shorter descriptions.
+
+- ship-gate no longer reads `merge-base` as a merge: a call that only looks up a merge base next to a program named by a variable (`$K/measure/boundary`) is not denied as an unattributable push or merge.
+
+- smoke: the `caps/overlay` check allows 16 active overlay ledger rows (was 15).
+
+- ship-gate and `lib/evidence/push_destination.ts` read one `refs/tags/` prefix, and the two branch-delete denials share their closing sentence. No message or decision changes.
+
+- git-guard no longer denies a commit only because it cannot replay how the call stages files (`cd x; git add …`, `python3 gen.py && git add -A && git commit`). The scan of the later push covers such a commit; the deny stays when the same call also pushes. A commit whose repository it cannot tell is still denied, because that repository's `deny-commit` rule cannot be checked. So is one whose staging cannot be replayed after a step in another repository that forbids commits.
+
+- removing-comments runs on an explicit request to strip the comments of named files, with those files as the scope; the comment-reviewer agent takes named files in place of a review base. Files that neither the diff changes nor the request names stay out of scope. Steps 4 and 6 and the K5.14 rule read the scope as the diff's files or the named files, and a standalone cleanup reports in the reply. C-no-comments gains train case r4, a named-file cleanup.
+
+- lens-review audits heavy and untiered diffs at `medium` effort instead of `high`; on the review-eval train split `medium` matched `high` recall and noise at 43% less median review time.
+
+- ship-gate's Stop checks share one owner-prompt test (`isOwnerPrompt` in `hooks/lib/hookkit/transcript.ts`); behavior is unchanged. The refused-evidence check keeps its own lossy fires-log read instead of `readJsonl`, whose strict UTF-8 decode would let one bad byte switch the check off; a test pins that a line with invalid UTF-8 before a refusal still blocks.
+- `docs/review-policy.md` states that a root review carrying a precheck ends in ERROR without `prepared`, instead of saying every caller without it keeps the prepare-agent fallback.
+
+- descending-findings defines an independent occurrence (a recurrence after an earlier fix, in a later review round, root, session or PR; two sites in one review, or a re-flag of an unlanded fix, count once) and gives the full path of `rule-checks.ts`.
+- improving-agents says a fold or prune candidate from authoring-agents starts at step 4 with no failing runs.
+- improving-structure names the model-assign hook in place of the bare `C-dispatch` id, and its report path follows the owner's document rule, with the `$TMPDIR` fallback named in the reply.
+- writing-readable-code: the K5.14 checklist line no longer carries hook internals (they move to `rules.md`), a stray semicolon in the K5.14 rule is a full stop, and the retry-safe write example labels Before and After in prose, not in code comments.
+
+### Fixed
+
+- `keel evidence show` reports `auto_merge` true only when the recorded head is on the target branch of `origin` as the clone last fetched it. ship-gate writes the record before the push runs, so a push that git rejected or git-guard denied used to show as a landing.
+
+- The secret and boundary scans read the text of an added line after a carriage return, and every added line of a diff that holds context lines. The known-value check also reads the text after a form feed or another line separator. Both scans now use one diff parser.
+
+- `docs/DESIGN.md`, `docs/review-policy.md` and the `authoring-agents` skill match the code again: the protected-branch delete deny, the approved fast-forward into a live checkout, the missing CLI and hook rows, the `commits` approval field, the `block` outcome, and a review-prepare example that uses `keel` on PATH and its own temp dir.
+
+- A push or commit after an `eval` whose text is only known at run time (`eval "$X"`, `eval "$(cat file)"`) or after a zsh `function name { … }` definition is denied unless it names its repository with `git -C /abs`.
+
+- The plugin list parser accepts entries without an `installPath`. Claude Code 2.1.341 lists its `*@builtin` plugins that way, which made eval refuse every run and mod-trust always WARN; builtin plugins are counted but never judged mods, and any other entry with no folder still WARNs.
+
+- When the secret scanner cannot run, a push that starts a later line of a multi-line command, also one split by a backslash line continuation, is denied like a one-line push.
+
+- A commit after `eval "cd <dir>"` or `builtin cd <dir>` is denied, because the hook cannot tell which repository it lands in.
+- `gh repo create --push` gets the same secret and attribution scan as `git push`.
+
+- lens-review refuses a root review whose `prepared` decided the precheck survivors from a different text than its `precheck` argument, or without that argument. Before, a `prepared` made from a precheck with disposition lines let the same census without them pass.
+
+- A push after a `cd` that may not have moved this shell (in a subshell, a background job, a pipe, after `||`, in a function body, or a failed `cd` before `;`) is checked in every repository the shell may be in, not only the one the `cd` names.
+
+- `measure/metrics/risk` `root_review` no longer counts a root review past its `expires_at` that gc has not yet removed; such a ship counts under `no_review_evidence`.
+
+- The secret scans of a commit and a push read every added line whatever git attributes, diff drivers, an external diff, `core.bigFileThreshold` or a replace ref say: binary files are read as text, and UTF-16 text is matched too.
+- The known-value check also reads the names of added and changed files, and no deny of git-guard prints a known value that a file name holds.
+- Forbidden paths are matched for file names that hold spaces or non-ASCII letters.
+
+- git-guard denies an Edit or Write whose resulting `.claude/settings*.json` adds or changes `NODE_OPTIONS`, `PATH`, `KEEL_*` or `DYLD_*` in `env`, and a Bash write to such a file whose call text names one; config-guard denies a mid-session settings change whose `env` holds one. Such a variable reaches every hook process of later sessions and could swap keel's checks and the approvals they decide, through a `NODE_OPTIONS` preload or a `KEEL_*` path ([F-hookskip]).
+
+- A push or commit after `source`, `.`, an `eval` that runs `cd`, or `builtin cd` in any spelling (`builtin command cd`, `builtin -- cd`) is denied unless it names its repository with `git -C /abs` (or `gh repo … --source=/abs`), because the hook cannot tell which repository the shell is in.
+
+- ship-gate denies a push, or a `gh pr merge` that names no repo, as unattributable after a step that may move the shell where the gate cannot follow (`eval`, `builtin`, `source`, zsh `function`), unless it names the clone with `git -C /abs`. Before, `eval "cd <gated clone>"; gh pr merge …` from an ungated clone was judged in the ungated clone. The rule is shared with git-guard in `hooks/lib/hookkit/shell-location.ts`.
+
+- ship-gate's `Stop` check also blocks when a review's evidence was lost because `keel evidence write-review` timed out, did not run or was skipped at the deadline, or because the KEEL-EVIDENCE line was not JSON. It used to report only refused writes. report-gate and the check now share the warn texts in `hooks/lib/hookkit/reviewwrite.ts`.
+
+- The `lens-review` workflow description says when to run it (a ready candidate after green tests and the removing-comments pass) and that `keel review prepare` comes first. The `adversarial-audit` description marks it as called by lens-review, not for direct use, and names its confirmed, refuted and unverified findings, failed lenses and lens notes. The effort note in `review-lenses.json` now includes `low` for a trivial root diff, matching `lens-review.js`.
+
+### Removed
+
+- Ledger: C-authoring-agents and C-improving-agents are retired because neither cites two incidents. The `authoring-agents` and `improving-agents` skills and their behavior evals stay.
+
+- `keel approve` and `keel approve --promote` no longer ask for Touch ID or sign their evidence, and ship-gate, activation and `keel evidence show` accept approval and promote evidence without a signature. `bin/install-approver`, `lib/approver/keel-approve-signer.swift` and `lib/evidence/approver.ts` are gone. An approval still has to match its chain's link digests, and a promote its repo and head. This reopens the gap the signature closed: an agent that writes approval evidence through an interpreter passes ship-gate (`docs/DESIGN.md` 5.6a).
+
+### Upgrading
+
+- Approvals written while signing was required keep their `signature` field and still count. The installed signer and key stay under `/Library/Application Support/keel/` until you remove them in your own terminal: `sudo rm -r "/Library/Application Support/keel"`.
+
 ## [1.1.11] - 2026-12-03
 
 - Codex adapter: a git-hosting MCP write (a merge, a push or a ref move through a tool such as `mcp__github__merge_pull_request`) now reaches ship-gate, which denies it for a gated repo as it does in Claude Code. Rerun `codex/bin/link --write` so an existing install picks up the new hooks.json group.

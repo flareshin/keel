@@ -155,10 +155,10 @@ describe('UiCheckPrepareTest', () => {
     const junk = prepareRun(box, repo, base, { uiCheck: record(repo, [`capture: ${webpWithoutRiff} · viewport 390x844 · state default`, FLOW]) });
 
     assert.deepEqual(check.captures.map((item: { path: string }) => item.path.split('.').at(-1)), ['webp', 'jpg']);
-    for (const run of [wave, junk]) {
-      assert.equal(run.rc, 3);
-      assert.match(run.stderr, /is not a PNG, JPEG or WebP image/);
-    }
+    assert.equal(wave.rc, 3);
+    assert.match(wave.stderr, /is not a PNG, JPEG or WebP image/);
+    assert.equal(junk.rc, 3);
+    assert.match(junk.stderr, /is not a PNG, JPEG or WebP image/);
   });
 
   test('prepare_refusesACaptureLine_missingAViewportOrStateOrCarryingAnExtraField', (t) => {

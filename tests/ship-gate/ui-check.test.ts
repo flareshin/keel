@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import * as gitcmd from '../../lib/evidence/gitcmd.ts';
+import { RECORD_FORMAT } from '../../lib/evidence/ui_check.ts';
 import { Sandbox } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
@@ -217,5 +218,31 @@ describe('UiCheckPrepareTest', () => {
 
     assert.equal(run.rc, 3);
     assert.match(run.stderr, /ui check tree a{40} is in none of the reviewed repositories/);
+  });
+});
+
+describe('UiCheckRecordShapeTest', () => {
+  test('prepare_refusesTwoRecordsForOneRepository_twoWaivers_andAMissingTreeHeader', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('src/Orders.tsx', 'export const Orders = () => null\n');
+    const waived = record(repo, ['waived: no browser on this machine']);
+    const cases: Array<[unknown, RegExp]> = [
+      [[waived, waived], /two ui check records bind to /],
+      [record(repo, ['waived: no browser on this machine', 'waived: no sign-in either']), /more than one waived line/],
+      ['hello\nwaived: no browser on this machine', /does not start with "ui-check tree <40-hex tree>"/],
+    ];
+
+    for (const [uiCheck, expected] of cases) {
+      const run = prepareRun(box, repo, base, { uiCheck });
+      assert.equal(run.rc, 3, JSON.stringify(uiCheck));
+      assert.match(run.stderr, expected, JSON.stringify(uiCheck));
+    }
+  });
+
+  test('recordFormat_matchesTheLensReviewWorkflowsCopy', () => {
+    const source = readFileSync(new URL('../../workflows/lens-review.js', import.meta.url), 'utf8');
+    const literal = /const UI_CHECK_FORMAT = '([^\n]*)'\n/.exec(source)![1];
+
+    assert.equal(literal, RECORD_FORMAT);
   });
 });

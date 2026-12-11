@@ -277,7 +277,7 @@ describe("shipped settings", () => {
         entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
       ),
     )
-    assert.equal(commands.length, 9)
+    assert.equal(commands.length, 11)
     const uncached = commands.filter((command) => !command.startsWith("node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/"))
     assert.deepEqual(uncached, [])
   })

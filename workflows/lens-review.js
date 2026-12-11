@@ -49,7 +49,7 @@ const AUTHOR_CLAIMS = [
 ]
 const SHA = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
-const UI_CHECK_NOT_READ = 'args.uiCheck needs args.prepared that read it: run keel review prepare with this request, uiCheck included, and pass its output as args.prepared'
+const UI_CHECK_NOT_READ = 'the prepare step did not bind every args.uiCheck record to a reviewed repository: run keel review prepare with this request, uiCheck included, read its refusal, and pass its output as args.prepared'
 const UI_CHECK_FORMAT = 'a first line "ui-check tree <40-hex tree>", then one line per capture "capture: <absolute image path> · viewport <W>x<H> · state <state>" and one line per user task walked on the running screen "flow: <task, step by step> · <what the screen did>", or instead one line "waived: <reason no screen could be opened>"'
 const PRECHECK_FILE_NOT_READ = 'args.prepared did not read args.precheckFile: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
 const RUN_ID = /^[A-Za-z0-9._-]{8,64}$/
@@ -206,7 +206,7 @@ function findArgsProblem() {
 function findUiCheckArgProblem() {
   if (A.uiCheck === undefined) return null
   if (!UI_CHECK_RECORDS.length || !UI_CHECK_RECORDS.every((record) => typeof record === 'string' && record.trim() !== '')) return 'args.uiCheck is a ui check record, or a nonempty list of them, as text'
-  return A.prepared === undefined ? UI_CHECK_NOT_READ : null
+  return null
 }
 
 function findPrecheckFileArgProblem() {
@@ -299,7 +299,12 @@ function withUiCheckRequirements(targets, uiCheckOutput) {
     return { error: `prepare agent returned a ui check output that is not JSON: ${String(uiCheckOutput).slice(0, 300)}` }
   }
   if (!Array.isArray(requirements) || requirements.length !== targets.length) return { error: `prepare agent returned ${Array.isArray(requirements) ? requirements.length : 'no'} ui check requirements for ${targets.length} diffs` }
-  return { targets: targets.map((target, i) => ({ ...target, ui_check_required: requirements[i] })) }
+  return { targets: targets.map((target, i) => withUiCheckOf(target, requirements[i])) }
+}
+
+function withUiCheckOf(target, decided) {
+  const required = { ...target, ui_check_required: decided?.ui_check_required ?? null }
+  return decided?.ui_check == null ? required : { ...required, ui_check: decided.ui_check }
 }
 
 function findUiCheckProblem(reviewed) {
@@ -382,8 +387,14 @@ function buildRiskClassCommand() {
 }
 
 function buildUiCheckCommand() {
-  const targets = JSON.stringify(DIFFS.map(({ repo, base, head, since }) => ({ repo, base, head, since })))
-  return `${KEEL_ON_PATH_CHECK} && jq -cn --argjson d '${targets}' '{diffs: $d, lenses: []}' | keel review prepare | jq -c '[.diff_outputs[] | fromjson | .ui_check_required]'`
+  const targets = toShellJson(DIFFS.map(({ repo, base, head, since }) => ({ repo, base, head, since })))
+  const records = UI_CHECK_RECORDS.length ? ` --argjson u '${toShellJson(UI_CHECK_RECORDS)}'` : ''
+  const request = UI_CHECK_RECORDS.length ? '{diffs: $d, lenses: [], uiCheck: $u}' : '{diffs: $d, lenses: []}'
+  return `${KEEL_ON_PATH_CHECK} && jq -cn --argjson d '${targets}'${records} '${request}' | keel review prepare | jq -c '[.diff_outputs[] | fromjson | {ui_check_required, ui_check}]'`
+}
+
+function toShellJson(value) {
+  return JSON.stringify(value).replace(/'/g, '\\u0027')
 }
 
 function buildPrepareCommand(d) {

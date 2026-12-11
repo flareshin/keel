@@ -142,7 +142,9 @@ is correct ("works as expected" is refused). Which browser to use is in
 `skills/writing-readable-code/references/web-verification.md`.
 
 Pass the record as `uiCheck` (one text, or a list with one record per repository)
-to both `keel review prepare` and lens-review. Prepare binds each record to the
+to lens-review, and to `keel review prepare` too when you pass its output as
+`prepared`; without `prepared`, the workflow's prepare step runs `keel review
+prepare` with it. Prepare binds each record to the
 repository holding its tree, refuses it when a changed UI file's blob differs
 between that tree and the reviewed end (capture again after a UI change), checks
 each capture is a readable PNG, JPEG or WebP and pins a copy under

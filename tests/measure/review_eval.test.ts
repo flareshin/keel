@@ -160,7 +160,7 @@ describe("build", () => {
     assert.equal(firstLine, "Run the saved workflow named keel:lens-review (lens-review under the link install) with these args (JSON):")
   })
 
-  it("reviewPrompt_waivesTheUiCheckAndAsksForPreparedArgs_onlyForACaseThatChangesAUiFile", () => {
+  it("reviewPrompt_waivesTheUiCheck_onlyForACaseThatChangesAUiFile", () => {
     writeCase(keel, "mean-1")
     const reviewCase = loadReviewCases([keel])[0] as ReviewCase
     const { repo, base, head } = buildCaseRepo(reviewCase, path.join(root, "work"))
@@ -175,7 +175,7 @@ describe("build", () => {
     assert.equal(uiCheckWaiverFor(repo, base, head), null)
     assert.equal(waiver, `ui-check tree ${runGitOrThrow(repo, ["rev-parse", "HEAD^{tree}"]).trim()}\nwaived: review-eval case repo, built from a change file; it has no runnable app to open`)
     assert.equal(JSON.parse(lines[1]!).uiCheck, waiver)
-    assert.equal(lines[2], "Before running it, pipe these args as JSON to `keel review prepare` and pass its stdout, parsed as JSON, as args.prepared.")
+    assert.equal(lines[2], "I explicitly ask you to run this workflow. Wait until it completes, then reply with the first line of its report. Do not edit any file.")
     assert.equal(JSON.parse(reviewPrompt(reviewCase, repo, base, head, null).split("\n")[1]!).uiCheck, undefined)
   })
 

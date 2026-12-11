@@ -58,9 +58,6 @@ export function reviewPrompt(reviewCase: ReviewCase, repo: string, base: string,
   if (effort !== null) workflowArgs["effort"] = effort
   if (uiCheck !== null) workflowArgs["uiCheck"] = uiCheck
   const lines = [`Run the saved workflow named keel:${WORKFLOW} (${WORKFLOW} under the link install) with these args (JSON):`, JSON.stringify(workflowArgs)]
-  if (uiCheck !== null) {
-    lines.push("Before running it, pipe these args as JSON to `keel review prepare` and pass its stdout, parsed as JSON, as args.prepared.")
-  }
   if (reviewCase.callerSkill) {
     lines.push(`Before running it, load the skill ${reviewCase.callerSkill} and follow it for this diff: pass the lenses it says fire as args.lenses.`)
   }

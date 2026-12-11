@@ -1794,18 +1794,30 @@ test('lensReview_refusesAUiCheckTheReviewDidNotPrepareFromTheSameRecord', async 
   const missingArg = await runUiReview({ prepared: uiPrepared({ ...required, ui_check: UI_CHECK }) })
   const other = await runUiReview({ uiCheck: `${UI_RECORD}\nflow: x · y`, prepared: uiPrepared({ ...required, ui_check: UI_CHECK }) })
   const notText = await runUiReview({ uiCheck: [], prepared: uiPrepared(required) })
-  for (const run of [noPrepared, unread]) assert.match(run.result.error, /^args.uiCheck needs args.prepared that read it/)
+  for (const run of [noPrepared, unread]) assert.match(run.result.error, /^the prepare step did not bind every args.uiCheck record/)
   for (const run of [missingArg, other]) assert.match(run.result.error, /^args.prepared bound a ui check record that args.uiCheck does not carry/)
   assert.equal(notText.result.error, 'args.uiCheck is a ui check record, or a nonempty list of them, as text')
 })
 
+test('lensReview_bindsArgsUiCheckThroughTheFallbackPrepareStep', async () => {
+  const record = `${UI_RECORD}\nflow: it's done · the row's label changed`
+  const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: JSON.stringify([{ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: { ...UI_CHECK, record } }]) }
+  const rt = createRuntime({ respond: responder({ prepare }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, uiCheck: record })
+  const command = rt.record.agents[0].prompt.split('\nui check:\n')[1].split('\n')[0]
+  const request = /--argjson u '([^']*)'/.exec(command)
+  assert.equal(result.verdict, 'PASS', result.error)
+  assert.ok(command.includes(`'{diffs: $d, lenses: [], uiCheck: $u}' | keel review prepare | jq -c '[.diff_outputs[] | fromjson | {ui_check_required, ui_check}]'`), command)
+  assert.deepEqual(JSON.parse(request[1]), [record])
+})
+
 test('lensReview_takesTheUiRequirementFromTheFallbackPrepareStep', async () => {
-  const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: '[{"required":true,"paths":["src/Orders.tsx"]}]' }
+  const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: '[{"ui_check_required":{"required":true,"paths":["src/Orders.tsx"]},"ui_check":null}]' }
   const rt = createRuntime({ respond: responder({ prepare }) })
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
   const command = rt.record.agents[0].prompt.split('\nui check:\n')[1].split('\n')[0]
   assert.equal(result.verdict, 'ERROR')
   assert.ok(result.error.endsWith('\n  /work/app: src/Orders.tsx'), result.error)
-  assert.ok(command.endsWith(`| keel review prepare | jq -c '[.diff_outputs[] | fromjson | .ui_check_required]'`), command)
+  assert.ok(command.endsWith(`'{diffs: $d, lenses: []}' | keel review prepare | jq -c '[.diff_outputs[] | fromjson | {ui_check_required, ui_check}]'`), command)
   assert.deepEqual(labels(rt), ['prepare'])
 })

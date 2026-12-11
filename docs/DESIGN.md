@@ -307,7 +307,7 @@ id	scope	type	statement	layer	enforced_at	why_not_stronger	justification	inciden
 | review_by, grace_until | `YYYY-MM-DD` or `-` |
 | status | `active` \| `observe` (§4) \| `proposed-demote` \| `retired` |
 
-Seed rows, all `grace_until` 2026-12-10 and `layer` = the `enforced_at` kind. F-mod-trust's metric is an `exists:` check because no layer names a smoke check, and a mod acts before every hook. F-force-push's is one because a 60-day window with no force push to deny is normal, and a zero count would fail smoke. `incidents` reads `cited` where the row names incident files (`ledger.tsv` lists them); `tests/measure/ledger_seed.test.ts` holds this table equal to `ledger.tsv`, row for row:
+Seed rows, all `grace_until` 2026-12-10 except C-ui-check (2027-01-11, added after the seed with no incident yet), and `layer` = the `enforced_at` kind. F-mod-trust's metric is an `exists:` check because no layer names a smoke check, and a mod acts before every hook. F-force-push's is one because a 60-day window with no force push to deny is normal, and a zero count would fail smoke. `incidents` reads `cited` where the row names incident files (`ledger.tsv` lists them); `tests/measure/ledger_seed.test.ts` holds this table equal to `ledger.tsv`, row for row:
 
 | id | scope | type | enforced_at | metric | review_by | incidents | status |
 |---|---|---|---|---|---|---|---|

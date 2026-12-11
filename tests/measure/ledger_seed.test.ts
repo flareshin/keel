@@ -12,7 +12,16 @@ const SEED_IDS = [
   "C-descending-findings", "C-improving-agents",
 ]
 const SEED_GRACE_UNTIL = "2026-12-10"
+const GRACE_UNTIL_OF_LATER_ROWS: Record<string, string> = { "C-ui-check": "2027-01-11" }
 const STATUS_WITHOUT_EVIDENCE = TODAY <= SEED_GRACE_UNTIL ? "GRACE" : "FAIL"
+
+function graceUntilOf(rowId: string): string {
+  return GRACE_UNTIL_OF_LATER_ROWS[rowId] ?? SEED_GRACE_UNTIL
+}
+
+function statusWithoutEvidence(rowId: string): string {
+  return TODAY <= graceUntilOf(rowId) ? "GRACE" : "FAIL"
+}
 
 describe("seed ledger", () => {
   let box: MeasureSandbox
@@ -52,8 +61,8 @@ describe("seed ledger", () => {
     for (const rowId of SEED_IDS) assert.equal(seedRow(rowId)["layer"], seedRow(rowId)["enforced_at"]!.split(":")[0], rowId)
   })
 
-  it("seedLedger_givesEveryRowTheSeedGraceDate_soNoRowFailsBeforeTheOthers", () => {
-    for (const rowId of SEED_IDS) assert.equal(seedRow(rowId)["grace_until"], SEED_GRACE_UNTIL, rowId)
+  it("seedLedger_givesEverySeedRowTheSeedGraceDate_andEachLaterRowItsOwn", () => {
+    for (const rowId of SEED_IDS) assert.equal(seedRow(rowId)["grace_until"], graceUntilOf(rowId), rowId)
   })
 
   it("seedLedger_namesAtLeastTwoCheckedInIncidentFiles_onEveryRowThatCitesIncidents", () => {
@@ -91,10 +100,10 @@ describe("seed ledger", () => {
   })
 
   it("seedLedger_runsEveryUnretiredRowMetric_withGraceStatusBeforeAnyFires", () => {
-    const expectedExit = STATUS_WITHOUT_EVIDENCE === "GRACE" ? 0 : 1
     for (const rowId of SEED_IDS.filter((id) => seedRow(id)["status"] !== "retired")) {
+      const expectedStatus = statusWithoutEvidence(rowId)
       const [completed, result] = box.runJson("run", [rowId])
-      assert.deepEqual([completed.status, result.status], [expectedExit, STATUS_WITHOUT_EVIDENCE], rowId)
+      assert.deepEqual([completed.status, result.status], [expectedStatus === "GRACE" ? 0 : 1, expectedStatus], rowId)
     }
   })
 

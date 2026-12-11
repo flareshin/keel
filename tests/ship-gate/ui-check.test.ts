@@ -6,6 +6,8 @@ import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import * as gitcmd from '../../lib/evidence/gitcmd.ts';
 import { RECORD_FORMAT } from '../../lib/evidence/ui_check.ts';
+import { bindUiCheck } from '../../lib/evidence/ui_check.ts';
+import { Refused } from '../../lib/evidence/writers.ts';
 import { Sandbox } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
@@ -244,5 +246,16 @@ describe('UiCheckRecordShapeTest', () => {
     const literal = /const UI_CHECK_FORMAT = '([^\n]*)'\n/.exec(source)![1];
 
     assert.equal(literal, RECORD_FORMAT);
+  });
+});
+
+describe('BindUiCheckTest', () => {
+  test('bindUiCheck_refusesARecordWithoutATreeHeader_andATreeTheRepositoryDoesNotHold', (t) => {
+    const { repo } = setUp(t);
+    repo.write('src/Orders.tsx', 'export const Orders = () => null\n');
+    const end = gitcmd.snapshotTree(repo.path)!;
+
+    assert.throws(() => bindUiCheck(repo.path, end, ['src/Orders.tsx'], 'hello\nwaived: no browser', []), (error) => error instanceof Refused && /does not start with "ui-check tree/.test(error.message));
+    assert.throws(() => bindUiCheck(repo.path, end, ['src/Orders.tsx'], `ui-check tree ${'b'.repeat(40)}\nwaived: no browser`, []), (error) => error instanceof Refused && /is not a tree in /.test(error.message));
   });
 });

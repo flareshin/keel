@@ -1842,3 +1842,11 @@ test('lensReview_takesTheUiRequirementFromTheFallbackPrepareStep', async () => {
   assert.ok(command.endsWith(`'{diffs: $d, lenses: []}' | keel review prepare | jq -c '[.diff_outputs[] | fromjson | {ui_check_required, ui_check}]'`), command)
   assert.deepEqual(labels(rt), ['prepare'])
 })
+
+test('lensReview_refusesAFallbackUiCheckOutputThatIsNotJson', async () => {
+  const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: 'jq: error: not json' }
+  const rt = createRuntime({ respond: responder({ prepare }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'prepare agent returned a ui check output that is not JSON: jq: error: not json')
+})

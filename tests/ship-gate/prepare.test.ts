@@ -263,6 +263,7 @@ describe('PrepareTest', () => {
     const root = JSON.parse(preparedByCli(box, [{ repo: repo.path, base, head: 'HEAD' }]).diff_outputs[0]);
 
     assert.equal(root.precheck_required, null);
+    assert.equal(root.ui_check_required, null);
   });
 
   test('prepare_pinsUntrackedCandidate_withoutChangingIndex', (t) => {

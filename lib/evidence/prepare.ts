@@ -156,7 +156,7 @@ function uiRequirementOf(target: JsonObject, since: unknown): JsonObject | null 
   try {
     return { ...uiCheckRequirement(target['repo_root'], typeof since === 'string' ? since : target['review_base'], end) };
   } catch (error) {
-    if (error instanceof gitcmd.GitError || error instanceof InvalidUtf8Error) return null;
+    if (error instanceof InvalidUtf8Error) return null;
     throw error;
   }
 }

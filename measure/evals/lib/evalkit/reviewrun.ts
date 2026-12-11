@@ -5,6 +5,7 @@ import path from "node:path"
 
 import { InvalidUtf8Error, isDir, isSystemError, readUtf8, resolveLinks, splitLines } from "../../../lib/measurekit/files.ts"
 import { GitError, runGitOrThrow } from "../../../lib/measurekit/gitutil.ts"
+import { isUiPath } from "../../../../lib/evidence/ui_check.ts"
 import { displayText, isJsonObject, parseJson, stringifySorted } from "../../../lib/measurekit/json.ts"
 import type { JsonObject, JsonValue } from "../../../lib/measurekit/json.ts"
 import { projectDirFor } from "./liveconfig.ts"
@@ -25,6 +26,7 @@ const DENIED_TOOLS = "Edit,Write,NotebookEdit,WebFetch,WebSearch"
 const DETAIL_EXCERPT_CHARS = 200
 const WAIT_FOR_BACKGROUND_WORKFLOW = { CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0" }
 const COMMIT_ID = /\b[0-9a-f]{40}\b/g
+const UI_CHECK_WAIVER = "waived: review-eval case repo, built from a change file; it has no runnable app to open"
 
 export class BuildError extends Error {}
 
@@ -50,16 +52,27 @@ export function reviewCommand(model: string, seal: ReadSeal, writableDir: string
   ]
 }
 
-export function reviewPrompt(reviewCase: ReviewCase, repo: string, base: string, head: string, effort: string | null): string {
+export function reviewPrompt(reviewCase: ReviewCase, repo: string, base: string, head: string, effort: string | null, uiCheck: string | null = null): string {
   const workflowArgs: JsonObject = { diffs: [{ repo, base, head }] }
   if (reviewCase.requirement) workflowArgs["requirement"] = reviewCase.requirement
   if (effort !== null) workflowArgs["effort"] = effort
+  if (uiCheck !== null) workflowArgs["uiCheck"] = uiCheck
   const lines = [`Run the saved workflow named keel:${WORKFLOW} (${WORKFLOW} under the link install) with these args (JSON):`, JSON.stringify(workflowArgs)]
+  if (uiCheck !== null) {
+    lines.push("Before running it, pipe these args as JSON to `keel review prepare` and pass its stdout, parsed as JSON, as args.prepared.")
+  }
   if (reviewCase.callerSkill) {
     lines.push(`Before running it, load the skill ${reviewCase.callerSkill} and follow it for this diff: pass the lenses it says fire as args.lenses.`)
   }
   lines.push("I explicitly ask you to run this workflow. Wait until it completes, then reply with the first line of its report. Do not edit any file.")
   return lines.join("\n")
+}
+
+export function uiCheckWaiverFor(repo: string, base: string, head: string): string | null {
+  const changed = splitLines(runGitOrThrow(repo, ["diff", "--name-only", "--diff-filter=d", base, head]))
+  if (!changed.some(isUiPath)) return null
+  const tree = runGitOrThrow(repo, ["rev-parse", `${head}^{tree}`]).trim()
+  return `ui-check tree ${tree}\n${UI_CHECK_WAIVER}`
 }
 
 export function buildCaseRepo(reviewCase: ReviewCase, parent: string): CaseRepo {
@@ -100,7 +113,7 @@ export function runReview(reviewCase: ReviewCase, command: string[], configDir: 
   const parent = resolveLinks(fs.mkdtempSync(path.join(os.tmpdir(), "tmp")))
   try {
     const { repo, base, head } = buildCaseRepo(reviewCase, parent)
-    const claudeRun = runClaude(command, reviewPrompt(reviewCase, repo, base, head, effort), repo, timeoutSeconds, WAIT_FOR_BACKGROUND_WORKFLOW)
+    const claudeRun = runClaude(command, reviewPrompt(reviewCase, repo, base, head, effort, uiCheckWaiverFor(repo, base, head)), repo, timeoutSeconds, WAIT_FOR_BACKGROUND_WORKFLOW)
     const projectDir = projectDirFor(repo, configDir)
     const sessionId = summarizeStream(splitLines(claudeRun.streamText)).init?.["session_id"]
     const record = findWorkflowRecord(projectDir, typeof sessionId === "string" ? sessionId : null)

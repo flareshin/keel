@@ -10,7 +10,7 @@ import { CaseError } from "../../measure/evals/lib/evalkit/cases.ts"
 import { loadReviewCases } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import type { ReviewCase } from "../../measure/evals/lib/evalkit/reviewcases.ts"
 import { gradeResult, roundToFourDecimals, suiteNumbers } from "../../measure/evals/lib/evalkit/reviewgrade.ts"
-import { BuildError, buildCaseRepo, lensPromptHash, reviewPrompt } from "../../measure/evals/lib/evalkit/reviewrun.ts"
+import { BuildError, buildCaseRepo, lensPromptHash, reviewPrompt, uiCheckWaiverFor } from "../../measure/evals/lib/evalkit/reviewrun.ts"
 import { pathsPastSeal, sealArguments } from "../../measure/evals/lib/evalkit/reviewseal.ts"
 import { runGitOrThrow } from "../../measure/lib/measurekit/gitutil.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
@@ -158,6 +158,25 @@ describe("build", () => {
     const reviewCase = loadReviewCases([keel])[0] as ReviewCase
     const firstLine = reviewPrompt(reviewCase, "/r", "b", "h", null).split("\n")[0]
     assert.equal(firstLine, "Run the saved workflow named keel:lens-review (lens-review under the link install) with these args (JSON):")
+  })
+
+  it("reviewPrompt_waivesTheUiCheckAndAsksForPreparedArgs_onlyForACaseThatChangesAUiFile", () => {
+    writeCase(keel, "mean-1")
+    const reviewCase = loadReviewCases([keel])[0] as ReviewCase
+    const { repo, base, head } = buildCaseRepo(reviewCase, path.join(root, "work"))
+    fs.writeFileSync(path.join(repo, "Orders.tsx"), "export const Orders = () => null\n")
+    runGitOrThrow(repo, ["add", "-A"])
+    runGitOrThrow(repo, ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "ui"])
+    const uiHead = runGitOrThrow(repo, ["rev-parse", "HEAD"]).trim()
+
+    const waiver = uiCheckWaiverFor(repo, base, uiHead)
+    const lines = reviewPrompt(reviewCase, repo, base, uiHead, null, waiver).split("\n")
+
+    assert.equal(uiCheckWaiverFor(repo, base, head), null)
+    assert.equal(waiver, `ui-check tree ${runGitOrThrow(repo, ["rev-parse", "HEAD^{tree}"]).trim()}\nwaived: review-eval case repo, built from a change file; it has no runnable app to open`)
+    assert.equal(JSON.parse(lines[1]!).uiCheck, waiver)
+    assert.equal(lines[2], "Before running it, pipe these args as JSON to `keel review prepare` and pass its stdout, parsed as JSON, as args.prepared.")
+    assert.equal(JSON.parse(reviewPrompt(reviewCase, repo, base, head, null).split("\n")[1]!).uiCheck, undefined)
   })
 
   it("build_commitsTheBaseThenTheChange", () => {

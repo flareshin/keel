@@ -904,6 +904,24 @@ test('gc_deletesPrecheckPinsUntouchedForTheEvidenceLifetime_andKeepsNewerOnes', 
   assert.deepEqual(readdirSync(pins), [`${'b'.repeat(64)}.txt`]);
 });
 
+test('gc_deletesUiCheckCapturePinsUntouchedForTheEvidenceLifetime_andKeepsNewerOnes', (t) => {
+  const sandbox = new Sandbox(t);
+  const pins = join(sandbox.data, 'state', 'keel', 'ui-check');
+  mkdirSync(pins, { recursive: true });
+  const stale = join(pins, `${'a'.repeat(64)}.png`);
+  const fresh = join(pins, `${'b'.repeat(64)}.png`);
+  writeFileSync(stale, 'png');
+  writeFileSync(fresh, 'png');
+  const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  utimesSync(stale, fifteenDaysAgo, fifteenDaysAgo);
+
+  const run = sandbox.keel(['evidence', 'gc']);
+
+  assert.equal(run.rc, 0, run.stderr);
+  assert.equal(run.json.deleted, 1);
+  assert.deepEqual(readdirSync(pins), [`${'b'.repeat(64)}.png`]);
+});
+
 describe('KeelEntryPointTest', () => {
   function stubbedHome(t: TestContext): string {
     const home = mkdtempSync(join(tmpdir(), 'keel-entry-'));

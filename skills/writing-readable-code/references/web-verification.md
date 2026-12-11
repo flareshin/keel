@@ -2,6 +2,8 @@
 
 Read before writing HTML, CSS or client-side JavaScript UI, and before claiming a changed page works. Three tools split the job: Modern Web Guidance (Chrome, the `modern-web-guidance` plugin) decides what to write; agent-browser (Vercel Labs, a CLI) and Chrome DevTools for agents (Chrome, the `chrome-devtools-mcp` plugin) run the built page and measure it. Guidance alone never shows that the code works; a browser check alone never shows that the code uses the right platform feature.
 
+Before review, the captures and walked tasks from these checks go into a ui check record (C-ui-check in `docs/review-policy.md`); lens-review refuses a UI diff without one.
+
 Read at modern-web-guidance 1.0.1, agent-browser 0.43.0 and chrome-devtools-mcp 1.11.0. Each tool ships its own skills matched to its version; load those for commands and flags instead of copying them here.
 
 ## 1. Find the guidance

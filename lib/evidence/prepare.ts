@@ -9,6 +9,8 @@ import * as env from './env.ts';
 import * as gitcmd from './gitcmd.ts';
 import * as registry from './registry.ts';
 import * as risk from './risk.ts';
+import { bindUiCheck, RECORD_FORMAT, recordTreeOf, uiCheckRequirement } from './ui_check.ts';
+import type { UiCheck, UiCheckRequirement } from './ui_check.ts';
 import * as writers from './writers.ts';
 import { isJsonRecord } from './writers.ts';
 import type { JsonObject } from './writers.ts';
@@ -41,7 +43,8 @@ export function review(request: JsonObject): JsonObject {
   const isOneRepoRoot = prepared.length === 1 && !diffs[0]['since'];
   const requirable = input === null && isOneRepoRoot;
   const decidable = precheck !== null && isOneRepoRoot;
-  const targets = requirable ? prepared.map(withPrecheckRequirement) : decidable ? prepared.map((target) => withUndisposedSurvivors(target, precheck, input?.file === null)) : prepared;
+  const prechecked = requirable ? prepared.map(withPrecheckRequirement) : decidable ? prepared.map((target) => withUndisposedSurvivors(target, precheck, input?.file === null)) : prepared;
+  const targets = withUiChecks(prechecked, diffs, readUiCheckRecords(request));
   const lensesPath = join(env.dataDir(), 'workflows/review-lenses.json');
   const lenses: JsonObject = 'lenses' in request ? {} : parseJsonKeepingIntegers(readUtf8(lensesPath)) as JsonObject;
   return {
@@ -121,6 +124,45 @@ function withPrecheckRequirement(target: JsonObject): JsonObject {
     if (error instanceof gitcmd.GitError || error instanceof InvalidUtf8Error) return { ...target, precheck_required: null };
     throw error;
   }
+}
+
+function readUiCheckRecords(request: JsonObject): string[] {
+  const given = request['uiCheck'];
+  if (given === undefined) return [];
+  const records = Array.isArray(given) ? given : [given];
+  if (records.length === 0 || !records.every((record) => typeof record === 'string' && record.trim() !== '')) {
+    throw new writers.Usage('uiCheck is a ui check record, or a nonempty list of them, as text');
+  }
+  return records as string[];
+}
+
+function withUiChecks(targets: JsonObject[], diffs: JsonObject[], records: string[]): JsonObject[] {
+  const required: JsonObject[] = targets.map((target, index) => ({ ...target, ui_check_required: uiRequirementOf(target, diffs[index]!['since']) }));
+  for (const record of records) {
+    const tree = recordTreeOf(record);
+    if (tree === null) throw new writers.Refused(`the ui check record does not start with "ui-check tree <40-hex tree>"; the format is ${RECORD_FORMAT}`);
+    const index = required.findIndex((target) => gitcmd.objectType(target['repo_root'], tree) === 'tree');
+    if (index < 0) throw new writers.Refused(`ui check tree ${tree} is in none of the reviewed repositories`);
+    const target = required[index]!;
+    if (target['ui_check'] !== undefined) throw new writers.Refused(`two ui check records bind to ${target['repo_root']}; give one record per repository`);
+    const paths = (target['ui_check_required'] as UiCheckRequirement | null)?.paths ?? [];
+    required[index] = { ...target, ui_check: toJson(bindUiCheck(target['repo_root'], target['head'] || target['snapshot_tree'], paths, record, AUTHOR_CLAIMS)) };
+  }
+  return required;
+}
+
+function uiRequirementOf(target: JsonObject, since: unknown): JsonObject | null {
+  const end = target['head'] || target['snapshot_tree'];
+  try {
+    return { ...uiCheckRequirement(target['repo_root'], typeof since === 'string' ? since : target['review_base'], end) };
+  } catch (error) {
+    if (error instanceof gitcmd.GitError || error instanceof InvalidUtf8Error) return null;
+    throw error;
+  }
+}
+
+function toJson(check: UiCheck): JsonObject {
+  return { ...check, captures: check.captures.map((capture) => ({ ...capture })), flows: check.flows.map((flow) => ({ ...flow })) };
 }
 
 export function countNeedsFixesRounds(rootRunId: unknown): number {

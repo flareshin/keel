@@ -36,6 +36,10 @@ export function precheckPinDir(): string {
   return join(stateDir(), 'precheck');
 }
 
+export function uiCheckPinDir(): string {
+  return join(stateDir(), 'ui-check');
+}
+
 export function logsDir(): string {
   return join(dataDir(), 'logs');
 }

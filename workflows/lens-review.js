@@ -11,6 +11,7 @@ const A = readArgs()
 const DIFFS = A.diffs || null
 const CALLER_LENSES = A.lenses
 const PRIOR_FINDINGS = A.priorFindings
+const UI_CHECK_RECORDS = A.uiCheck === undefined ? [] : Array.isArray(A.uiCheck) ? A.uiCheck : [A.uiCheck]
 const MODEL = A.model || 'opus'
 const AUDIT_EFFORT = 'medium'
 const TRIVIAL_EFFORT_TIERS = ['smoke-only', 'standard']
@@ -36,7 +37,7 @@ const SCORE_VERSION = 2
 const SCORE_MAX = 100
 const SCORE_PENALTY = { high: 22, medium: 11, low: 1 }
 const AUTHOR_TEXT_ARGS = ['readingGuide', 'guardrails', 'precheck']
-const KNOWN_ARGS = ['diffs', 'lenses', 'guardrails', 'requirement', 'readingGuide', 'precheck', 'priorFindings', 'runId', 'rootRunId', 'maxFindingsPerLens', 'model', 'effort', 'mechanicalModel', 'auditMode', 'prepared', 'precheckFile']
+const KNOWN_ARGS = ['diffs', 'lenses', 'guardrails', 'requirement', 'readingGuide', 'precheck', 'priorFindings', 'runId', 'rootRunId', 'maxFindingsPerLens', 'model', 'effort', 'mechanicalModel', 'auditMode', 'prepared', 'precheckFile', 'uiCheck']
 const AUTHOR_CLAIMS = [
   /\btests? (?:all |now )?(?:pass|passes|passed|passing)\b/i,
   /\b(?:all|is|are|now) green\b/i,
@@ -48,6 +49,8 @@ const AUTHOR_CLAIMS = [
 ]
 const SHA = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
+const UI_CHECK_NOT_READ = 'args.uiCheck needs args.prepared that read it: run keel review prepare with this request, uiCheck included, and pass its output as args.prepared'
+const UI_CHECK_FORMAT = 'a first line "ui-check tree <40-hex tree>", then one line per capture "capture: <absolute image path> · viewport <W>x<H> · state <state>" and one line per user task walked on the running screen "flow: <task, step by step> · <what the screen did>", or instead one line "waived: <reason no screen could be opened>"'
 const PRECHECK_FILE_NOT_READ = 'args.prepared did not read args.precheckFile: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
 const RUN_ID = /^[A-Za-z0-9._-]{8,64}$/
 const DERIVED_RUN_ID = /^rv-\d{8}T\d{6}Z-[0-9a-f]{6}$/
@@ -100,9 +103,10 @@ const PREPARE_SCHEMA = {
       required: ['lenses', 'guardrails'],
     },
     risk_class: { type: 'string', description: 'exact stdout of the risk class command; empty when it printed nothing' },
+    ui_check_output: { type: 'string', description: 'exact stdout of the ui check command' },
     needs_fixes_rounds: { type: 'integer', description: 'the number the needs fixes rounds command printed; 0 when none was given or it printed no number' },
   },
-  required: ['diff_outputs', 'run_id_output', 'lenses_output', 'risk_class', 'needs_fixes_rounds'],
+  required: ['diff_outputs', 'run_id_output', 'lenses_output', 'risk_class', 'ui_check_output', 'needs_fixes_rounds'],
 }
 
 const argsProblem = findArgsProblem()
@@ -126,6 +130,8 @@ if (prepared.error) return failed(prepared.error)
 const { runId, rootRunId, reviewed, lensSet, priorNeedsFixesRounds, effort } = prepared
 const missingPrecheck = findMissingPrecheck(reviewed[0])
 if (missingPrecheck) return failed(missingPrecheck)
+const uiCheckProblem = findUiCheckProblem(reviewed)
+if (uiCheckProblem) return failed(uiCheckProblem)
 log(`audit effort: ${effort}`)
 const precheck = PRECHECK && bindPrecheck(PRECHECK, reviewed[0])
 const undisposedSurvivors = findUndisposedSurvivors(precheck, reviewed[0])
@@ -192,7 +198,15 @@ function findArgsProblem() {
   if (A.precheck !== undefined && DIFFS.length !== 1) return 'args.precheck binds one repo: give it with exactly one diff'
   const precheckFileProblem = findPrecheckFileArgProblem()
   if (precheckFileProblem) return precheckFileProblem
+  const uiCheckProblem = findUiCheckArgProblem()
+  if (uiCheckProblem) return uiCheckProblem
   return findAuthorClaimProblem() || findRunIdProblem(deltaCount > 0)
+}
+
+function findUiCheckArgProblem() {
+  if (A.uiCheck === undefined) return null
+  if (!UI_CHECK_RECORDS.length || !UI_CHECK_RECORDS.every((record) => typeof record === 'string' && record.trim() !== '')) return 'args.uiCheck is a ui check record, or a nonempty list of them, as text'
+  return A.prepared === undefined ? UI_CHECK_NOT_READ : null
 }
 
 function findPrecheckFileArgProblem() {
@@ -265,13 +279,58 @@ async function prepareReview() {
     label: 'prepare', phase: 'Prepare', schema: PREPARE_SCHEMA, model: MECHANICAL_MODEL, effort: MECHANICAL_EFFORT,
   })
   if (!output) return { error: 'prepare agent returned nothing' }
-  const reviewed = parseReviewedTargets(output.diff_outputs)
+  const parsed = parseReviewedTargets(output.diff_outputs)
+  if (parsed.error) return parsed
+  const reviewed = A.prepared !== undefined ? parsed : withUiCheckRequirements(parsed.targets, output.ui_check_output)
   if (reviewed.error) return reviewed
   const runId = resolveRunId(output.run_id_output)
   if (!runId) return { error: `prepare agent returned no valid run id: ${JSON.stringify(output.run_id_output)}` }
   const lensSet = resolveLensSet(output.lenses_output, reviewed.targets)
   if (lensSet.error) return lensSet
   return { runId, rootRunId: A.rootRunId || runId, reviewed: reviewed.targets, lensSet, priorNeedsFixesRounds: resolvePriorRounds(output.needs_fixes_rounds), effort: resolveEffort(output.risk_class, reviewed.targets) }
+}
+
+function withUiCheckRequirements(targets, uiCheckOutput) {
+  if (uiCheckOutput === undefined || uiCheckOutput === '') return { targets }
+  let requirements
+  try {
+    requirements = JSON.parse(uiCheckOutput)
+  } catch (e) {
+    return { error: `prepare agent returned a ui check output that is not JSON: ${String(uiCheckOutput).slice(0, 300)}` }
+  }
+  if (!Array.isArray(requirements) || requirements.length !== targets.length) return { error: `prepare agent returned ${Array.isArray(requirements) ? requirements.length : 'no'} ui check requirements for ${targets.length} diffs` }
+  return { targets: targets.map((target, i) => ({ ...target, ui_check_required: requirements[i] })) }
+}
+
+function findUiCheckProblem(reviewed) {
+  const checked = reviewed.filter((target) => target.ui_check !== undefined)
+  if (checked.some((target) => !UI_CHECK_RECORDS.includes(target.ui_check?.record))) return 'args.prepared bound a ui check record that args.uiCheck does not carry: run keel review prepare with this request, the same uiCheck included, and pass its output as args.prepared'
+  if (UI_CHECK_RECORDS.length !== checked.length) return UI_CHECK_NOT_READ
+  const missing = reviewed.filter((target) => target.ui_check_required?.required === true && target.ui_check === undefined)
+  if (missing.length === 0) return null
+  return [
+    `this diff changes UI files, so the author's screen check comes first: open each changed screen, capture it in every state the change touches, walk each user task the change affects (docs/review-policy.md, C-ui-check), run keel review prepare with the record as uiCheck and pass the same record as args.uiCheck. A record is ${UI_CHECK_FORMAT}`,
+    ...missing.map((target) => `  ${target.repo_root}: ${target.ui_check_required.paths.join(', ')}`),
+  ].join('\n')
+}
+
+function describeUiChecks(reviewed) {
+  const lines = reviewed.flatMap((target) => {
+    if (target.ui_check !== undefined) return [`${target.repo_root}: ${describeUiCheck(target.ui_check)}`]
+    if (target.ui_check_required?.required === true) return [`${target.repo_root}: none`]
+    return []
+  })
+  return lines.length === 0 ? [] : [`UI check (author claims, not evidence): ${toOneLine(lines.join('; '))}`]
+}
+
+function describeUiCheck(check) {
+  const captures = check.captures.map((capture) => `${capture.viewport} ${capture.state}`)
+  const parts = [
+    ...(captures.length ? [`${captures.length} captures (${captures.join(', ')})`] : []),
+    ...(check.flows.length ? [`${check.flows.length} flows (${check.flows.map((flow) => flow.task).join('; ')})`] : []),
+    ...(check.waiver ? [`waived: ${check.waiver}`] : []),
+  ]
+  return parts.join(', ')
 }
 
 function parsePrecheck(text) {
@@ -295,7 +354,7 @@ function buildPreparePrompt() {
   const runIdStep = A.runId === undefined ? `run id:\n${DERIVE_RUN_ID_COMMAND}` : 'run id: none, return ""'
   const lensesStep = CALLER_LENSES === undefined ? `lenses:\n${LOAD_LENSES_COMMAND}` : 'lenses: none, return lenses [] and guardrails ""'
   const roundsStep = A.rootRunId === undefined ? 'needs fixes rounds: none, return 0' : `needs fixes rounds:\n${buildNeedsFixesRoundsCommand()}`
-  return `Mechanical step; do not modify any file and do not judge anything. Run each bash command below exactly as written, once. Copy the stdout of each diff, run id and risk class command verbatim (one line, no edits) into the matching field. The lenses command prints a JSON object: copy its lenses and guardrails values into the lenses_output fields, not as text. Return the number the needs fixes rounds command prints as needs_fixes_rounds. When a diff command exits non-zero, return "ERROR: " followed by its stderr for that diff instead.
+  return `Mechanical step; do not modify any file and do not judge anything. Run each bash command below exactly as written, once. Copy the stdout of each diff, run id, risk class and ui check command verbatim (one line, no edits) into the matching field. The lenses command prints a JSON object: copy its lenses and guardrails values into the lenses_output fields, not as text. Return the number the needs fixes rounds command prints as needs_fixes_rounds. When a diff command exits non-zero, return "ERROR: " followed by its stderr for that diff instead.
 
 ${steps.join('\n\n')}
 
@@ -305,6 +364,9 @@ ${lensesStep}
 
 risk class:
 ${buildRiskClassCommand()}
+
+ui check:
+${buildUiCheckCommand()}
 
 ${roundsStep}`
 }
@@ -317,6 +379,11 @@ function buildNeedsFixesRoundsCommand() {
 function buildRiskClassCommand() {
   const targets = JSON.stringify(DIFFS.map(({ repo, base, head, since }) => ({ repo, base, head, since })))
   return `${KEEL_ON_PATH_CHECK} && jq -cn --argjson d '${targets}' '{diffs: $d, lenses: []}' | keel review prepare | jq -r '.risk_class // "${NO_RISK_CLASS}"'`
+}
+
+function buildUiCheckCommand() {
+  const targets = JSON.stringify(DIFFS.map(({ repo, base, head, since }) => ({ repo, base, head, since })))
+  return `${KEEL_ON_PATH_CHECK} && jq -cn --argjson d '${targets}' '{diffs: $d, lenses: []}' | keel review prepare | jq -c '[.diff_outputs[] | fromjson | .ui_check_required]'`
 }
 
 function buildPrepareCommand(d) {
@@ -714,6 +781,7 @@ function buildReport(outcome, score, audit, reviewed, evidenceLines, precheck) {
     describeScore(score),
     `Diff: ${reviewed.map((target) => `${target.repo_root}: ${toOneLine(target.diff_stat).trim() || '0 files changed'}`).join('; ')}`,
     ...(precheck ? [`Precheck: ${toOneLine(describePrecheck(precheck))}`] : describeUnsupportedPrecheck(reviewed[0])),
+    ...describeUiChecks(reviewed),
     `Lenses fired: ${toOneLine(outcome.lensesFired.join(', '))}`,
     describeFindings('Merge-blocking', outcome.blocking),
     describeFindings('Non-blocking', outcome.nonBlocking),

@@ -14,11 +14,11 @@ export function collect(): number {
   }
   for (const kind of store.GLOBAL_KINDS) targets.push([kind, null]);
   const evidenceDeleted = targets.reduce((total, [kind, repoKey]) => total + sweep(kind, repoKey, now), 0);
-  return evidenceDeleted + sweepPrecheckPins(env.utcNow().getTime() - env.EVIDENCE_TTL_MS);
+  const oldestKeptMs = env.utcNow().getTime() - env.EVIDENCE_TTL_MS;
+  return evidenceDeleted + sweepPins(env.precheckPinDir(), oldestKeptMs) + sweepPins(env.uiCheckPinDir(), oldestKeptMs);
 }
 
-function sweepPrecheckPins(oldestKeptMs: number): number {
-  const directory = env.precheckPinDir();
+function sweepPins(directory: string, oldestKeptMs: number): number {
   if (!existsSync(directory)) return 0;
   const stale = readdirSync(directory).map((name) => join(directory, name)).filter((path) => statSync(path).mtimeMs < oldestKeptMs);
   stale.forEach((path) => unlinkSync(path));

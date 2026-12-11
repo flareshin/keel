@@ -332,6 +332,7 @@ Seed rows, all `grace_until` 2026-12-10 and `layer` = the `enforced_at` kind. F-
 | C-precheck | core | knowledge | `skill:lens-review` | `run:C-precheck` | 2027-01-08 | cited | active |
 | C-comments | core | knowledge | `hook:git-guard` | `fires:C-comments` | 2026-12-10 | cited | active |
 | C-no-comments | core | knowledge | `skill:removing-comments` | `evals:C-no-comments` | 2026-12-10 | cited | active |
+| C-ui-check | core | knowledge | `skill:lens-review` | `exists:~/git/keel:HEAD:lib/evidence/ui_check.ts` | 2027-01-11 | - | active |
 | C-authoring-agents | core | knowledge | `skill:authoring-agents` | `evals:C-authoring-agents` | 2026-12-10 | - | retired |
 | C-improving-structure | core | knowledge | `skill:improving-structure` | `evals:C-improving-structure` | 2026-12-10 | cited | active |
 | C-descending-findings | core | knowledge | `skill:descending-findings` | `evals:C-descending-findings` | 2026-12-10 | cited | active |

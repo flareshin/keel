@@ -598,7 +598,7 @@ test('lensReview_loadsDefaultLensesAndGuardrails_whenCallerGivesNoLenses', async
   const fileLenses = { lenses: [{ key: 'reuse', prompt: 'Lens: reuse.' }], guardrails: 'Not defects here: style.' }
   const prepare = (prompt) => {
     assert.match(preparePromptCommands(prompt).lenses, /jq -c '\{lenses, guardrails\}' "\$\(keel home\)"\/workflows\/review-lenses\.json/)
-    assert.match(prompt, /Copy the stdout of each diff, run id and risk class command verbatim/)
+    assert.match(prompt, /Copy the stdout of each diff, run id, risk class and ui check command verbatim/)
     assert.doesNotMatch(prompt, /copy its stdout verbatim/)
     return { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: fileLenses }
   }
@@ -1743,4 +1743,69 @@ test('reviewScore_readsBackTheScoreAndLensScores_thatTheWorkflowReportWrites', a
     version: result.score.version, round: result.score.round,
     lenses: result.score.lenses.map(({ value, ...rest }) => ({ ...rest, score: value })),
   })
+})
+
+
+const UI_RECORD = `ui-check tree ${SHA_B}\ncapture: /tmp/orders.png · viewport 1440x900 · state empty list\nflow: open Orders, search 1042 · one row left, focus kept`
+const UI_CHECK = {
+  tree: SHA_B, record: UI_RECORD, waiver: null,
+  captures: [{ source: '/tmp/orders.png', path: '/data/ui-check/x.png', sha256: 'f'.repeat(64), viewport: '1440x900', state: 'empty list' }],
+  flows: [{ task: 'open Orders, search 1042', observed: 'one row left, focus kept' }],
+}
+
+function uiPrepared(fields) {
+  return { diff_outputs: [JSON.stringify({ ...JSON.parse(preparedLine()), ...fields })], run_id_output: DERIVED_RUN_ID, lenses_output: '' }
+}
+
+async function runUiReview(request) {
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, ...request })
+  return { rt, result }
+}
+
+test('lensReview_refusesBeforeAnyAudit_whenUiFilesChangedAndNoUiCheckIsGiven', async () => {
+  const { rt, result } = await runUiReview({ prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/Orders.tsx', 'src/a.css'] } }) })
+  assert.equal(result.verdict, 'ERROR')
+  assert.match(result.error, /^this diff changes UI files, so the author's screen check comes first: open each changed screen, capture it in every state the change touches, walk each user task the change affects/)
+  assert.ok(result.error.endsWith('\n  /work/app: src/Orders.tsx, src/a.css'), result.error)
+  assert.deepEqual(labels(rt), [])
+})
+
+test('lensReview_runsAndReportsTheUiCheck_whenThePreparedRecordMatchesArgsUiCheck', async () => {
+  const { result } = await runUiReview({ uiCheck: UI_RECORD, prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: UI_CHECK }) })
+  assert.equal(result.verdict, 'PASS', result.error)
+  assert.deepEqual(linesStartingWith(result.report, 'UI check \\(author claims, not evidence\\)'), ['UI check (author claims, not evidence): /work/app: 1 captures (1440x900 empty list), 1 flows (open Orders, search 1042)'])
+})
+
+test('lensReview_reportsAWaiver_andRunsWithoutAUiLineWhenNothingIsRequired', async () => {
+  const waived = { ...UI_CHECK, captures: [], flows: [], waiver: 'needs a production sign-in', record: `ui-check tree ${SHA_B}\nwaived: needs a production sign-in` }
+  const { result } = await runUiReview({ uiCheck: waived.record, prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: waived }) })
+  const plain = await runUiReview({ prepared: uiPrepared({ ui_check_required: { required: false, paths: [] } }) })
+  assert.equal(result.verdict, 'PASS', result.error)
+  assert.ok(result.report.includes('UI check (author claims, not evidence): /work/app: waived: needs a production sign-in'), result.report)
+  assert.equal(plain.result.verdict, 'PASS')
+  assert.doesNotMatch(plain.result.report, /UI check/)
+})
+
+test('lensReview_refusesAUiCheckTheReviewDidNotPrepareFromTheSameRecord', async () => {
+  const required = { ui_check_required: { required: true, paths: ['src/Orders.tsx'] } }
+  const noPrepared = await runUiReview({ uiCheck: UI_RECORD })
+  const unread = await runUiReview({ uiCheck: UI_RECORD, prepared: uiPrepared(required) })
+  const missingArg = await runUiReview({ prepared: uiPrepared({ ...required, ui_check: UI_CHECK }) })
+  const other = await runUiReview({ uiCheck: `${UI_RECORD}\nflow: x · y`, prepared: uiPrepared({ ...required, ui_check: UI_CHECK }) })
+  const notText = await runUiReview({ uiCheck: [], prepared: uiPrepared(required) })
+  for (const run of [noPrepared, unread]) assert.match(run.result.error, /^args.uiCheck needs args.prepared that read it/)
+  for (const run of [missingArg, other]) assert.match(run.result.error, /^args.prepared bound a ui check record that args.uiCheck does not carry/)
+  assert.equal(notText.result.error, 'args.uiCheck is a ui check record, or a nonempty list of them, as text')
+})
+
+test('lensReview_takesTheUiRequirementFromTheFallbackPrepareStep', async () => {
+  const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: '[{"required":true,"paths":["src/Orders.tsx"]}]' }
+  const rt = createRuntime({ respond: responder({ prepare }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  const command = rt.record.agents[0].prompt.split('\nui check:\n')[1].split('\n')[0]
+  assert.equal(result.verdict, 'ERROR')
+  assert.ok(result.error.endsWith('\n  /work/app: src/Orders.tsx'), result.error)
+  assert.ok(command.endsWith(`| keel review prepare | jq -c '[.diff_outputs[] | fromjson | .ui_check_required]'`), command)
+  assert.deepEqual(labels(rt), ['prepare'])
 })

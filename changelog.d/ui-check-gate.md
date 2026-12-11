@@ -1,0 +1,3 @@
+### Added
+
+- lens-review refuses a review of a diff that changes a non-test UI file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`) until the author passes a ui check record as `uiCheck`: screen captures in the states the change touches and the user tasks walked on the running screen (`flow:` lines), or a `waived:` reason when no screen can be opened. `keel review prepare` binds the record to the reviewed UI blobs, refuses it when a UI file changed after it, checks and pins each capture, and the report shows it as an author claim. Before, reviewers never built or ran the project, so a UI diff could pass review with no screen ever rendered. Rule C-ui-check in `docs/review-policy.md`.

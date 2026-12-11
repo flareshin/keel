@@ -120,6 +120,40 @@ owner. Its summary line and anything left open go in the reading guide's
 Decisions. Skip it for docs-only, smoke-only and trivial diffs (see Candidate and scope) and
 for a fix delta; a test-only diff still gets it, since K5.14 covers test code.
 
+[C-ui-check] For a candidate that changes a non-test UI file (`.tsx`, `.jsx`,
+`.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, `.htm`), open the changed
+screens after the tests are green and before `keel review prepare`, and write a
+ui check record:
+
+```text
+ui-check tree <keel snapshot tree of the checked working tree>
+capture: <absolute image path> · viewport <W>x<H> · state <state>
+flow: <user task, step by step> · <what the screen did>
+```
+
+Capture each changed screen in every state the change touches (loading, empty,
+error, long content, selected, narrow viewport), and walk each user task the
+change affects on the running screen: where focus goes, what the keyboard does,
+what feedback each action gives, what an error says. A record needs at least
+one `capture:` and one `flow:` line; when no screen can be opened (a sign-in the
+agent may not use, no runnable environment), one `waived: <reason>` line takes
+their place. A `flow:` or `waived:` line says what happened, never that the work
+is correct ("works as expected" is refused). Which browser to use is in
+`skills/writing-readable-code/references/web-verification.md`.
+
+Pass the record as `uiCheck` (one text, or a list with one record per repository)
+to both `keel review prepare` and lens-review. Prepare binds each record to the
+repository holding its tree, refuses it when a changed UI file's blob differs
+between that tree and the reviewed end (capture again after a UI change), checks
+each capture is a readable PNG, JPEG or WebP and pins a copy under
+`state/keel/ui-check/` (swept by `keel evidence gc` with the precheck pins).
+lens-review refuses a review whose prepared target says
+`ui_check_required.required` with no bound record, and reports the record as
+`UI check (author claims, not evidence): …`. A delta review is judged on the UI
+files changed since its tree, so a fix that touches no UI file needs no new
+record. The record is an author claim: the review judges it, and it adds no
+evidence kind.
+
 ## Test runs
 
 The gate's test check (K3) asks for one passing `keel test` run whose recorded

@@ -148,13 +148,17 @@ describe('UiCheckPrepareTest', () => {
     const webp = capture(captures, 'a.webp', Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 2, 3, 4]), Buffer.from('WEBPVP8 ')]));
     const jpeg = capture(captures, 'b.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]));
     const riffNotWebp = capture(captures, 'c.wav', Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 2, 3, 4]), Buffer.from('WAVEfmt ')]));
+    const webpWithoutRiff = capture(captures, 'd.webp', Buffer.concat([Buffer.from('JUNK'), Buffer.from([1, 2, 3, 4]), Buffer.from('WEBPVP8 ')]));
 
     const check = preparedTarget(box, repo, base, { uiCheck: record(repo, [`capture: ${webp} · viewport 390x844 · state default`, `capture: ${jpeg} · viewport 390x844 · state error`, FLOW]) }).ui_check;
     const wave = prepareRun(box, repo, base, { uiCheck: record(repo, [`capture: ${riffNotWebp} · viewport 390x844 · state default`, FLOW]) });
+    const junk = prepareRun(box, repo, base, { uiCheck: record(repo, [`capture: ${webpWithoutRiff} · viewport 390x844 · state default`, FLOW]) });
 
     assert.deepEqual(check.captures.map((item: { path: string }) => item.path.split('.').at(-1)), ['webp', 'jpg']);
-    assert.equal(wave.rc, 3);
-    assert.match(wave.stderr, /is not a PNG, JPEG or WebP image/);
+    for (const run of [wave, junk]) {
+      assert.equal(run.rc, 3);
+      assert.match(run.stderr, /is not a PNG, JPEG or WebP image/);
+    }
   });
 
   test('prepare_refusesACaptureLine_missingAViewportOrStateOrCarryingAnExtraField', (t) => {
@@ -166,6 +170,18 @@ describe('UiCheckPrepareTest', () => {
       const run = prepareRun(box, repo, base, { uiCheck: record(repo, [line, FLOW]) });
       assert.equal(run.rc, 3, line);
       assert.match(run.stderr, /a capture line is not/, line);
+    }
+  });
+
+  test('prepare_refusesAFlowLine_missingItsTaskOrWhatTheScreenDidOrCarryingAnExtraField', (t) => {
+    const { box, repo, base, captures } = setUp(t);
+    repo.write('src/Orders.tsx', 'export const Orders = () => null\n');
+    const png = capture(captures, 'a.png');
+
+    for (const flow of ['flow:  · the table narrowed', 'flow: open Orders · ', 'flow: open Orders · it narrowed · twice']) {
+      const run = prepareRun(box, repo, base, { uiCheck: record(repo, [`capture: ${png} · viewport 390x844 · state default`, flow]) });
+      assert.equal(run.rc, 3, flow);
+      assert.match(run.stderr, /a flow line is not "flow: <task, step by step> · <what the screen did>"/, flow);
     }
   });
 

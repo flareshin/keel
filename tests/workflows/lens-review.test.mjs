@@ -1799,6 +1799,27 @@ test('lensReview_refusesAUiCheckTheReviewDidNotPrepareFromTheSameRecord', async 
   assert.equal(notText.result.error, 'args.uiCheck is a ui check record, or a nonempty list of them, as text')
 })
 
+test('lensReview_refusesAUiCheckListHoldingANonTextOrBlankRecord', async () => {
+  for (const uiCheck of [[5], ['  '], [UI_RECORD, '']]) {
+    const { result } = await runUiReview({ uiCheck, prepared: uiPrepared({ ui_check_required: { required: false, paths: [] } }) })
+    assert.equal(result.error, 'args.uiCheck is a ui check record, or a nonempty list of them, as text', JSON.stringify(uiCheck))
+  }
+})
+
+test('lensReview_readsAnEmptyFallbackUiCheckOutputAsNoRequirement_andRefusesAWrongCount', async () => {
+  const run = async (uiCheckOutput) => {
+    const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: uiCheckOutput }
+    const rt = createRuntime({ respond: responder({ prepare }) })
+    return rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  }
+  const empty = await run('')
+  const tooMany = await run('[{"ui_check_required":null},{"ui_check_required":null}]')
+  const notList = await run('{"ui_check_required":null}')
+  assert.equal(empty.verdict, 'PASS', empty.error)
+  assert.equal(tooMany.error, 'prepare agent returned 2 ui check requirements for 1 diffs')
+  assert.equal(notList.error, 'prepare agent returned no ui check requirements for 1 diffs')
+})
+
 test('lensReview_bindsArgsUiCheckThroughTheFallbackPrepareStep', async () => {
   const record = `${UI_RECORD}\nflow: it's done · the row's label changed`
   const prepare = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ui_check_output: JSON.stringify([{ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: { ...UI_CHECK, record } }]) }

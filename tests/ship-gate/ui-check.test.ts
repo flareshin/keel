@@ -142,6 +142,57 @@ describe('UiCheckPrepareTest', () => {
     }
   });
 
+  test('prepare_acceptsWebpAndJpegCaptures_underTheirOwnExtension', (t) => {
+    const { box, repo, base, captures } = setUp(t);
+    repo.write('src/Orders.tsx', 'export const Orders = () => null\n');
+    const webp = capture(captures, 'a.webp', Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 2, 3, 4]), Buffer.from('WEBPVP8 ')]));
+    const jpeg = capture(captures, 'b.jpg', Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]));
+    const riffNotWebp = capture(captures, 'c.wav', Buffer.concat([Buffer.from('RIFF'), Buffer.from([1, 2, 3, 4]), Buffer.from('WAVEfmt ')]));
+
+    const check = preparedTarget(box, repo, base, { uiCheck: record(repo, [`capture: ${webp} · viewport 390x844 · state default`, `capture: ${jpeg} · viewport 390x844 · state error`, FLOW]) }).ui_check;
+    const wave = prepareRun(box, repo, base, { uiCheck: record(repo, [`capture: ${riffNotWebp} · viewport 390x844 · state default`, FLOW]) });
+
+    assert.deepEqual(check.captures.map((item: { path: string }) => item.path.split('.').at(-1)), ['webp', 'jpg']);
+    assert.equal(wave.rc, 3);
+    assert.match(wave.stderr, /is not a PNG, JPEG or WebP image/);
+  });
+
+  test('prepare_refusesACaptureLine_missingAViewportOrStateOrCarryingAnExtraField', (t) => {
+    const { box, repo, base, captures } = setUp(t);
+    repo.write('src/Orders.tsx', 'export const Orders = () => null\n');
+    const png = capture(captures, 'a.png');
+
+    for (const line of [`capture: ${png} · viewport wide · state default`, `capture: ${png} · viewport 390x844 · default`, `capture: ${png} · viewport 390x844 · state default · dark`]) {
+      const run = prepareRun(box, repo, base, { uiCheck: record(repo, [line, FLOW]) });
+      assert.equal(run.rc, 3, line);
+      assert.match(run.stderr, /a capture line is not/, line);
+    }
+  });
+
+  test('prepare_refusesAUiCheckThatIsNotNonemptyText', (t) => {
+    const { box, repo, base } = setUp(t);
+    repo.write('src/Orders.tsx', 'export const Orders = () => null\n');
+
+    for (const uiCheck of [[], '  ', [7], ['ui-check tree x', '']]) {
+      const run = prepareRun(box, repo, base, { uiCheck });
+      assert.equal(run.rc, 2, JSON.stringify(uiCheck));
+      assert.match(run.stderr, /uiCheck is a ui check record, or a nonempty list of them, as text/, JSON.stringify(uiCheck));
+    }
+  });
+
+  test('prepare_bindsARecord_toACommittedHead', (t) => {
+    const { box, repo, base, captures } = setUp(t);
+    repo.commit({ 'src/Orders.tsx': 'export const Orders = () => null\n' });
+    repo.write('src/Orders.tsx', 'export const Orders = () => 1\n');
+    const headTree = repo.git('rev-parse', 'HEAD^{tree}').trim();
+    const text = [`ui-check tree ${headTree}`, `capture: ${capture(captures, 'a.png')} · viewport 390x844 · state default`, FLOW].join('\n');
+
+    const target = preparedTarget(box, repo, base, { uiCheck: text }, { head: 'HEAD' });
+
+    assert.deepEqual(target.ui_check_required, { required: true, paths: ['src/Orders.tsx'] });
+    assert.equal(target.ui_check.tree, headTree);
+  });
+
   test('prepare_refusesARecordWhoseTreeIsInNoReviewedRepository', (t) => {
     const { box, repo, base } = setUp(t);
     repo.write('src/Orders.tsx', 'export const Orders = () => null\n');

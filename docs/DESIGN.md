@@ -307,7 +307,7 @@ id	scope	type	statement	layer	enforced_at	why_not_stronger	justification	inciden
 | review_by, grace_until | `YYYY-MM-DD` or `-` |
 | status | `active` \| `observe` (§4) \| `proposed-demote` \| `retired` |
 
-Seed rows, all `grace_until` 2026-12-10 except C-ui-check (2027-01-11, added after the seed with no incident yet), and `layer` = the `enforced_at` kind. F-mod-trust's metric is an `exists:` check because no layer names a smoke check, and a mod acts before every hook. F-force-push's is one because a 60-day window with no force push to deny is normal, and a zero count would fail smoke. `incidents` reads `cited` where the row names incident files (`ledger.tsv` lists them); `tests/measure/ledger_seed.test.ts` holds this table equal to `ledger.tsv`, row for row:
+Seed rows, all `grace_until` 2026-12-10 except C-ui-check (2027-01-11, added after the seed with no incident yet) and C-fail-closed (none: it was added with its incidents and its check already on `origin/main`), and `layer` = the `enforced_at` kind. F-mod-trust's metric is an `exists:` check because no layer names a smoke check, and a mod acts before every hook. F-force-push's is one because a 60-day window with no force push to deny is normal, and a zero count would fail smoke. `incidents` reads `cited` where the row names incident files (`ledger.tsv` lists them); `tests/measure/ledger_seed.test.ts` holds this table equal to `ledger.tsv`, row for row:
 
 | id | scope | type | enforced_at | metric | review_by | incidents | status |
 |---|---|---|---|---|---|---|---|
@@ -337,6 +337,7 @@ Seed rows, all `grace_until` 2026-12-10 except C-ui-check (2027-01-11, added aft
 | C-improving-structure | core | knowledge | `skill:improving-structure` | `evals:C-improving-structure` | 2026-12-10 | cited | active |
 | C-descending-findings | core | knowledge | `skill:descending-findings` | `evals:C-descending-findings` | 2026-12-10 | cited | active |
 | C-improving-agents | core | knowledge | `skill:improving-agents` | `evals:C-improving-agents` | 2026-12-10 | - | retired |
+| C-fail-closed | core | knowledge | `repo:flareshin/keel:tests/hooks/git-guard-fault-matrix.test.ts` | `exists:~/git/keel:origin/main:tests/hooks/git-guard-fault-matrix.test.ts` | 2027-02-10 | cited | active |
 
 Incident refs added later (2026-10-30), two `docs/incidents/` files each: C-dispatch, C-isolation, S-jdk, C-precheck, C-comments. A hook deny counts as an incident when its file names the cost the deny prevented, as the overlay already does with guard denies. risk cites two (2026-11-07), from feedback memories: the 2026-10-14 PRs opened without approval or `/ship1` that its PR boundary answered.
 

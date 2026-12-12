@@ -1850,3 +1850,42 @@ test('lensReview_refusesAFallbackUiCheckOutputThatIsNotJson', async () => {
   assert.equal(result.verdict, 'ERROR')
   assert.equal(result.error, 'prepare agent returned a ui check output that is not JSON: jq: error: not json')
 })
+
+function uiUxPrompt(rt) {
+  return auditChildArgs(rt).lenses.find((lens) => lens.key === 'ui-ux')?.prompt
+}
+
+test('lensReview_firesTheUiUxLens_withTheBoundCapturesFlowsAndChangedPaths_evenWithCallerLenses', async () => {
+  const { rt, result } = await runUiReview({ uiCheck: UI_RECORD, prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/Orders.tsx', 'src/a.css'] }, ui_check: UI_CHECK }) })
+  const prompt = uiUxPrompt(rt)
+  assert.equal(result.verdict, 'PASS', result.error)
+  assert.deepEqual(result.lensesFired, ['contract', 'writing-readable-code', 'rule-checks', 'ui-ux'])
+  assert.match(prompt, /^Lens: ui-ux\./)
+  assert.ok(prompt.includes('Changed UI files in /work/app: src/Orders.tsx, src/a.css'), prompt)
+  assert.ok(prompt.includes('capture /data/ui-check/x.png · viewport 1440x900 · state empty list'), prompt)
+  assert.ok(prompt.includes('flow: open Orders, search 1042 · one row left, focus kept'), prompt)
+  assert.match(prompt, /open each capture with the Read tool/)
+})
+
+test('lensReview_givesTheUiUxLensTheWaiverToJudge_whenTheRecordIsWaived', async () => {
+  const waived = { ...UI_CHECK, captures: [], flows: [], waiver: 'api-call module, renders nothing', record: `ui-check tree ${SHA_B}\nwaived: api-call module, renders nothing` }
+  const { rt } = await runUiReview({ uiCheck: waived.record, prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/api/OrderCall.tsx'] }, ui_check: waived }) })
+  const prompt = uiUxPrompt(rt)
+  assert.ok(prompt.includes('Changed UI files in /work/app: src/api/OrderCall.tsx'), prompt)
+  assert.ok(prompt.includes('waived: api-call module, renders nothing'), prompt)
+  assert.doesNotMatch(prompt, /capture \//)
+})
+
+test('lensReview_doesNotFireTheUiUxLens_whenNoReviewedTargetChangesAUiFile', async () => {
+  const plain = await runUiReview({ prepared: uiPrepared({ ui_check_required: { required: false, paths: [] } }) })
+  const older = await runUiReview({ prepared: uiPrepared({}) })
+  assert.equal(uiUxPrompt(plain.rt), undefined)
+  assert.equal(uiUxPrompt(older.rt), undefined)
+  assert.deepEqual(plain.result.lensesFired, ['contract', 'writing-readable-code', 'rule-checks'])
+})
+
+test('lensReview_keepsACallersOwnUiUxLens_insteadOfTheBuiltIn', async () => {
+  const lenses = [...CALLER_LENSES, { key: 'ui-ux', prompt: 'Lens: custom ui-ux.' }]
+  const { rt } = await runUiReview({ lenses, uiCheck: UI_RECORD, prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: UI_CHECK }) })
+  assert.equal(uiUxPrompt(rt), 'Lens: custom ui-ux.')
+})

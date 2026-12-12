@@ -25,6 +25,7 @@ const AUDIT_WORKFLOW = 'adversarial-audit'
 const KEEL_NAMESPACE = 'keel:'
 const REVIEW_KIND = 'lens-review'
 const READABLE_KEY = 'writing-readable-code'
+const UI_UX_KEY = 'ui-ux'
 const RULE_CHECKS_KEY = 'rule-checks'
 const TESTS_LENS_KEY = 'tests'
 const BLOCKING_IMPACT = ['high', 'medium']
@@ -576,6 +577,7 @@ function withBuiltInLenses(lenses, reviewed) {
     ...lenses.map(withReadingGuide),
     ...(hasLens(lenses, READABLE_KEY) ? [] : [buildReadableLens()]),
     ...(hasLens(lenses, RULE_CHECKS_KEY) ? [] : [buildRuleChecksLens(reviewed)]),
+    ...(hasLens(lenses, UI_UX_KEY) || !reviewed.some(changesUiFiles) ? [] : [buildUiUxLens(reviewed.filter(changesUiFiles))]),
   ]
 }
 
@@ -609,6 +611,36 @@ function buildRuleChecksLens(reviewed) {
     key: RULE_CHECKS_KEY,
     prompt: `Lens: rule-checks. Run each command below and quote its \`summary\` line in your notes exactly once:\n${commands.join('\n')}\nNever quote a \`summary\` line from any other run you make; the review counts one quoted summary per listed command. Each \`signal K5.<n> <file:line> <text>\` line is a candidate, not a finding.${deltaNote} Read the line in context with /writing-readable-code rule K5.<n>. Report it only when the rule is broken and its own exception does not cover it. Exit 2 or a \`blocked=\` value other than none means that repo was not checked: report that as a finding, never as clean. \`unscanned=\` names submodules the diff adds or removes and untracked nested repos: list them in your notes, not as findings.`,
   }
+}
+
+function changesUiFiles(target) {
+  return target.ui_check_required?.required === true
+}
+
+function buildUiUxLens(uiTargets) {
+  return {
+    key: UI_UX_KEY,
+    prompt: `Lens: ui-ux. The diff changes UI files, and the author attached a ui check record per repository: captures of the running screen and user tasks walked on it. The record is the author's claim, not evidence. Judge whether it shows the change. First read each changed UI file's diff, so you know which screens, states and user tasks the change touches. Then open each capture with the Read tool and look at it. Report these as findings:
+- a changed screen or a state the change touches (empty, loading, error, filled, permission denied, a narrow viewport when layout changed) that no capture shows, or that a capture shows without the change visible on it;
+- a capture that contradicts the code or the requirement: a label, column, value, order or control that differs from what the reviewed diff renders;
+- a visible defect on a capture: overlapping or clipped text, an element cut off or outside its container, an empty area where the code renders content, an unreadable contrast, a control with no label;
+- a user task the change affects with no flow line, or a flow whose stated result the code cannot produce (quote the code that decides the result);
+- a waiver whose reason does not fit the waived files: a file that does render a screen, or a reason that only says the check was skipped.
+Name the capture path and the file:line each finding rests on. Do not report taste (spacing, colour choice, wording style) when nothing is broken. A capture cannot be proven to come from the reviewed build: judge what it shows against the reviewed code, and say so in your notes when you cannot tell.
+${uiTargets.map(describeUiTargetForLens).join('\n')}`,
+  }
+}
+
+function describeUiTargetForLens(target) {
+  const check = target.ui_check
+  const lines = [`Changed UI files in ${target.repo_root}: ${target.ui_check_required.paths.join(', ')}`]
+  if (check === undefined) return [...lines, 'No ui check record is bound for this repository.'].join('\n')
+  return [
+    ...lines,
+    ...check.captures.map((capture) => `capture ${capture.path} · viewport ${capture.viewport} · state ${capture.state}`),
+    ...check.flows.map((flow) => `flow: ${flow.task} · ${flow.observed}`),
+    ...(check.waiver ? [`waived: ${check.waiver}`] : []),
+  ].join('\n')
 }
 
 async function runAudit(reviewed, lensSet, effort, precheck) {

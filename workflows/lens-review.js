@@ -1,6 +1,6 @@
 export const meta = {
   name: 'lens-review',
-  description: 'Code review of a ready candidate (tests green, removing-comments pass done): run keel review prepare first and pass its output as args.prepared with args.diffs; the caller lenses plus writing-readable-code and rule-checks through adversarial-audit, ending with a reporter agent whose message starts with VERDICT and carries one KEEL-EVIDENCE line per repo',
+  description: 'Code review of a ready candidate (tests green, removing-comments pass done): run keel review prepare first and pass its output as args.prepared with args.diffs; the caller lenses plus writing-readable-code, rule-checks and, when a ui check record is bound, ui-ux through adversarial-audit, ending with a reporter agent whose message starts with VERDICT and carries one KEEL-EVIDENCE line per repo',
   phases: [
     { title: 'Prepare', detail: 'resolve review bases, snapshot working trees, derive the run id, load default lenses' },
     { title: 'Report', detail: 'reporter agent hands back the verdict and KEEL-EVIDENCE lines' },
@@ -577,7 +577,7 @@ function withBuiltInLenses(lenses, reviewed) {
     ...lenses.map(withReadingGuide),
     ...(hasLens(lenses, READABLE_KEY) ? [] : [buildReadableLens()]),
     ...(hasLens(lenses, RULE_CHECKS_KEY) ? [] : [buildRuleChecksLens(reviewed)]),
-    ...(hasLens(lenses, UI_UX_KEY) || !reviewed.some(changesUiFiles) ? [] : [buildUiUxLens(reviewed.filter(changesUiFiles))]),
+    ...(hasLens(lenses, UI_UX_KEY) || !reviewed.some(hasUiCheck) ? [] : [buildUiUxLens(reviewed.filter(hasUiCheck))]),
   ]
 }
 
@@ -613,8 +613,8 @@ function buildRuleChecksLens(reviewed) {
   }
 }
 
-function changesUiFiles(target) {
-  return target.ui_check_required?.required === true
+function hasUiCheck(target) {
+  return target.ui_check !== undefined
 }
 
 function buildUiUxLens(uiTargets) {
@@ -625,7 +625,7 @@ function buildUiUxLens(uiTargets) {
 - a capture that contradicts the code or the requirement: a label, column, value, order or control that differs from what the reviewed diff renders;
 - a visible defect on a capture: overlapping or clipped text, an element cut off or outside its container, an empty area where the code renders content, an unreadable contrast, a control with no label;
 - a user task the change affects with no flow line, or a flow whose stated result the code cannot produce (quote the code that decides the result);
-- a waiver whose reason does not fit the waived files: a file that does render a screen, or a reason that only says the check was skipped.
+- a waiver that says a file renders nothing when it does render a screen, or that gives no reason a screen could not be opened (it only says the check was skipped).
 Name the capture path and the file:line each finding rests on. Do not report taste (spacing, colour choice, wording style) when nothing is broken. A capture cannot be proven to come from the reviewed build: judge what it shows against the reviewed code, and say so in your notes when you cannot tell.
 ${uiTargets.map(describeUiTargetForLens).join('\n')}`,
   }
@@ -633,10 +633,12 @@ ${uiTargets.map(describeUiTargetForLens).join('\n')}`,
 
 function describeUiTargetForLens(target) {
   const check = target.ui_check
-  const lines = [`Changed UI files in ${target.repo_root}: ${target.ui_check_required.paths.join(', ')}`]
-  if (check === undefined) return [...lines, 'No ui check record is bound for this repository.'].join('\n')
+  const paths = target.ui_check_required?.paths ?? []
+  const changed = paths.length > 0
+    ? `Changed UI files in ${target.repo_root}: ${paths.join(', ')}`
+    : `No UI file changed since the last review in ${target.repo_root}; judge the record against the UI files the whole range changes: git -C '${target.repo_root}' diff --name-only ${target.review_base} ${target.head || target.snapshot_tree}`
   return [
-    ...lines,
+    changed,
     ...check.captures.map((capture) => `capture ${capture.path} · viewport ${capture.viewport} · state ${capture.state}`),
     ...check.flows.map((flow) => `flow: ${flow.task} · ${flow.observed}`),
     ...(check.waiver ? [`waived: ${check.waiver}`] : []),

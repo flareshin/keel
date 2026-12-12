@@ -151,18 +151,21 @@ each capture is a readable PNG, JPEG or WebP and pins a copy under
 `state/keel/ui-check/` (swept by `keel evidence gc` with the precheck pins).
 lens-review refuses a review whose prepared target says
 `ui_check_required.required` with no bound record, and reports the record as
-`UI check (author claims, not evidence): …`. For such a target the review adds
-the built-in `ui-ux` lens (unless the caller passes its own `ui-ux` lens): it
+`UI check (author claims, not evidence): …`. For each target with a bound record the
+review adds the built-in `ui-ux` lens (unless the caller passes its own `ui-ux` lens): it
 reads the changed UI files' diff, opens each pinned capture, and reports a
 changed screen or touched state no capture shows, a capture that contradicts the
 code or the requirement, a visible defect (clipped or overlapping text, an
 element outside its container, an empty area where content renders, unreadable
 contrast, an unlabeled control), an affected user task with no flow or a flow
-the code cannot produce, and a waiver whose reason does not fit its files. It
+the code cannot produce, and a waiver that says a file renders nothing when it
+does, or gives no reason a screen could not be opened. It
 does not report taste. A capture cannot be proven to come from the reviewed
 build; the lens judges what it shows against the reviewed code. A delta review
 is judged on the UI files changed since its tree, so a fix that touches no UI
-file needs no new record and fires no `ui-ux` lens. The record is an author claim: the review judges it, and it adds no
+file needs no new record. A delta that passes a record (new captures for a
+`ui-ux` finding) fires the lens again, pointed at the UI files of the whole
+range. The record is an author claim: the review judges it, and it adds no
 evidence kind.
 
 ## Test runs

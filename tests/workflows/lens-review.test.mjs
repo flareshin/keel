@@ -1889,3 +1889,23 @@ test('lensReview_keepsACallersOwnUiUxLens_insteadOfTheBuiltIn', async () => {
   const { rt } = await runUiReview({ lenses, uiCheck: UI_RECORD, prepared: uiPrepared({ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: UI_CHECK }) })
   assert.equal(uiUxPrompt(rt), 'Lens: custom ui-ux.')
 })
+
+test('lensReview_firesTheUiUxLensOnADeltaThatOnlyAddsCaptures_pointingAtTheWholeRangesUiFiles', async () => {
+  const { rt } = await runUiReview({ uiCheck: UI_RECORD, prepared: uiPrepared({ ui_check_required: { required: false, paths: [] }, ui_check: UI_CHECK }) })
+  const prompt = uiUxPrompt(rt)
+  assert.ok(prompt.includes(`No UI file changed since the last review in /work/app; judge the record against the UI files the whole range changes: git -C '/work/app' diff --name-only ${SHA_A} `), prompt)
+  assert.ok(prompt.includes('capture /data/ui-check/x.png · viewport 1440x900 · state empty list'), prompt)
+})
+
+test('lensReview_firesTheUiUxLensThroughTheFallbackPrepare_andListsOnlyTheRepoWithARecord', async () => {
+  const prepare = {
+    diff_outputs: [preparedLine(), preparedLine({ repoRoot: '/work/lib' })], run_id_output: DERIVED_RUN_ID, lenses_output: '',
+    ui_check_output: JSON.stringify([{ ui_check_required: { required: true, paths: ['src/Orders.tsx'] }, ui_check: UI_CHECK }, { ui_check_required: { required: false, paths: [] }, ui_check: null }]),
+  }
+  const rt = createRuntime({ respond: responder({ prepare }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF, { repo: '/work/lib', base: 'main' }], lenses: CALLER_LENSES, uiCheck: UI_RECORD })
+  const prompt = uiUxPrompt(rt)
+  assert.equal(result.verdict, 'PASS', result.error)
+  assert.ok(prompt.includes('Changed UI files in /work/app: src/Orders.tsx'), prompt)
+  assert.doesNotMatch(prompt, /\/work\/lib/)
+})

@@ -1909,3 +1909,13 @@ test('lensReview_firesTheUiUxLensThroughTheFallbackPrepare_andListsOnlyTheRepoWi
   assert.ok(prompt.includes('Changed UI files in /work/app: src/Orders.tsx'), prompt)
   assert.doesNotMatch(prompt, /\/work\/lib/)
 })
+
+test('lensReview_namesTheReviewedEndInTheWholeRangeCommand_andAddsNoSecondUiUxLensBesideACallers', async () => {
+  const delta = { ui_check_required: { required: false, paths: [] }, ui_check: UI_CHECK }
+  const snapshot = await runUiReview({ uiCheck: UI_RECORD, prepared: uiPrepared(delta) })
+  const committed = await runUiReview({ diffs: [{ ...ROOT_DIFF, head: 'feature/x' }], uiCheck: UI_RECORD, prepared: uiPrepared({ ...delta, head: SHA_C, snapshot_tree: null }) })
+  const custom = await runUiReview({ lenses: [...CALLER_LENSES, { key: 'ui-ux', prompt: 'Lens: custom ui-ux.' }], uiCheck: UI_RECORD, prepared: uiPrepared(delta) })
+  assert.ok(uiUxPrompt(snapshot.rt).includes(`diff --name-only ${SHA_A} ${SHA_B}`), uiUxPrompt(snapshot.rt))
+  assert.ok(uiUxPrompt(committed.rt).includes(`diff --name-only ${SHA_A} ${SHA_C}`), uiUxPrompt(committed.rt))
+  assert.deepEqual(auditChildArgs(custom.rt).lenses.filter((lens) => lens.key === 'ui-ux').map((lens) => lens.prompt), ['Lens: custom ui-ux.'])
+})

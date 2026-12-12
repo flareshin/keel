@@ -6,6 +6,7 @@ import type { HookResult } from "./helpers.ts";
 
 const TOKEN = "tok-abcdef123456";
 const KNOWN_VALUES = "source\tpattern\nenv\tACME_API_TOKEN\n";
+const CLEAN_SCAN = JSON.stringify({ scanned: 1, hits: [] });
 const SCANNER_HIT = JSON.stringify({ scanned: 1, hits: [{ file: "conf.env", line: 1, rule: "aws-key" }] });
 const DENY = 2;
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -30,6 +31,8 @@ const ALLOWED_PASSES: AllowedPass[] = [
 
 interface DeniedCall {
   name: string;
+  ruleId: string;
+  setup?: (sandbox: HookSandbox, repo: string) => void;
   run: (sandbox: HookSandbox, repo: string) => HookResult;
 }
 
@@ -42,21 +45,54 @@ function guard(sandbox: HookSandbox, command: string, cwd: string): HookResult {
   return sandbox.runHook(GIT_GUARD, { payload: bash(command, cwd) });
 }
 
+function scannerReportsAHit(sandbox: HookSandbox): void {
+  sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary-hit", { stdout: SCANNER_HIT, exitCode: 1 });
+}
+
 const DENIED_CALLS: DeniedCall[] = [
-  { name: "commit that skips hooks", run: (sandbox, repo) => guard(sandbox, "git commit --no-verify -m wip", repo) },
-  { name: "keel plugin uninstall", run: (sandbox, repo) => guard(sandbox, "claude plugin uninstall keel", repo) },
+  { name: "commit that skips hooks", ruleId: "F-hookskip", run: (sandbox, repo) => guard(sandbox, "git commit --no-verify -m wip", repo) },
+  { name: "keel plugin uninstall", ruleId: "F-hookskip", run: (sandbox, repo) => guard(sandbox, "claude plugin uninstall keel", repo) },
   {
     name: "commit with an attribution trailer",
+    ruleId: "F-attribution",
     run: (sandbox, repo) => guard(sandbox, "git commit --allow-empty -m 'Fix it' -m 'Co-Authored-By: Claude <bot@example.invalid>'", repo),
   },
-  { name: "commit message holding a known value", run: (sandbox, repo) => guard(sandbox, `git commit --allow-empty -m 'Fix ${TOKEN}'`, repo) },
-  { name: "PR text holding a known value", run: (sandbox, repo) => guard(sandbox, `gh pr create --title t --body "token ${TOKEN}"`, repo) },
+  {
+    name: "commit message holding a known value",
+    ruleId: "F-secrets",
+    run: (sandbox, repo) => guard(sandbox, `git commit --allow-empty -m 'Fix ${TOKEN}'`, repo),
+  },
+  {
+    name: "PR text holding a known value",
+    ruleId: "F-secrets",
+    run: (sandbox, repo) => guard(sandbox, `gh pr create --title t --body "token ${TOKEN}"`, repo),
+  },
   {
     name: "Write holding a known value",
+    ruleId: "F-secrets",
     run: (sandbox, repo) => sandbox.runHook(GIT_GUARD, { payload: preToolUse("Write", { file_path: join(repo, "notes.md"), content: `token ${TOKEN}\n` }, repo) }),
   },
   {
+    name: "commit of a staged file holding a known value",
+    ruleId: "F-secrets",
+    run: (sandbox, repo) => {
+      sandbox.write(join(repo, "notes.md"), `token ${TOKEN}\n`);
+      sandbox.git(repo, "add", "notes.md");
+      return guard(sandbox, "git commit -m 'Add notes'", repo);
+    },
+  },
+  {
+    name: "push of a committed file holding a known value",
+    ruleId: "F-secrets",
+    run: (sandbox, repo) => {
+      sandbox.commitFile(repo, "notes.md", `token ${TOKEN}\n`, "Add notes");
+      return guard(sandbox, "git push origin feat", repo);
+    },
+  },
+  {
     name: "commit of a staged secret",
+    ruleId: "F-secrets",
+    setup: scannerReportsAHit,
     run: (sandbox, repo) => {
       sandbox.write(join(repo, "conf.env"), "KEY=x\n");
       sandbox.git(repo, "add", "conf.env");
@@ -65,6 +101,8 @@ const DENIED_CALLS: DeniedCall[] = [
   },
   {
     name: "push of a committed secret",
+    ruleId: "F-secrets",
+    setup: scannerReportsAHit,
     run: (sandbox, repo) => {
       sandbox.commitFile(repo, "conf.env", "KEY=x\n", "Add config");
       return guard(sandbox, "git push origin feat", repo);
@@ -72,12 +110,14 @@ const DENIED_CALLS: DeniedCall[] = [
   },
   {
     name: "new-repository push of a committed secret",
+    ruleId: "F-secrets",
+    setup: scannerReportsAHit,
     run: (sandbox, repo) => {
       sandbox.commitFile(repo, "conf.env", "KEY=x\n", "Add config");
       return guard(sandbox, "gh repo create example/new --private --source=. --push", repo);
     },
   },
-  { name: "force push", run: (sandbox, repo) => guard(sandbox, "git push --force origin feat", repo) },
+  { name: "force push", ruleId: "F-force-push", run: (sandbox, repo) => guard(sandbox, "git push --force origin feat", repo) },
 ];
 
 const FAULTS: Fault[] = [
@@ -95,7 +135,7 @@ describe("FaultMatrixTest", () => {
 
   beforeEach(() => {
     sandbox = new HookSandbox();
-    sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary", { stdout: SCANNER_HIT, exitCode: 1 });
+    sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary", { stdout: CLEAN_SCAN });
     sandbox.env["ACME_API_TOKEN"] = TOKEN;
     sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), KNOWN_VALUES);
     repo = sandbox.makeRepo("example", "app");
@@ -104,10 +144,6 @@ describe("FaultMatrixTest", () => {
 
   afterEach(() => {
     sandbox.close();
-  });
-
-  it("matrix_coversEveryCallAndFault", () => {
-    assert.ok(DENIED_CALLS.length > 0 && FAULTS.length > 0);
   });
 
   for (const allowed of ALLOWED_PASSES) {
@@ -120,13 +156,16 @@ describe("FaultMatrixTest", () => {
 
   for (const call of DENIED_CALLS) {
     it(`${call.name}_isDenied_whenEveryDependencyWorks`, () => {
+      call.setup?.(sandbox, repo);
       const result = call.run(sandbox, repo);
       assert.equal(result.code, DENY, result.stderr);
+      assert.ok(result.stderr.includes(`[${call.ruleId}]`), result.stderr);
     });
 
     for (const fault of FAULTS) {
       const allowed = ALLOWED_PASSES.some((entry) => entry.call === call.name && entry.fault === fault.name);
       it(`${call.name}_staysDenied_when${fault.name}`, () => {
+        call.setup?.(sandbox, repo);
         fault.apply(sandbox);
         const result = call.run(sandbox, repo);
         if (allowed) {

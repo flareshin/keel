@@ -130,7 +130,7 @@ const PRECHECK = PRECHECK_TEXT === undefined ? null : parsePrecheck(PRECHECK_TEX
 phase('Prepare')
 const prepared = await prepareReview()
 if (prepared.error) return failed(prepared.error)
-const { runId, rootRunId, reviewed, lensSet, priorNeedsFixesRounds, effort } = prepared
+const { runId, rootRunId, reviewed, lensSet, priorNeedsFixesRounds, effort, autoMerge } = prepared
 const missingPrecheck = findMissingPrecheck(reviewed[0])
 if (missingPrecheck) return failed(missingPrecheck)
 const uiCheckProblem = findUiCheckProblem(reviewed)
@@ -290,7 +290,7 @@ async function prepareReview() {
   if (!runId) return { error: `prepare agent returned no valid run id: ${JSON.stringify(output.run_id_output)}` }
   const lensSet = resolveLensSet(output.lenses_output, reviewed.targets)
   if (lensSet.error) return lensSet
-  return { runId, rootRunId: A.rootRunId || runId, reviewed: reviewed.targets, lensSet, priorNeedsFixesRounds: resolvePriorRounds(output.needs_fixes_rounds), effort: resolveEffort(output.risk_class, reviewed.targets) }
+  return { runId, rootRunId: A.rootRunId || runId, reviewed: reviewed.targets, lensSet, priorNeedsFixesRounds: resolvePriorRounds(output.needs_fixes_rounds), effort: resolveEffort(output.risk_class, reviewed.targets), autoMerge: output.auto_merge === true }
 }
 
 function withUiCheckRequirements(targets, uiCheckOutput) {
@@ -867,6 +867,7 @@ function describeStepBack(round) {
 }
 
 function describeApproval() {
+  if (autoMerge) return 'Landing: every reviewed repo sets auto_merge=true, so this PASS plus tests evidence for the exact content lands it with no approval record.'
   return `Owner approval, in your own terminal once the tests are green: keel approve ${rootRunId}`
 }
 

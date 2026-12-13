@@ -53,6 +53,7 @@ export function review(request: JsonObject): JsonObject {
     lenses_output: { lenses: lenses['lenses'] ?? [], guardrails: lenses['guardrails'] ?? '' },
     needs_fixes_rounds: countNeedsFixesRounds(request['rootRunId']),
     risk_class: reviewRiskClass(targets),
+    auto_merge: reviewAutoMerge(targets),
   };
 }
 
@@ -198,6 +199,12 @@ export function reviewRiskClass(targets: JsonObject[]): string | null {
   const classes = targets.map(repoRiskClass);
   if (classes.includes(null)) return null;
   return (classes as string[]).reduce((best, item) => risk.CLASS_ORDER.indexOf(item) > risk.CLASS_ORDER.indexOf(best) ? item : best);
+}
+
+export function reviewAutoMerge(targets: JsonObject[]): boolean | null {
+  const rows = targets.map((target) => registry.lookup(registry.originKey(target['repo_root'])));
+  if (rows.some((row) => !row || !registry.isGated(row))) return null;
+  return rows.every((row) => registry.mergesWithoutApproval(row!));
 }
 
 export function repoRiskClass(target: JsonObject): string | null {

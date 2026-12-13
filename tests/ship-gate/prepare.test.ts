@@ -365,4 +365,23 @@ describe('PrepareTest', () => {
     assert.equal(unlisted.risk_class, null);
     assert.equal(off.risk_class, null);
   });
+
+  test('prepare_reportsAutoMerge_onlyWhenEveryReviewedRepoMergesWithoutApproval', (t) => {
+    const { box, repo, base } = setUp(t);
+    const lib = box.clone('acme', 'lib');
+    const appHead = repo.commit({ 'docs/guide.md': 'x\n' }, 'docs');
+    const libHead = lib.commit({ 'docs/guide.md': 'x\n' }, 'docs');
+    const targets = [{ repo: repo.path, base, head: appHead }, { repo: lib.path, base: 'origin/main', head: libHead }];
+
+    box.writeRegistry(['acme/app\tcode\tmain\tacme\trequired\tfalse\ttrue', 'acme/lib\tcode\tmain\tacme\trequired\tfalse\ttrue']);
+    const both = preparedByCli(box, targets);
+    box.writeRegistry(['acme/app\tcode\tmain\tacme\trequired\tfalse\ttrue', 'acme/lib\tcode\tmain\tacme\trequired\tfalse\tfalse']);
+    const one = preparedByCli(box, targets);
+    box.writeRegistry(['acme/app\tcode\tmain\tacme\trequired\tfalse\ttrue']);
+    const unlisted = preparedByCli(box, targets);
+
+    assert.equal(both.auto_merge, true);
+    assert.equal(one.auto_merge, false);
+    assert.equal(unlisted.auto_merge, null);
+  });
 });

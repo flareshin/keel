@@ -1,0 +1,1 @@
+- `keel review prepare` prints `auto_merge`: true when every reviewed repo's gated row sets `auto_merge=true`. A lens-review PASS on such a review says the landing needs no approval record instead of printing `keel approve`.

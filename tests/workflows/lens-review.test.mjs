@@ -326,11 +326,11 @@ test('lensReview_tellsAuditorNotToRerunTests_becauseKeelTestIsTheEvidence', asyn
 const ROUND_ROOT = 'rv-20261001T000000Z-aaaaaa'
 const STEP_BACK = /\n\nStep back: NEEDS_FIXES round 3 on root rv-20261001T000000Z-aaaaaa \(cap 3\)\. Before another fix, reconsider the approach and tell the owner what keeps failing\.\n\n/
 
-async function runFixDelta({ priorRounds, isClean }) {
+async function runFixDelta({ priorRounds, isClean, autoMerge }) {
   const audits = isClean ? {} : { contract: { findings: [finding('c1', 'high')] } }
   const verdicts = { c1: { verdict: 'CONFIRMED', evidence: 'reran' } }
   const rt = createRuntime({ respond: responder({ audits, verdicts }) })
-  const prepared = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ...(priorRounds === undefined ? {} : { needs_fixes_rounds: priorRounds }) }
+  const prepared = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: '', ...(priorRounds === undefined ? {} : { needs_fixes_rounds: priorRounds }), ...(autoMerge === undefined ? {} : { auto_merge: autoMerge }) }
   return rt.run('lens-review', { auditMode: 'split', diffs: [{ ...ROOT_DIFF, since: SHA_D }], lenses: CALLER_LENSES, rootRunId: ROUND_ROOT, prepared })
 }
 
@@ -449,6 +449,20 @@ test('lensReview_givesTheOwnerTheApproveCommandForTheRoot_whenTheVerdictIsPass',
   const result = await runFixDelta({ priorRounds: 1, isClean: true })
   assert.equal(result.verdict, 'PASS')
   assert.match(result.report, APPROVE_LINE)
+})
+
+test('lensReview_saysTheLandingNeedsNoApproval_whenEveryReviewedRepoIsAutoMerge', async () => {
+  const result = await runFixDelta({ priorRounds: 1, isClean: true, autoMerge: true })
+  assert.equal(result.verdict, 'PASS')
+  assert.doesNotMatch(result.report, /keel approve/)
+  assert.match(result.report, /\n\nLanding: every reviewed repo sets auto_merge=true, so this PASS plus tests evidence for the exact content lands it with no approval record\.\n\n/)
+})
+
+test('lensReview_keepsTheApproveCommand_whenAutoMergeIsFalseOrUnknown', async () => {
+  for (const autoMerge of [false, null]) {
+    const result = await runFixDelta({ priorRounds: 1, isClean: true, autoMerge })
+    assert.match(result.report, APPROVE_LINE, String(autoMerge))
+  }
 })
 
 test('lensReview_omitsTheApproveCommand_whenTheVerdictIsNeedsFixes', async () => {

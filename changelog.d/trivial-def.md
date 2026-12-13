@@ -1,0 +1,1 @@
+- removing-comments defines a trivial diff by the smoke-only or standard tier, as docs/review-policy.md does; an untiered repo no longer reads as trivial.

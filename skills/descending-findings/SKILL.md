@@ -11,10 +11,10 @@ The enforcement ladder is `repo` > `hook` > `skill` > `prose`. A finding reviewe
 
 1. **Pick the finding from review history.** Collect the last 30–60 days of findings for one repo:
    - `recurring_findings.top_recurring` in the output of `"$(keel home)/measure/weekly"`: (repo, path, lens) keys that two or more review roots logged;
-   - reviewer reports (`/lens-review` final reports in subagent transcripts under `$KEEL_DATA_DIR/projects/`), grep for the lens or rule id;
+   - reviewer reports (`/lens-review` final reports in subagent transcripts under `${KEEL_DATA_DIR:-$HOME/.claude}/projects/`), grep for the lens or rule id;
    - `skills/writing-readable-code/scripts/rule-checks.ts` signals the rule-checks lens confirmed;
    - PR review comments (`gh pr view <n> --comments`);
-   - `keel-fires.jsonl` deny lines for hook rules;
+   - `${KEEL_DATA_DIR:-$HOME/.claude}/logs/keel-fires.jsonl` deny lines for hook rules;
    - owner corrections in session transcripts: the same mistake corrected twice is a finding even when no reviewer raised it.
 
    Count by finding kind and pick the most frequent one that passes all three tests:

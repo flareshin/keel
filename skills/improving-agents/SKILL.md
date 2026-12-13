@@ -23,7 +23,7 @@ An agent edit that sounds right can still change nothing, or make another run wo
 
 6. **Label the change.** One row per changed component: what changed, what the runs showed, and a verdict — `helped`, `hurt`, `no observed effect` or `confounded`. Use `confounded` when the candidate changed several components or one run is all that separates them. A run that produced nothing marks the edit unsafe unless the other runs outweigh it, stated in the row.
 
-7. **Adopt or drop.** Only a `helped` change goes forward, through the normal path for its repository (tests, review, owner approval). Anything else is reverted, and the row is kept in the reading guide or the report.
+7. **Adopt or drop.** Only a `helped` change goes forward (a fold or prune candidate from `authoring-agents` goes forward unless it is `hurt`, since removing an agent is worth keeping at equal results), through the normal path for its repository (tests, review, owner approval). Anything else is reverted, and the row is kept in the reading guide or the report.
 
 8. **Record the lesson.** Write at most one entry where this installation keeps lessons (the overlay's personal rules name the place; with none, put it in the report): `cue` (the shape of situation it applies to, not this task's facts), `lesson` (the operation, naming the component) and `evidence` (the verdict rows and run ids). With no concrete contrast, write none.
 

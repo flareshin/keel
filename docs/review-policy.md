@@ -29,7 +29,7 @@ the Codex importer still needs a decision for every finding.
 
 A trivial diff is a root review (no `since`) whose `git diff --shortstat`
 from the review base shows at most 2 files and at most 10 changed lines
-(insertions plus deletions) in every repo, with a tier other than heavy. Claude
+(insertions plus deletions) in every repo, with a `smoke-only` or `standard` tier (an untiered repo is never trivial). Claude
 audits it at `low` effort, and it skips the removing-comments pass; every other
 gate (tests, lens-review evidence, owner approval) still applies. The limits are
 `TRIVIAL_MAX_FILES` and `TRIVIAL_MAX_LINES` in `workflows/lens-review.js`.
@@ -373,7 +373,7 @@ invalidation. Start a fresh Claude session after changing workflow files.
 Use concise reviewer briefs with request, target and contracts. Load the code
 checklist and relevant full sections, not every reference or legacy manual. Tests
 judge regression sensitivity and meaningful failure boundaries, not a fixed count
-per branch. Existing-comment cleanup is a separate requested task. Create HTML
+per branch. Existing-comment cleanup outside the files the diff changes is a separate requested task. Create HTML
 only for requested/required document deliverables; keep routine status in chat.
 
 ## Approved activation

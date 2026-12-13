@@ -378,7 +378,7 @@ only for requested/required document deliverables; keep routine status in chat.
 
 ## Approved activation
 
-The owner still approves. New approval records additionally bind the current
+The owner still approves, except in a repo whose registry row sets `auto_merge=true`, where a lens-review PASS and tests evidence for the exact content stand in for the approval record. New approval records additionally bind the current
 candidate commit when its HEAD tree equals the reviewed tree. An agent may then
 run only `git merge --ff-only <full-sha>` into a clean live checkout when the
 exact commit binding, valid review provenance, final tests and the normal gate

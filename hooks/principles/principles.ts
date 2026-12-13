@@ -12,7 +12,6 @@ const INJECTED_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "SubagentS
 const SUBAGENT_EVENT = "SubagentStart";
 const MAIN_SESSION_ONLY_FILE = "main-session-only.txt";
 const RULE_ID_ENTRY = /^\[[^\]]+\]$/;
-const BLANK_LINE_RUN = /\n{3,}/g;
 
 function main(): number {
   let payload: Payload;
@@ -55,8 +54,17 @@ export function withoutMainSessionLines(personal: string, mainSessionOnly: strin
   const entries = mainSessionOnly.split("\n").filter((entry) => entry.trim() !== "");
   const ruleIds = entries.filter((entry) => RULE_ID_ENTRY.test(entry)).map((id) => `- ${id} `);
   const exactLines = new Set(entries.filter((entry) => !RULE_ID_ENTRY.test(entry)));
-  const kept = personal.split("\n").filter((line) => !exactLines.has(line) && !ruleIds.some((prefix) => line.startsWith(prefix)));
-  return kept.join("\n").replace(BLANK_LINE_RUN, "\n\n").replace(/\n+$/, "\n");
+  const kept: string[] = [];
+  let removedSinceLastKept = false;
+  for (const line of personal.split("\n")) {
+    if (exactLines.has(line) || ruleIds.some((prefix) => line.startsWith(prefix))) {
+      removedSinceLastKept = true;
+    } else if (!(line === "" && removedSinceLastKept && kept.at(-1) === "")) {
+      kept.push(line);
+      removedSinceLastKept = false;
+    }
+  }
+  return kept.join("\n");
 }
 
 function readUnlessAbsent(path: string): string | null {

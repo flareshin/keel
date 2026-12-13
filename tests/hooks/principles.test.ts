@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { basePayload, HookSandbox, KEEL_HOME, PRINCIPLES } from "./helpers.ts";
 import type { HookResult } from "./helpers.ts";
 import { buildClaudeMd, HEADER } from "../../lib/link/claude_md.ts";
+import { withoutMainSessionLines } from "../../hooks/principles/principles.ts";
 
 let sandbox: HookSandbox;
 let pluginRoot: string;
@@ -57,6 +58,14 @@ describe("PrinciplesInjectionTest", () => {
     sandbox.write(join(sandbox.overlay, "PERSONAL.md"), "## Owner\nTalk to the owner in Korean.\n");
     const subagent = injected(start("SubagentStart", { agent_type: "worker" }))["additionalContext"];
     assert.equal(subagent, "# keel principles\n\n## Owner\nTalk to the owner in Korean.\n");
+  });
+
+  it("withoutMainSessionLines_leavesOneBlankLine_whereARemovedLineSatBetweenTwo", () => {
+    assert.equal(withoutMainSessionLines("## A\n- [O-a] a\n\nTalk.\n\n## B\n", "Talk.\n"), "## A\n- [O-a] a\n\n## B\n");
+  });
+
+  it("withoutMainSessionLines_keepsBlankRunsUntouched_whenNoListedLineIsRemoved", () => {
+    assert.equal(withoutMainSessionLines("a\n\n\nb\n", "[X]\n"), "a\n\n\nb\n");
   });
 
   it("injection_tellsTheSessionWhichFileIsMissing_whenPrinciplesAreAbsent", () => {

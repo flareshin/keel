@@ -41,14 +41,22 @@ describe("PrinciplesInjectionTest", () => {
     assert.deepEqual(injected(result), { hookEventName: "SubagentStart", additionalContext: "# keel principles\n" });
   });
 
-  it("subagentStart_leavesOutMainSessionSections_thatSessionStartKeeps", () => {
+  it("subagentStart_leavesOutTheListedLines_whileSessionStartKeepsPersonalUnchanged", () => {
     sandbox.write(join(pluginRoot, "PRINCIPLES.md"), "# keel principles\n");
-    sandbox.write(join(sandbox.overlay, "PERSONAL.md"),
-      "## Owner (main session)\nTalk to the owner in Korean.\n\n## Owner\n- [O-token] tokens\n\n## Vault (main session)\n- [O-vault-read] read\n");
-    const session = String(injected(start("SessionStart"))["additionalContext"]);
-    const subagent = String(injected(start("SubagentStart", { agent_type: "worker" }))["additionalContext"]);
-    assert.ok(session.includes("Talk to the owner in Korean.") && session.includes("[O-vault-read]"), session);
-    assert.equal(subagent, "# keel principles\n\n## Owner\n- [O-token] tokens\n");
+    const personal = "## Owner\nTalk to the owner in Korean.\n\n- [O-lang] lang\n- [O-html] html\n- [O-token] tokens\n\n## Vault: `~/v/`\n- [O-vault-read] read\n- [O-vault-write] write\n";
+    sandbox.write(join(sandbox.overlay, "PERSONAL.md"), personal);
+    sandbox.write(join(sandbox.overlay, "main-session-only.txt"), "Talk to the owner in Korean.\n[O-html]\n\n## Vault: `~/v/`\n[O-vault-read]\n[O-vault-write]\n");
+    const session = injected(start("SessionStart"))["additionalContext"];
+    const subagent = injected(start("SubagentStart", { agent_type: "worker" }))["additionalContext"];
+    assert.equal(session, "# keel principles\n\n" + personal);
+    assert.equal(subagent, "# keel principles\n\n## Owner\n\n- [O-lang] lang\n- [O-token] tokens\n");
+  });
+
+  it("subagentStart_keepsPersonalWhole_whenTheOverlayListsNoMainSessionLines", () => {
+    sandbox.write(join(pluginRoot, "PRINCIPLES.md"), "# keel principles\n");
+    sandbox.write(join(sandbox.overlay, "PERSONAL.md"), "## Owner\nTalk to the owner in Korean.\n");
+    const subagent = injected(start("SubagentStart", { agent_type: "worker" }))["additionalContext"];
+    assert.equal(subagent, "# keel principles\n\n## Owner\nTalk to the owner in Korean.\n");
   });
 
   it("injection_tellsTheSessionWhichFileIsMissing_whenPrinciplesAreAbsent", () => {

@@ -10,8 +10,9 @@ import type { Payload } from "../lib/hookkit/protocol.ts";
 
 const INJECTED_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "SubagentStart"]);
 const SUBAGENT_EVENT = "SubagentStart";
-const MAIN_SESSION_HEADING = /^## .*\(main session\)\s*$/;
-const SECTION_HEADING = /^## /;
+const MAIN_SESSION_ONLY_FILE = "main-session-only.txt";
+const RULE_ID_ENTRY = /^\[[^\]]+\]$/;
+const BLANK_LINE_RUN = /\n{3,}/g;
 
 function main(): number {
   let payload: Payload;
@@ -24,29 +25,38 @@ function main(): number {
   const event = getField(payload, "hook_event_name");
   if (typeof event !== "string" || !INJECTED_EVENTS.has(event)) return protocol.EXIT_PASS;
   try {
-    const context = principlesContext(keelHome(), overlayDir());
-    return protocol.warn(event, event === SUBAGENT_EVENT ? withoutMainSessionSections(context) : context);
+    const context = event === SUBAGENT_EVENT ? subagentContext(keelHome(), overlayDir()) : principlesContext(keelHome(), overlayDir());
+    return protocol.warn(event, context);
   } catch (error) {
     return protocol.warn(event, notLoaded(describeError(error)));
   }
 }
 
 export function principlesContext(keelRoot: string, overlayRoot: string): string {
+  return contextWithPersonal(keelRoot, overlayRoot, (personal) => personal);
+}
+
+export function subagentContext(keelRoot: string, overlayRoot: string): string {
+  const mainSessionOnly = readUnlessAbsent(joinPath(overlayRoot, MAIN_SESSION_ONLY_FILE));
+  if (mainSessionOnly === null) return principlesContext(keelRoot, overlayRoot);
+  return contextWithPersonal(keelRoot, overlayRoot, (personal) => withoutMainSessionLines(personal, mainSessionOnly));
+}
+
+function contextWithPersonal(keelRoot: string, overlayRoot: string, selectPersonal: (personal: string) => string): string {
   const principlesPath = joinPath(keelRoot, "PRINCIPLES.md");
   const principles = readUnlessAbsent(principlesPath);
   if (principles === null) return notLoaded(`${principlesPath} is missing`);
   const personal = readUnlessAbsent(joinPath(overlayRoot, "PERSONAL.md"));
-  const sections = personal === null ? [principles] : [principles, personal];
+  const sections = personal === null ? [principles] : [principles, selectPersonal(personal)];
   return sections.map(withFinalNewline).join("\n");
 }
 
-export function withoutMainSessionSections(context: string): string {
-  let inMainSessionSection = false;
-  const kept = context.split("\n").filter((line) => {
-    if (SECTION_HEADING.test(line)) inMainSessionSection = MAIN_SESSION_HEADING.test(line);
-    return !inMainSessionSection;
-  });
-  return kept.join("\n");
+export function withoutMainSessionLines(personal: string, mainSessionOnly: string): string {
+  const entries = mainSessionOnly.split("\n").filter((entry) => entry.trim() !== "");
+  const ruleIds = entries.filter((entry) => RULE_ID_ENTRY.test(entry)).map((id) => `- ${id} `);
+  const exactLines = new Set(entries.filter((entry) => !RULE_ID_ENTRY.test(entry)));
+  const kept = personal.split("\n").filter((line) => !exactLines.has(line) && !ruleIds.some((prefix) => line.startsWith(prefix)));
+  return kept.join("\n").replace(BLANK_LINE_RUN, "\n\n").replace(/\n+$/, "\n");
 }
 
 function readUnlessAbsent(path: string): string | null {

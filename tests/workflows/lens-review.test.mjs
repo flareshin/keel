@@ -907,6 +907,22 @@ test('lensReview_failsBeforeAudit_whenDefaultLensesAreEmpty', async () => {
   assert.deepEqual(labels(rt), ['prepare'])
 })
 
+test('lensReview_namesTheLensesKeyOfThePrepareRequest_whenArgsPreparedCarriesNoDefaultLenses', async () => {
+  const prepared = { diff_outputs: [preparedLine()], run_id_output: DERIVED_RUN_ID, lenses_output: { lenses: [], guardrails: '' } }
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], prepared })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'args.prepared carries no default lenses: keel review prepare leaves them out when its request has a lenses key; rerun it without lenses, or pass args.lenses')
+  assert.deepEqual(labels(rt), [])
+})
+
+test('lensReview_saysPriorFindingsFollowANeedsFixes_whenTheyComeWithoutSinceDiffs', async () => {
+  const rt = createRuntime({ respond: responder() })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, priorFindings: ['a.py:3 drops the null check'] })
+  assert.equal(result.verdict, 'ERROR')
+  assert.equal(result.error, 'priorFindings is a non-empty list of finding texts, given only with since diffs on the fix delta after a NEEDS_FIXES; after a PASS, review the delta without it')
+})
+
 test('lensReview_putsGuardrailsInEveryAuditAndVerifyPrompt_whenCallerGivesThem', async () => {
   const audits = { contract: { findings: [finding('c1', 'medium')] } }
   const rt = createRuntime({ respond: responder({ audits, verdicts: { c1: { verdict: 'CONFIRMED', evidence: 'reran' } } }) })
@@ -1162,7 +1178,16 @@ test('lensReview_refusesACliPreparedRootReview_whenItsTargetSaysThePrecheckIsReq
   const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, prepared: requirementPrepared({ required: true, sources: 3 }) })
   assert.equal(result.verdict, 'ERROR')
   assert.match(result.error, /^this diff changes 3 non-test script sources/)
+  assert.match(result.error, /then rerun keel review prepare with this request, precheck included, and pass its new output as args\.prepared$/)
   assert.deepEqual(labels(rt), [])
+})
+
+test('lensReview_dropsThePrecheckAsStaleAndNamesThePrepareRerun_whenArgsPreparedWasMadeWithoutIt', async () => {
+  const rt = createRuntime({ respond: responder() })
+  const prepared = { ...boundPrepared(null), diff_outputs: [preparedLine()] }
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES, precheck: precheckText(), prepared })
+  assert.equal(result.precheck.status, 'stale')
+  assert.equal(result.precheck.reason, 'args.prepared carries no precheck binding: rerun keel review prepare with this request, precheck included, and pass its new output as args.prepared')
 })
 
 test('lensReview_runsTheReview_whenThePrecheckIsNotRequiredOrTheRequirementCouldNotBeRead', async () => {

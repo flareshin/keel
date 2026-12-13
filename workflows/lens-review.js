@@ -50,6 +50,8 @@ const AUTHOR_CLAIMS = [
 ]
 const SHA = /^[0-9a-f]{40}$/
 const SHA256 = /^[0-9a-f]{64}$/
+const PREPARED_WITHOUT_PRECHECK = 'args.prepared carries no precheck binding: rerun keel review prepare with this request, precheck included, and pass its new output as args.prepared'
+const PREPARED_WITHOUT_LENSES = 'args.prepared carries no default lenses: keel review prepare leaves them out when its request has a lenses key; rerun it without lenses, or pass args.lenses'
 const UI_CHECK_NOT_READ = 'the prepare step did not bind every args.uiCheck record to a reviewed repository: run keel review prepare with this request, uiCheck included, read its refusal, and pass its output as args.prepared'
 const UI_CHECK_FORMAT = 'a first line "ui-check tree <40-hex tree>", then one line per capture "capture: <absolute image path> · viewport <W>x<H> · state <state>" and one line per user task walked on the running screen "flow: <task, step by step> · <what the screen did>", or instead one line "waived: <reason no screen could be opened>"'
 const PRECHECK_FILE_NOT_READ = 'args.prepared did not read args.precheckFile: run keel review prepare with this request, precheckFile included, and pass its output as args.prepared'
@@ -195,7 +197,7 @@ function findArgsProblem() {
   if (CALLER_LENSES !== undefined && (!Array.isArray(CALLER_LENSES) || CALLER_LENSES.length === 0)) return 'args.lenses, when given, is a non-empty list of {key, prompt}'
   const deltaCount = DIFFS.filter((d) => d.since).length
   if (deltaCount > 0 && deltaCount < DIFFS.length) return 'one run is either a root review or a delta review: give since on every diff or on none'
-  if (PRIOR_FINDINGS !== undefined && (deltaCount === 0 || !isFindingList(PRIOR_FINDINGS))) return 'priorFindings is a non-empty list of finding texts, given only with since diffs'
+  if (PRIOR_FINDINGS !== undefined && (deltaCount === 0 || !isFindingList(PRIOR_FINDINGS))) return 'priorFindings is a non-empty list of finding texts, given only with since diffs on the fix delta after a NEEDS_FIXES; after a PASS, review the delta without it'
   if (A.precheck !== undefined && DIFFS.length !== 1) return 'args.precheck binds one repo: give it with exactly one diff'
   const precheckFileProblem = findPrecheckFileArgProblem()
   if (precheckFileProblem) return precheckFileProblem
@@ -432,7 +434,7 @@ function findMissingPrecheck(target) {
   const requirement = target.precheck_required
   if (!isPrecheckRequirable() || !requirement || requirement.required !== true) return null
   const diff = DIFFS[0]
-  return `this diff changes ${requirement.sources} non-test script sources in a repo with precheck tests, so the author's precheck comes first: run keel precheck run --repo '${diff.repo}' --base '${diff.base}' after the tests are green and pass its output verbatim as args.precheck`
+  return `this diff changes ${requirement.sources} non-test script sources in a repo with precheck tests, so the author's precheck comes first: run keel precheck run --repo '${diff.repo}' --base '${diff.base}' after the tests are green and pass its output verbatim as args.precheck${A.prepared === undefined ? '' : ', then rerun keel review prepare with this request, precheck included, and pass its new output as args.prepared'}`
 }
 
 function findUndisposedSurvivors(precheck, target) {
@@ -479,6 +481,7 @@ function parseReviewedTarget(line, diff) {
 function bindPrecheck(parsed, target) {
   if (parsed.problem) return stalePrecheck(null, parsed.problem)
   const binding = target.precheck_binding
+  if (binding == null && A.prepared !== undefined) return stalePrecheck(parsed.tree, PREPARED_WITHOUT_PRECHECK)
   if (!isBindingShaped(binding)) return stalePrecheck(parsed.tree, 'the snapshot blobs could not be read')
   if (binding.test_change === null) return stalePrecheck(parsed.tree, `precheck tree ${parsed.tree} is not in ${target.repo_root}`)
   const mismatch = findBlobMismatch(parsed.blobs, binding.blobs)
@@ -568,7 +571,7 @@ function resolveBaseLenses(fileLenses) {
   if (!fileLenses || typeof fileLenses !== 'object' || !Array.isArray(fileLenses.lenses)) {
     return { error: `default lenses did not load from workflows/review-lenses.json: ${String(JSON.stringify(fileLenses)).slice(0, 200)}` }
   }
-  if (fileLenses.lenses.length === 0) return { error: 'workflows/review-lenses.json holds no lenses' }
+  if (fileLenses.lenses.length === 0) return { error: A.prepared === undefined ? 'workflows/review-lenses.json holds no lenses' : PREPARED_WITHOUT_LENSES }
   return { lenses: fileLenses.lenses, guardrails: A.guardrails !== undefined ? A.guardrails : (fileLenses.guardrails || '') }
 }
 

@@ -295,6 +295,7 @@ test('adversarialAudit_batchesSameLensFindings_inOneIndependentVerifier', async 
   assert.equal(result.confirmed.length, 3)
   assert.equal(rt.record.agents.filter((call) => call.opts.label.startsWith('verify:')).length, 1)
   assert.match(rt.record.agents.at(-1).prompt, /Do not repeat the full audit/)
+  assert.match(rt.record.agents.at(-1).prompt, /run it on temp files or a temp copy of the reviewed end \(git -C <repo> archive <end> \| tar -x -C <temp dir>\), never in the live working tree, which may have moved on/)
 })
 
 test('adversarialAudit_leavesMissingOrDuplicateDecisionsUnverified_inBatch', async () => {

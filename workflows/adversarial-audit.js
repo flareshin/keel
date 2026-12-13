@@ -228,7 +228,7 @@ You are an adversarial verifier in a separate context from the finder (author !=
 (a) Does the quote match the actual file:line? Re-measure any numbers.
 (b) Does an alternative explanation hold (by design, already fixed, a different cause, a measurement error)?
 (c) Is the proposal safe (side effects, the other side of a double-maintained surface)?
-(d) When the repro is a command or input, run it (temp files only): a repro that does not show the observed failure refutes the finding.
+(d) When the repro is a command or input, run it on temp files or a temp copy of the reviewed end (git -C <repo> archive <end> | tar -x -C <temp dir>), never in the live working tree, which may have moved on: a repro that does not show the observed failure refutes the finding.
 (e) For a diff target, set origin from your own read of the review base, not from the finding's origin.
 Refutation fails: CONFIRMED. Partial correction: ADJUSTED (adjusted_summary and adjusted_proposal required). Insufficient evidence: lean toward REFUTED.
 A CONFIRMED without a refutation attempt is void; put the commands you ran and their output in evidence.

@@ -323,19 +323,19 @@ Seed rows, all `grace_until` 2026-12-10 except C-ui-check (2027-01-11, added aft
 | F-force-push | core | floor | `hook:git-guard` | `exists:~/git/keel:HEAD:tests/hooks/fixtures/F-force-push.bad.json` | - | - | active |
 | F-hookskip | core | floor | `hook:git-guard` | `fires:F-hookskip` | - | - | active |
 | F-mod-trust | core | floor | `prose:docs/DESIGN.md` | `exists:~/git/keel:HEAD:measure/lib/measurekit/smoke_mods.ts` | - | - | active |
-| C-dispatch | core | incentive | `hook:model-assign` | `fires:C-dispatch` | 2026-12-10 | cited | active |
+| C-dispatch | core | incentive | `hook:model-assign` | `fires:C-dispatch` | 2027-02-11 | cited | active |
 | C-handoff | core | knowledge | `hook:handoff` | `fires:C-handoff` | 2026-12-10 | - | retired |
-| C-isolation | core | incentive | `hook:git-guard` | `fires:C-isolation` | 2026-12-10 | cited | active |
-| S-jdk | stack:spring-maven | knowledge | `hook:env-preflight` | `fires:S-jdk` | 2026-12-10 | cited | active |
+| C-isolation | core | incentive | `hook:git-guard` | `fires:C-isolation` | 2027-02-11 | cited | active |
+| S-jdk | stack:spring-maven | knowledge | `hook:env-preflight` | `fires:S-jdk` | 2027-02-11 | cited | active |
 | C-review-command | core | knowledge | `skill:keel-review` | `run:C-review-command` | 2026-12-10 | - | retired |
 | C-verbatim-fix | core | knowledge | `prose:docs/review-policy.md` | `exists:~/git/keel:HEAD:docs/review-policy.md` | 2026-12-10 | - | retired |
 | C-precheck | core | knowledge | `skill:lens-review` | `run:C-precheck` | 2027-01-08 | cited | active |
-| C-comments | core | knowledge | `hook:git-guard` | `fires:C-comments` | 2026-12-10 | cited | active |
-| C-no-comments | core | knowledge | `skill:removing-comments` | `evals:C-no-comments` | 2026-12-10 | cited | active |
+| C-comments | core | knowledge | `hook:git-guard` | `fires:C-comments` | 2027-02-11 | cited | active |
+| C-no-comments | core | knowledge | `skill:removing-comments` | `evals:C-no-comments` | 2027-02-11 | cited | active |
 | C-ui-check | core | knowledge | `skill:lens-review` | `exists:~/git/keel:HEAD:lib/evidence/ui_check.ts` | 2027-01-11 | - | active |
 | C-authoring-agents | core | knowledge | `skill:authoring-agents` | `evals:C-authoring-agents` | 2026-12-10 | - | retired |
-| C-improving-structure | core | knowledge | `skill:improving-structure` | `evals:C-improving-structure` | 2026-12-10 | cited | active |
-| C-descending-findings | core | knowledge | `skill:descending-findings` | `evals:C-descending-findings` | 2026-12-10 | cited | active |
+| C-improving-structure | core | knowledge | `skill:improving-structure` | `evals:C-improving-structure` | 2027-02-11 | cited | active |
+| C-descending-findings | core | knowledge | `skill:descending-findings` | `evals:C-descending-findings` | 2027-02-11 | cited | active |
 | C-improving-agents | core | knowledge | `skill:improving-agents` | `evals:C-improving-agents` | 2026-12-10 | - | retired |
 | C-fail-closed | core | knowledge | `repo:flareshin/keel:tests/hooks/git-guard-fault-matrix.test.ts` | `exists:~/git/keel:origin/main:tests/hooks/git-guard-fault-matrix.test.ts` | 2027-02-10 | cited | active |
 

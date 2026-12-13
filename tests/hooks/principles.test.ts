@@ -41,6 +41,16 @@ describe("PrinciplesInjectionTest", () => {
     assert.deepEqual(injected(result), { hookEventName: "SubagentStart", additionalContext: "# keel principles\n" });
   });
 
+  it("subagentStart_leavesOutMainSessionSections_thatSessionStartKeeps", () => {
+    sandbox.write(join(pluginRoot, "PRINCIPLES.md"), "# keel principles\n");
+    sandbox.write(join(sandbox.overlay, "PERSONAL.md"),
+      "## Owner (main session)\nTalk to the owner in Korean.\n\n## Owner\n- [O-token] tokens\n\n## Vault (main session)\n- [O-vault-read] read\n");
+    const session = String(injected(start("SessionStart"))["additionalContext"]);
+    const subagent = String(injected(start("SubagentStart", { agent_type: "worker" }))["additionalContext"]);
+    assert.ok(session.includes("Talk to the owner in Korean.") && session.includes("[O-vault-read]"), session);
+    assert.equal(subagent, "# keel principles\n\n## Owner\n- [O-token] tokens\n");
+  });
+
   it("injection_tellsTheSessionWhichFileIsMissing_whenPrinciplesAreAbsent", () => {
     const context = String(injected(start("SessionStart"))["additionalContext"]);
     assert.ok(context.includes(join(pluginRoot, "PRINCIPLES.md")), context);

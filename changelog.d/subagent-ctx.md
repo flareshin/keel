@@ -1,0 +1,1 @@
+- At `SubagentStart` the principles hook leaves out `## ` sections whose heading ends with `(main session)`, so subagents stop receiving owner-only steps.

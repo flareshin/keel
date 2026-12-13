@@ -9,6 +9,9 @@ import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 
 const INJECTED_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "SubagentStart"]);
+const SUBAGENT_EVENT = "SubagentStart";
+const MAIN_SESSION_HEADING = /^## .*\(main session\)\s*$/;
+const SECTION_HEADING = /^## /;
 
 function main(): number {
   let payload: Payload;
@@ -21,7 +24,8 @@ function main(): number {
   const event = getField(payload, "hook_event_name");
   if (typeof event !== "string" || !INJECTED_EVENTS.has(event)) return protocol.EXIT_PASS;
   try {
-    return protocol.warn(event, principlesContext(keelHome(), overlayDir()));
+    const context = principlesContext(keelHome(), overlayDir());
+    return protocol.warn(event, event === SUBAGENT_EVENT ? withoutMainSessionSections(context) : context);
   } catch (error) {
     return protocol.warn(event, notLoaded(describeError(error)));
   }
@@ -34,6 +38,15 @@ export function principlesContext(keelRoot: string, overlayRoot: string): string
   const personal = readUnlessAbsent(joinPath(overlayRoot, "PERSONAL.md"));
   const sections = personal === null ? [principles] : [principles, personal];
   return sections.map(withFinalNewline).join("\n");
+}
+
+export function withoutMainSessionSections(context: string): string {
+  let inMainSessionSection = false;
+  const kept = context.split("\n").filter((line) => {
+    if (SECTION_HEADING.test(line)) inMainSessionSection = MAIN_SESSION_HEADING.test(line);
+    return !inMainSessionSection;
+  });
+  return kept.join("\n");
 }
 
 function readUnlessAbsent(path: string): string | null {

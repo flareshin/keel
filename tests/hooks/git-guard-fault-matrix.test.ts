@@ -177,3 +177,61 @@ describe("FaultMatrixTest", () => {
     }
   }
 });
+
+interface UntrackablePush {
+  name: string;
+  command: string;
+  dirtyRepo: "app" | "lib";
+}
+
+const UNTRACKABLE_PUSHES: UntrackablePush[] = [
+  { name: "a cd into a directory the call creates", command: "mkdir -p sub && cd sub && git push origin feat", dirtyRepo: "app" },
+  { name: "a cd whose operand follows --", command: "cd -- . && git push origin feat", dirtyRepo: "app" },
+  { name: "a cd with the -P option", command: "cd -P ../lib; git push origin feat", dirtyRepo: "lib" },
+  { name: "a cd inside a for loop", command: "for d in ../lib; do cd $d; done; git push origin feat", dirtyRepo: "lib" },
+  { name: "a cd to a command substitution", command: "cd \"$(dirname $PWD)/lib\" && git push origin feat", dirtyRepo: "lib" },
+  { name: "a new-repository push from a directory the call creates", command: "mkdir -p sub && cd sub && gh repo create example/new --private --source=. --push", dirtyRepo: "app" },
+];
+
+describe("UntrackablePushDirectoryTest", () => {
+  let sandbox: HookSandbox;
+  let repos: Record<"app" | "lib", string>;
+
+  beforeEach(() => {
+    sandbox = new HookSandbox();
+    sandbox.env["KEEL_BOUNDARY"] = sandbox.stub("boundary", { stdout: CLEAN_SCAN });
+    sandbox.env["ACME_API_TOKEN"] = TOKEN;
+    sandbox.write(join(sandbox.overlay, "git-guard", "known-values.tsv"), KNOWN_VALUES);
+    repos = { app: sandbox.makeRepo("example", "app"), lib: sandbox.makeRepo("example", "lib") };
+    for (const repo of Object.values(repos)) sandbox.git(repo, "checkout", "-q", "-b", "feat");
+  });
+
+  afterEach(() => {
+    sandbox.close();
+  });
+
+  for (const push of UNTRACKABLE_PUSHES) {
+    it(`pushOfAKnownValue_isDenied_after${push.name}`, () => {
+      sandbox.commitFile(repos[push.dirtyRepo], "notes.md", `token ${TOKEN}\n`, "Add notes");
+      const result = guard(sandbox, push.command, repos.app);
+      assert.equal(result.code, DENY, `${push.name} let a push of a known value from ${push.dirtyRepo} through\n${result.stderr}`);
+      assert.ok(result.stderr.includes("[F-secrets]"), result.stderr);
+      assert.ok(result.stderr.includes("cannot find a repository where this push leaves from"), result.stderr);
+    });
+  }
+
+  it("namedRemedy_isScanned_afterACdIntoADirectoryTheCallCreates", () => {
+    const remedy = `mkdir -p sub && cd sub && git -C ${repos.app} push origin feat`;
+    assert.notEqual(guard(sandbox, remedy, repos.app).code, DENY, "a clean named push was denied");
+    sandbox.commitFile(repos.app, "notes.md", `token ${TOKEN}\n`, "Add notes");
+    const dirty = guard(sandbox, remedy, repos.app);
+    assert.equal(dirty.code, DENY, dirty.stderr);
+    assert.ok(dirty.stderr.includes(`ACME_API_TOKEN`), dirty.stderr);
+  });
+
+  it("pushOfACleanRepository_passes_afterALiteralCdIntoIt", () => {
+    sandbox.commitFile(repos.app, "notes.md", `token ${TOKEN}\n`, "Add notes");
+    const result = guard(sandbox, "cd ../lib && git push origin feat", repos.app);
+    assert.notEqual(result.code, DENY, result.stderr);
+  });
+});

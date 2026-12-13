@@ -112,6 +112,10 @@ const UNKNOWN_REPOSITORY_TEXT =
 const UNKNOWN_PUSH_REPOSITORY_TEXT =
   "An earlier step may change the directory in a way the hook cannot follow (eval, builtin, source), so it cannot tell which repository " +
   "this push leaves from; run it in its own call as git -C <dir> push with a literal absolute directory.";
+const NO_PUSH_REPOSITORY_TEXT =
+  "The hook cannot find a repository where this push leaves from (the directory is not in a git work tree yet, or an earlier step " +
+  "moves there in a way the hook reads literally), so it cannot scan what the push publishes; push in a later call, once the " +
+  "directory exists, as git -C <dir> push with a literal absolute directory.";
 const COMMIT_IN_A_NAMED_REPOSITORY = "Run `git -C <dir> commit` in its own call, with a literal directory.";
 const PUSH_IN_A_SEPARATE_CALL = "Commit in one call, then push in a separate call.";
 const PUSH_WORD_RE = /\bpush\b/u;
@@ -983,7 +987,7 @@ function copyIndex(toplevel: string, destination: string): boolean {
 
 function checkPush(args: readonly string[], repoDirectory: string, view: PushConfigView): Violation[] {
   const toplevel = findToplevel(repoDirectory);
-  if (toplevel === null) return [];
+  if (toplevel === null) return [proceduralViolation(null, NO_PUSH_REPOSITORY_TEXT)];
   const push = readPush(args);
   const repoKey = findRepoKey(toplevel);
   const violations: Violation[] = [];

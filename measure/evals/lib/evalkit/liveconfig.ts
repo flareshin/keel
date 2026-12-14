@@ -18,7 +18,8 @@ export const GENERATED_CLAUDE_MD_HEADER =
 const V1_BASELINE_SUFFIX = "-v1baseline"
 const PROJECT_SLUG_CHARS = /[^A-Za-z0-9]/gu
 const VAULT_ROOT_DECLARATION = path.join("measure", "evals", "vault-root")
-const EMPTY_VAULT_DIR_NAME = "keel-eval-empty-vault"
+const LINKED_GIT_DIR_LINE = /^gitdir: (.+?)\s*$/u
+const EMPTY_VAULT_DIR_NAME ="keel-eval-empty-vault"
 const FINGERPRINTED_EMPTY_VAULT = "<keel-eval-empty-vault>"
 
 export interface ConfigFingerprint {
@@ -107,10 +108,30 @@ function emptyVaultDir(): string {
 }
 
 export function declaredVaultRoot(overlayDir: string): string | null {
-  const declaration = path.join(overlayDir, VAULT_ROOT_DECLARATION)
-  if (!isFile(declaration)) return null
+  const declaration = vaultRootDeclaration(overlayDir)
+  if (declaration === null) return null
   const vaultRoot = firstLine(declaration).trim()
   return vaultRoot === "" ? null : vaultRoot
+}
+
+function vaultRootDeclaration(overlayDir: string): string | null {
+  const own = path.join(overlayDir, VAULT_ROOT_DECLARATION)
+  if (isFile(own)) return own
+  const mainWorktree = mainWorktreeOfLinked(overlayDir)
+  if (mainWorktree === null) return null
+  const shared = path.join(mainWorktree, VAULT_ROOT_DECLARATION)
+  return isFile(shared) ? shared : null
+}
+
+function mainWorktreeOfLinked(checkout: string): string | null {
+  const dotGit = path.join(checkout, ".git")
+  if (!isFile(dotGit)) return null
+  const gitDirLine = LINKED_GIT_DIR_LINE.exec(firstLine(dotGit))
+  if (gitDirLine === null) return null
+  const linkedGitDir = path.resolve(checkout, gitDirLine[1] as string)
+  const commonDirFile = path.join(linkedGitDir, "commondir")
+  if (!isFile(commonDirFile)) return null
+  return path.dirname(path.resolve(linkedGitDir, firstLine(commonDirFile).trim()))
 }
 
 function withVaultRedirected(text: string, vaultRoot: string, emptyDir: string): string {

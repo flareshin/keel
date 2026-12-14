@@ -8,7 +8,7 @@ import path from "node:path"
 
 import { AMBIGUOUS, CLEAR_ANSWER, CLEAR_CHANGE, Case, GRADED_CHANGE, GRADED_KEEP, READABLE_CHANGE, splitGaps } from "../../measure/evals/lib/evalkit/cases.ts"
 import { faultReason, graderCommit, runPasses, textAnswers, textAsks } from "../../measure/evals/lib/evalkit/grade.ts"
-import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, emptyVaultDirToRecreate, isKeelLive, projectDirFor, sessionContextToInject, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
+import { GENERATED_CLAUDE_MD_HEADER, configFingerprint, declaredVaultRoot, emptyVaultDirToRecreate, isKeelLive, projectDirFor, sessionContextToInject, suiteEvalId } from "../../measure/evals/lib/evalkit/liveconfig.ts"
 import { QUESTION_PROTOCOL, claudeCommand } from "../../measure/evals/lib/evalkit/runner.ts"
 import { RunFacts, summarizeStream } from "../../measure/evals/lib/evalkit/stream.ts"
 import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
@@ -590,6 +590,56 @@ describe("live config", () => {
     it("configFingerprint_hashesTheTextAsInjected_whenNoVaultRootIsDeclaredAndTheTextSaysNull", () => {
       fs.writeFileSync(path.join(overlay, "PERSONAL.md"), "## Owner\n- a null result is not a pass\n")
       assert.equal(configFingerprint(config, keel, "refining-requests").session_context_sha256, sha("# keel principles\n\n## Owner\n- a null result is not a pass\n"))
+    })
+
+    describe("in a linked worktree of the overlay", () => {
+      let mainOverlay: string
+      let linkedOverlay: string
+
+      const git = (cwd: string, ...args: string[]) => {
+        const run = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" })
+        assert.equal(run.status, 0, run.stderr)
+      }
+      const declareIn = (dir: string, text: string) => {
+        fs.mkdirSync(path.join(dir, "measure", "evals"), { recursive: true })
+        fs.writeFileSync(path.join(dir, "measure", "evals", "vault-root"), text)
+      }
+
+      beforeEach(() => {
+        mainOverlay = path.join(root, "main-overlay")
+        linkedOverlay = path.join(root, "linked-overlay")
+        fs.mkdirSync(mainOverlay)
+        git(mainOverlay, "init", "-q")
+        fs.writeFileSync(path.join(mainOverlay, "PERSONAL.md"), personal)
+        git(mainOverlay, "add", "PERSONAL.md")
+        git(mainOverlay, "commit", "-q", "-m", "init")
+        git(mainOverlay, "worktree", "add", "-q", linkedOverlay)
+        process.env["KEEL_OVERLAY_DIR"] = linkedOverlay
+      })
+
+      it("sessionContextToInject_readsTheMainWorktreesDeclaration_whenTheLinkedWorktreeHasNone", () => {
+        declareIn(mainOverlay, "~/notes/vault/\n")
+        const linkedContext = sessionContextToInject(config, keel, "refining-requests")
+        assert.equal(linkedContext?.includes(emptyVault + "/"), true)
+        assert.equal(emptyVaultDirToRecreate(), emptyVault)
+        process.env["KEEL_OVERLAY_DIR"] = mainOverlay
+        assert.equal(sessionContextToInject(config, keel, "refining-requests"), linkedContext)
+      })
+
+      it("declaredVaultRoot_prefersTheLinkedWorktreesOwnDeclaration_overTheMainWorktrees", () => {
+        declareIn(mainOverlay, "~/notes/vault/\n")
+        declareIn(linkedOverlay, "~/elsewhere/\n")
+        assert.equal(declaredVaultRoot(linkedOverlay), "~/elsewhere/")
+      })
+
+      it("declaredVaultRoot_isNull_whenNeitherWorktreeDeclaresOne", () => {
+        assert.equal(declaredVaultRoot(linkedOverlay), null)
+        assert.equal(emptyVaultDirToRecreate(), null)
+      })
+    })
+
+    it("declaredVaultRoot_isNull_whenAnOverlayThatIsNoLinkedWorktreeDeclaresNone", () => {
+      assert.equal(declaredVaultRoot(overlay), null)
     })
 
     it("configFingerprint_hasNoSessionContext_whenAVaultRootIsDeclaredButKeelIsNotLive", () => {

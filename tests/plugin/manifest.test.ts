@@ -8,7 +8,7 @@ import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
 const KEEL_ROOT = path.resolve(import.meta.dirname, "..", "..")
 const LINK_PLACEHOLDER = "{{KEEL}}"
 const PLUGIN_ROOT_VARIABLE = "${CLAUDE_PLUGIN_ROOT}"
-const PRINCIPLES_EVENTS = ["SessionStart", "SubagentStart"]
+const PRINCIPLES_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit"]
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(KEEL_ROOT, relativePath), "utf8")) as Record<string, unknown>

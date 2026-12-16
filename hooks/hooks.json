@@ -112,6 +112,17 @@
         ]
       }
     ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/principles/principles.ts",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

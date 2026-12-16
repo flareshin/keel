@@ -1,7 +1,10 @@
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
 import { afterEach, beforeEach, describe, it } from "node:test"
 
 import { addDays } from "../../measure/lib/measurekit/dates.ts"
+import { workingModel } from "../../measure/lib/measurekit/session_models.ts"
 import { FUTURE, NOW_TS, PAST, TODAY, MeasureSandbox, ledgerRow } from "./helpers.ts"
 
 const OPUS = "claude-opus-5-5"
@@ -33,6 +36,16 @@ describe("propose model change", () => {
     sessions += 1
     const file = nested ? `${project}/session-${sessions}/subagents/agent-${sessions}.jsonl` : `${project}/session-${sessions}.jsonl`
     box.write(`data/projects/${file}`, lines.join("\n") + "\n")
+  }
+
+  function givenRawSession(lines: (object | string)[], options: { endsWithNewline?: boolean } = {}): void {
+    const text = lines.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n")
+    sessions += 1
+    box.write(`data/projects/-Users-me-app/raw-${sessions}.jsonl`, options.endsWithNewline === false ? text : text + "\n")
+  }
+
+  function assistantLine(fields: { model?: string; timestamp?: string }): object {
+    return { type: "assistant", message: { role: "assistant", model: fields.model }, timestamp: fields.timestamp }
   }
 
   function givenEvalLine(fields: { model: string; pass: boolean; ts?: string }): void {
@@ -79,6 +92,19 @@ describe("propose model change", () => {
   it("proposeWithoutFlags_proposesARereview_whenTheOnlyPassIsOutsideTheWindow", () => {
     givenOpusIsTheWorkingModel()
     givenEvalLine({ model: OPUS, pass: true, ts: "2000-01-01T00:00:00Z" })
+    assert.deepEqual(proposeWith().proposals.map((p) => p.action), ["rereview"])
+  })
+
+  it("proposeWithoutFlags_leavesAProposedDemoteRowAlone_evenPastItsReview", () => {
+    givenOpusIsTheWorkingModel()
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { metric: "evals:demo", status: "proposed-demote", review_by: PAST })])
+    assert.deepEqual(proposeWith().proposals, [])
+  })
+
+  it("proposeWithoutFlags_proposesARereview_whenTwoRunsOnTheWorkingModelShareATimestampAndTheLaterFails", () => {
+    givenOpusIsTheWorkingModel()
+    givenEvalLine({ model: OPUS, pass: true })
+    givenEvalLine({ model: OPUS, pass: false })
     assert.deepEqual(proposeWith().proposals.map((p) => p.action), ["rereview"])
   })
 
@@ -135,6 +161,57 @@ describe("propose model change", () => {
     givenSession(FABLE, { project: "-private-tmp" })
     givenSession(FABLE, { ts: OLD_TS })
     assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_countsASessionWhoseAssistantLineEndsTheFileWithoutANewline", () => {
+    givenRawSession([{ type: "user", timestamp: NOW_TS }, assistantLine({ model: OPUS, timestamp: NOW_TS })], { endsWithNewline: false })
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_readsPastABlankLineAndAMalformedLine", () => {
+    givenRawSession(["", "{not json", assistantLine({ model: OPUS, timestamp: NOW_TS })])
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_skipsAFileWithoutAnAssistantLine", () => {
+    givenRawSession([{ type: "user", timestamp: NOW_TS }])
+    givenSession(OPUS)
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_readsOnlyJsonlFiles_notOtherFilesOrDirectoriesNamedLikeThem", () => {
+    const assistant = JSON.stringify(assistantLine({ model: FABLE, timestamp: NOW_TS }))
+    box.write("data/projects/-Users-me-app/notes-1.txt", assistant + "\n")
+    box.write("data/projects/-Users-me-app/notes-2.txt", assistant + "\n")
+    fs.mkdirSync(path.join(box.data, "projects/-Users-me-app/folder.jsonl"))
+    givenSession(OPUS)
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_usesTheNextAssistantLine_whenTheFirstHasNoTimestamp", () => {
+    for (let count = 0; count < 2; count += 1) givenRawSession([assistantLine({ model: FABLE }), assistantLine({ model: OPUS, timestamp: NOW_TS })])
+    givenSession(FABLE)
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_usesTheNextAssistantLine_whenTheFirstHasNoModel", () => {
+    for (let count = 0; count < 2; count += 1) givenRawSession([assistantLine({ timestamp: NOW_TS }), assistantLine({ model: OPUS, timestamp: NOW_TS })])
+    givenSession(FABLE)
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_leavesNoSessionFileOpen", () => {
+    givenOpusIsTheWorkingModel()
+    const openBefore = fs.readdirSync("/dev/fd").length
+    const saved = process.env["KEEL_DATA_DIR"]
+    process.env["KEEL_DATA_DIR"] = box.data
+    try {
+      assert.equal(workingModel(addDays(TODAY, -14)), OPUS)
+    } finally {
+      if (saved === undefined) delete process.env["KEEL_DATA_DIR"]
+      else process.env["KEEL_DATA_DIR"] = saved
+    }
+    assert.equal(fs.readdirSync("/dev/fd").length, openBefore)
   })
 
   it("workingModel_isAbsent_whenEverySessionIsSyntheticOrOutOfWindow", () => {

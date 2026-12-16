@@ -175,6 +175,11 @@ describe("propose model change", () => {
     assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
   })
 
+  it("workingModel_readsPastJsonLinesThatAreNotObjects", () => {
+    givenRawSession(["[1]", "7", "null", '"assistant"', assistantLine({ model: OPUS, timestamp: NOW_TS })])
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
   it("workingModel_skipsAFileWithoutAnAssistantLine", () => {
     givenRawSession([{ type: "user", timestamp: NOW_TS }])
     givenSession(OPUS)

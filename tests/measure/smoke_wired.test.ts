@@ -167,6 +167,11 @@ describe("wired-fires", () => {
     assert.ok(wiredFires().detail.includes(leakDetail))
   })
 
+  it("wiredFires_fails_whenTheRealFiresLogGetsAJsonLineThatIsNotAnObject", () => {
+    registerBash(appendRawToRealLogThenFire('["another-live-session"]'))
+    assert.ok(wiredFires().detail.includes(leakDetail))
+  })
+
   it("wiredFires_fails_whenTheRealFiresLogShrinksDuringTheRun", () => {
     seedRealFiresLog()
     registerBash(touchRealLogThenFire(`fs.writeFileSync(${JSON.stringify(realFiresLog())}, "")`))

@@ -15,8 +15,8 @@ import type { SampleCandidate } from "./hook-parity-sample.ts";
 export const FIXTURE_DIRECTORY = join(import.meta.dirname, "fixtures", "hook-parity");
 export const RUN_TIMEOUT_MS = 60_000;
 const MAX_MISMATCHES_SHOWN = 12;
-const FIRES_TIMESTAMP = /^(\{"ts": ")[^"]*(")/;
-const COMPACT_FIRES_TIMESTAMP = /("ts":")\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(")/g;
+const SEEDED_FIRES_TIMESTAMP = /^(\{"ts": ")[^"]*(")/;
+const FIRES_TIMESTAMP = /("ts":")\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(")/g;
 const HANDOFF_TIMESTAMP = /^(> Generated )\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ /m;
 const UNREADABLE = "<unreadable>";
 const GIT_DIRECTORY = ".git";
@@ -24,7 +24,7 @@ const REMOTES_TREE = "remotes";
 const FIRES_PATH = join("data", "logs", "keel-fires.jsonl");
 const DECODE_DETAIL = /\b(JsonSyntaxError: |payload is not JSON: )(?!hook payload is not a JSON object)(?:[^"\\]|\\.)*/g;
 const DECODE_MESSAGE = "<JSON syntax error message>";
-const CUT_PATH = /(\/[^\s"\\]*)("\})$/;
+const CUT_PATH = /("detail": ?"(?:[^"\\]|\\.)*?)(\/[^\s"\\]*)(")/;
 const CUT_PATH_TOKEN = "<cut path>";
 const GOLDEN_LABEL = "golden";
 
@@ -247,7 +247,7 @@ function readOrMark(path: string): string {
 
 function normalized(key: string, content: string): string {
   if (key === FIRES_PATH) {
-    return content.split("\n").map((line) => line.replace(FIRES_TIMESTAMP, "$1<ts>$2").replace(COMPACT_FIRES_TIMESTAMP, "$1<ts>$2")).join("\n");
+    return content.split("\n").map((line) => line.replace(SEEDED_FIRES_TIMESTAMP, "$1<ts>$2").replace(FIRES_TIMESTAMP, "$1<ts>$2")).join("\n");
   }
   if (key.startsWith(join("data", "handoff") + "/")) return content.replace(HANDOFF_TIMESTAMP, "$1<ts> ");
   return content;
@@ -258,8 +258,8 @@ function maskedDecodeDetail(fires: string): string {
 }
 
 function maskedCutPath(fires: string, root: string): string {
-  const masked = (path: string, lineEnd: string): string => (path.startsWith(root) ? path : CUT_PATH_TOKEN) + lineEnd;
-  return fires.split("\n").map((line) => (detailFillsTheLimit(line) ? line.replace(CUT_PATH, (_match, path: string, lineEnd: string) => masked(path, lineEnd)) : line)).join("\n");
+  const masked = (path: string): string => (path.startsWith(root) ? path : CUT_PATH_TOKEN);
+  return fires.split("\n").map((line) => (detailFillsTheLimit(line) ? line.replace(CUT_PATH, (_match, lead: string, path: string, quote: string) => lead + masked(path) + quote) : line)).join("\n");
 }
 
 function detailFillsTheLimit(line: string): boolean {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
@@ -49,6 +49,18 @@ describe('RecordPushTest', () => {
       rule_id: 'risk', hook: 'pre-push', outcome: 'pass', session: '-', repo: 'acme/app', head: repo.head(),
       base: repo.git('rev-parse', 'origin/main^'), risk: 'standard', root_run_id: 'rv-root-0001', files: 2, lines: 3,
     }]);
+  });
+
+  test('prePush_writesOneCompactSortedKeyLine_soAPlainGrepFindsTheHook', (t) => {
+    const [sandbox, repo] = feature(t);
+    sandbox.fullBundle(repo);
+    repo.git('push', '-q', 'origin', 'HEAD:main');
+    const text = readFileSync(join(sandbox.data, 'logs', 'keel-fires.jsonl'), 'utf8');
+    const base = repo.git('rev-parse', 'origin/main^');
+    assert.equal(
+      text.replace(/"ts":"[^"]*"/, '"ts":"<ts>"'),
+      `{"base":"${base}","files":2,"head":"${repo.head()}","hook":"pre-push","lines":3,"outcome":"pass","repo":"acme/app","risk":"standard","root_run_id":"rv-root-0001","rule_id":"risk","session":"-","ts":"<ts>"}\n`,
+    );
   });
 
   test('prePush_judgesThePushedCommit_notHead', (t) => {

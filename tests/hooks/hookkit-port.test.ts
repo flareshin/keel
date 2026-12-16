@@ -295,12 +295,12 @@ describe("FireLog", () => {
     return text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Record<string, unknown>);
   }
 
-  it("append_writesOnePythonStyleJsonLine_withTheDetailCappedInCodePoints", () => {
+  it("append_writesOneCompactSortedKeyJsonLine_withTheDetailCappedInCodePoints", () => {
     withEnv({ KEEL_DATA_DIR: sandbox.data }, () => {
       new FireLog("git-guard", "s1").append("F-secrets", "deny", { detail: "😀".repeat(300), count: 3, skipped: null });
     });
     const text = readFileSync(join(sandbox.data, "logs", "keel-fires.jsonl"), "utf8");
-    assert.match(text, /^\{"ts": "\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "rule_id": "F-secrets", "hook": "git-guard", "outcome": "deny", "session": "s1", "detail": "(😀){200}", "count": 3\}\n$/u);
+    assert.match(text, /^\{"count":3,"detail":"(😀){200}","hook":"git-guard","outcome":"deny","rule_id":"F-secrets","session":"s1","ts":"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"\}\n$/u);
   });
 
   it("append_namesTheSessionAsDash_whenThePayloadHasNone", () => {
@@ -332,10 +332,8 @@ describe("FireLog", () => {
   });
 
   it("append_throws_whenTheRecordCannotBeSerialized", () => {
-    const loop: Record<string, unknown> = {};
-    loop["self"] = loop;
     withEnv({ KEEL_DATA_DIR: sandbox.data }, () => {
-      assert.throws(() => new FireLog("h", "s").append("K1", "pass", { context: loop }));
+      assert.throws(() => new FireLog("h", "s").append("K1", "pass", { context: 1n }), TypeError);
     });
   });
 });

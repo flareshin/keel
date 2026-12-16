@@ -9,6 +9,7 @@ import {
 } from "../lib/measurekit/cli.ts"
 import type { CommandSpec } from "../lib/measurekit/cli.ts"
 import { readJsonl } from "../lib/measurekit/datafiles.ts"
+import { isUnderTempRoot } from "../lib/measurekit/files.ts"
 import { compareCodePoints, isJsonObject } from "../lib/measurekit/json.ts"
 import { loadFormulas, parseReport, rescore } from "../lib/measurekit/review_scores.ts"
 import type { ParsedReport, Rescored, ScoreFormula } from "../lib/measurekit/review_scores.ts"
@@ -35,7 +36,6 @@ const PASSING_SCORE = 90
 const REPORT_LABEL = "report"
 const RUN_DATE = /^rv-(\d{4})(\d{2})(\d{2})T/
 const EVIDENCE_LINE = /^KEEL-EVIDENCE:? (\{.*\})\s*$/gm
-const SANDBOX_ROOTS: readonly string[] = ["/tmp/", "/private/tmp/", "/private/var/", "/var/folders/"]
 const BACKFILL_SOURCE = "backfill"
 
 interface Run {
@@ -151,7 +151,7 @@ function keepRun(run: Run, since: string, allRounds: boolean, skipped: Skips): b
 }
 
 function skipReason(run: Run, since: string, allRounds: boolean): string | null {
-  if (run.repoRoots.length > 0 && run.repoRoots.every((root) => SANDBOX_ROOTS.some((prefix) => root.startsWith(prefix)))) return "eval sandbox repo"
+  if (run.repoRoots.length > 0 && run.repoRoots.every(isUnderTempRoot)) return "eval sandbox repo"
   if (!allRounds && run.runId !== run.rootRunId) return "delta round"
   if (runDate(run.runId) < since) return "before --since"
   return null

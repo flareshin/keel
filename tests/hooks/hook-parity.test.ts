@@ -29,7 +29,7 @@ const REPLAYING_TEMP = "/private/var/folders/bb/replayer/T/keel-parity-2";
 const TEMP_PATH = /\/var\/folders\//;
 
 function fire(detail: string): string {
-  return `{"ts": "<ts>", "rule_id": "K2", "hook": "report-gate", "outcome": "error", "session": "s", "detail": "${detail}"}\n`;
+  return `{"detail":"${detail}","hook":"report-gate","outcome":"error","rule_id":"K2","session":"s","ts":"<ts>"}\n`;
 }
 
 function detailEndingIn(path: string, length: number): string {
@@ -210,7 +210,7 @@ const RENAMED_NATIVE_TESTS: Record<string, string> = {
   commit_denied_whenPathspecOperand: "commit_deniedWithTheSecret_whenPathspecOperand",
   dispatch_capsFableToOpus_whenAgentDispatch: "dispatch_passesUntouched_whenAgentDispatchNamesFable",
 };
-const GIT_GUARD_FIRE = '{"ts": "<ts>", "rule_id": "K1", "hook": "git-guard", "outcome": "deny", "session": "s", "detail": "reason"}\n';
+const GIT_GUARD_FIRE = '{"detail":"reason","hook":"git-guard","outcome":"deny","rule_id":"K1","session":"s","ts":"<ts>"}\n';
 const BLOCKED = "[K1] git-guard: blocked\n- [K1] reason\n";
 const RETRY_HINT = "Run it yourself in your terminal: cd /root/repo && git push\n";
 
@@ -224,7 +224,7 @@ interface FireLine {
 
 function firesLog(...lines: FireLine[]): string {
   return lines.map((line) => (
-    `{"ts": "<ts>", "rule_id": "${line.rule ?? "K1"}", "hook": "${line.hook ?? "git-guard"}", "outcome": "${line.outcome ?? "deny"}", "session": "${line.session ?? "s"}", "detail": "${line.detail ?? "reason"}"}\n`
+    `{"detail":"${line.detail ?? "reason"}","hook":"${line.hook ?? "git-guard"}","outcome":"${line.outcome ?? "deny"}","rule_id":"${line.rule ?? "K1"}","session":"${line.session ?? "s"}","ts":"<ts>"}\n`
   )).join("");
 }
 

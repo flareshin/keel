@@ -3,10 +3,10 @@ import { dirname } from "node:path";
 import { dataDir } from "./env.ts";
 import { isSystemError } from "./files.ts";
 import { joinPath } from "./paths.ts";
-import { pythonJsonDumps } from "./jsonout.ts";
 import { textOrEmpty } from "./fields.ts";
 import { truncate } from "./text.ts";
 import { firesLogName } from "../../../measure/lib/measurekit/fireslog.ts";
+import { stringifySorted } from "../../../measure/lib/measurekit/json.ts";
 
 export const DETAIL_LIMIT = 200;
 
@@ -34,7 +34,7 @@ export class FireLog {
     const path = joinPath(dataDir(), "logs", firesLogName(this.session, dataDir()));
     try {
       mkdirSync(dirname(path), { recursive: true });
-      appendFileSync(path, pythonJsonDumps(record) + "\n", "utf8");
+      appendFileSync(path, stringifySorted(record) + "\n", "utf8");
     } catch (error) {
       if (!isSystemError(error)) throw error;
       process.stderr.write(`${this.hook}: could not append keel-fires.jsonl (${describeError(error)})\n`);

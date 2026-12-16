@@ -159,6 +159,8 @@ describe("propose model change", () => {
     givenSession(FABLE, { project: "-private-tmp-claude-501--Users-me-app-scratchpad" })
     givenSession(FABLE, { project: "-private-var-folders-ab-T-probe" })
     givenSession(FABLE, { project: "-private-tmp" })
+    givenSession(FABLE, { project: "-tmp-probe" })
+    givenSession(FABLE, { project: "-var-folders-ab-T-probe" })
     givenSession(FABLE, { ts: OLD_TS })
     assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
   })
@@ -175,6 +177,12 @@ describe("propose model change", () => {
 
   it("workingModel_skipsAFileWithoutAnAssistantLine", () => {
     givenRawSession([{ type: "user", timestamp: NOW_TS }])
+    givenSession(OPUS)
+    assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
+  })
+
+  it("workingModel_ignoresAStrayFileDirectlyInTheProjectsDirectory", () => {
+    box.write("data/projects/.DS_Store", "not a project")
     givenSession(OPUS)
     assert.ok(proposeWith().proposals[0].reason.includes(`--model ${OPUS} demo`))
   })

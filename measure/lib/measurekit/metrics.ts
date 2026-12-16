@@ -88,10 +88,8 @@ export function isCountedFire(record: JsonObject, since: string): boolean {
 }
 
 function evalItems(evalId: string, since: string, enforcedAt: string): MetricItems {
-  const { records } = readJsonl(path.join(env.logsDir(), "keel-evals.jsonl"))
-  const lines = records.filter((record) => record["eval_id"] === evalId)
-  const inWindow = lines.filter((line) => isWithinWindow(line, since))
-  const newest = inWindow.reduce<JsonObject | null>((latest, line) => latest === null || (line["ts"] as string) >= (latest["ts"] as string) ? line : latest, null)
+  const lines = evalLines(evalId)
+  const newest = newestInWindow(lines, since)
   if (newest?.["pass"] !== true) return [0, []]
   if ("regraded_from" in newest && !isRegradeOfLatestRun(newest, lines, since)) return [0, []]
   const skill = enforcingSkill(enforcedAt)
@@ -99,6 +97,20 @@ function evalItems(evalId: string, since: string, enforcedAt: string): MetricIte
   if (stale !== null) return [0, [], { error: stale }]
   const note = skillCatalogNote(evalId, newest)
   return note === null ? [1, [newest]] : [1, [newest], { note }]
+}
+
+function evalLines(evalId: string): JsonObject[] {
+  const { records } = readJsonl(path.join(env.logsDir(), "keel-evals.jsonl"))
+  return records.filter((record) => record["eval_id"] === evalId)
+}
+
+function newestInWindow(lines: JsonObject[], since: string): JsonObject | null {
+  const inWindow = lines.filter((line) => isWithinWindow(line, since))
+  return inWindow.reduce<JsonObject | null>((latest, line) => latest === null || (line["ts"] as string) >= (latest["ts"] as string) ? line : latest, null)
+}
+
+export function newestEvalRunOn(model: string, evalId: string, since: string): JsonObject | null {
+  return newestInWindow(evalLines(evalId).filter((line) => line["model"] === model), since)
 }
 
 function staleReason(evalId: string, newest: JsonObject, skill: string): string | null {
@@ -151,7 +163,7 @@ export function isWithinWindow(record: JsonObject, since: string): boolean {
   return isOnOrAfter(record["ts"], since)
 }
 
-function isOnOrAfter(timestamp: JsonValue | undefined, since: string): boolean {
+export function isOnOrAfter(timestamp: JsonValue | undefined, since: string): boolean {
   return typeof timestamp === "string" && timestamp.slice(0, ISO_DATE_LENGTH) >= since
 }
 

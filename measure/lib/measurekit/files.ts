@@ -5,6 +5,7 @@ import path from "node:path"
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const LINE_BREAK = /\r\n|\r|\n/
 const WHITESPACE_RUN = /\s+/
+const TEMP_ROOTS: readonly string[] = ["/tmp/", "/private/tmp/", "/private/var/", "/var/folders/"]
 
 export class InvalidUtf8Error extends Error {
   override name = "InvalidUtf8Error"
@@ -72,6 +73,10 @@ export function expandHome(file: string): string {
   if (file !== "~" && !file.startsWith("~/")) return file
   const home = os.homedir().replace(/\/+$/, "")
   return home + file.slice(1) || "/"
+}
+
+export function isUnderTempRoot(file: string): boolean {
+  return TEMP_ROOTS.some((root) => file.startsWith(root))
 }
 
 export function resolveLinks(file: string): string {

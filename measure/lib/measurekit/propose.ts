@@ -4,7 +4,7 @@ import { isJsonObject } from "./json.ts"
 import type { JsonValue } from "./json.ts"
 import { IN_FORCE_STATUSES, parseDate } from "./ledger.ts"
 import type { LedgerRow } from "./ledger.ts"
-import { evaluateMetric, splitMetric } from "./metrics.ts"
+import { evaluateMetric, newestEvalRunOn, splitMetric } from "./metrics.ts"
 import type { MetricResult } from "./metrics.ts"
 
 const NEXT_LOWER_LAYER: Record<string, string> = { hook: "skill", skill: "prose", prose: "retired" }
@@ -21,7 +21,7 @@ export interface Proposal {
 }
 
 export function buildExpiryProposals(rows: LedgerRow[], since: string, today: string): Proposal[] {
-  return rows.filter((row) => IN_FORCE_STATUSES.includes(row.status) && isPastReview(row, today)).map((row) => proposeFromMetric(row, since, today))
+  return rows.filter((row) => isInForce(row) && isPastReview(row, today)).map((row) => proposeFromMetric(row, since, today))
 }
 
 function proposeFromMetric(row: LedgerRow, since: string, today: string): Proposal {
@@ -37,6 +37,10 @@ function needCount(kind: string, row: LedgerRow, result: MetricResult): number |
   if (row.layer === REPO_LAYER || kind === "evals") return result.count
   if (kind === "fires") return result.items.filter((fire) => isJsonObject(fire) && NEED_OUTCOMES.has(fire["outcome"])).length
   return Number.isInteger(result.need) ? (result.need as number) : undefined
+}
+
+function isInForce(row: LedgerRow): boolean {
+  return IN_FORCE_STATUSES.includes(row.status)
 }
 
 export function isPastReview(row: LedgerRow, today: string): boolean {
@@ -55,7 +59,15 @@ export function proposeForExpiredRow(row: LedgerRow, need: number, activity: num
 
 export function buildRereviewProposals(rows: LedgerRow[], model: string): Proposal[] {
   const reason = `model upgrade to ${model}: re-run this row's evals before keeping it`
-  return rows.filter((row) => IN_FORCE_STATUSES.includes(row.status)).map((row) => proposal(row, "rereview", row.layer, row.layer, reason))
+  return rows.filter(isInForce).map((row) => proposal(row, "rereview", row.layer, row.layer, reason))
+}
+
+export function buildModelChangeProposals(rows: LedgerRow[], model: string, since: string): Proposal[] {
+  return rows.filter(isInForce).flatMap((row) => {
+    const [kind, evalId] = splitMetric(row.metric)
+    if (kind !== "evals" || newestEvalRunOn(model, evalId, since)?.["pass"] === true) return []
+    return [proposal(row, "rereview", row.layer, row.layer, `no passing run of eval ${evalId} on ${model} in the window; run measure/evals/eval --model ${model} ${evalId}`)]
+  })
 }
 
 function recheck(row: LedgerRow, reason: string): Proposal {

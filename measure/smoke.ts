@@ -11,6 +11,7 @@ import { FAIL, PASS, WARN } from "./lib/measurekit/metrics.ts"
 import { assertion, SmokeContext } from "./lib/measurekit/smoke_context.ts"
 import type { Assertion } from "./lib/measurekit/smoke_context.ts"
 import { checkBoundary, checkContractMisses, checkDangling, checkFileCaps, checkFiresRuleIds, checkIdTagging, checkLinkIntegrity } from "./lib/measurekit/smoke_files.ts"
+import { checkCoreGrowth } from "./lib/measurekit/smoke_growth.ts"
 import { checkExpiry, checkIdUnique, checkLedgerFormat, checkMetrics, checkRowCaps, checkRuleOfTwo } from "./lib/measurekit/smoke_ledger.ts"
 import { checkModTrust } from "./lib/measurekit/smoke_mods.ts"
 import { checkWiredFires } from "./lib/measurekit/smoke_wired.ts"
@@ -28,7 +29,7 @@ const COMMAND: CommandSpec = {
 const CHECKS: ((ctx: SmokeContext) => Assertion[])[] = [
   checkLedgerFormat, checkIdUnique, checkRowCaps, checkFileCaps, checkIdTagging,
   checkFiresRuleIds, checkContractMisses, checkRuleOfTwo, checkMetrics, checkExpiry, checkBoundary,
-  checkLinkIntegrity, checkDangling, checkWiredFires, checkModTrust,
+  checkLinkIntegrity, checkDangling, checkWiredFires, checkModTrust, checkCoreGrowth,
 ]
 const ASSERTIONS_PER_ROW = 2
 const ASSERTION_ALLOWANCE = 40

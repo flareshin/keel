@@ -137,7 +137,7 @@ PRINCIPLES.md  ledger.tsv     principles and the keel ledger
 bin/           keel, link, changelog  evidence CLI, link/merge tool, release changelog folder
 hooks/         core hooks     plus hooks/lib/hookkit (shell parser, shared helpers)
 lib/           evidence/, link/, changelog/, precheck/, node-preload.ts
-measure/       run, smoke, propose, boundary, weekly, boundary-generic.tsv, evals/, lib/, metrics/
+measure/       run, smoke, propose, boundary, weekly, boundary-generic.tsv, core-size-baseline.json, evals/, lib/, metrics/
 githooks/      pre-commit, pre-push (boundary scan)
 settings/      core.json (hook registration, env), links.tsv (link manifest)
 stacks/        spring-maven/ (env-preflight hook, settings fragment)

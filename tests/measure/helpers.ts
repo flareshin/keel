@@ -188,6 +188,7 @@ export class MeasureSandbox {
     this.fire("K1")
     this.fire("C-demo")
     this.writeLexicon()
+    this.write("keel/measure/core-size-baseline.json", JSON.stringify({ entries: [{ since: "2026-12-16", design_md_bytes: 1, non_test_loc: 1000, why: "sandbox baseline above any sandbox size" }] }))
     this.initRepo(this.keel)
     this.commitAll(this.keel)
   }

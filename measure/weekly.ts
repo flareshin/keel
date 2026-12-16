@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-import fs from "node:fs"
 import path from "node:path"
 
-import { isTestPath } from "../lib/evidence/risk.ts"
 import { EXIT_OK, noPositionals, parseCommandLine, printJson, runMain } from "./lib/measurekit/cli.ts"
 import type { CommandSpec } from "./lib/measurekit/cli.ts"
-import { isFile } from "./lib/measurekit/files.ts"
-import { runGitOrThrow } from "./lib/measurekit/gitutil.ts"
+import { measureCoreSize } from "./lib/measurekit/core_size.ts"
+import { fileSize } from "./lib/measurekit/files.ts"
 import type { JsonValue } from "./lib/measurekit/json.ts"
 import { summarizeHarnessVersions } from "./lib/measurekit/harness_versions.ts"
 import { observedRuleIds } from "./lib/measurekit/ledger.ts"
@@ -25,9 +23,6 @@ const COMMAND: CommandSpec = {
   argumentHelp: [],
   options: {},
 }
-const EXECUTABLE_MODE = "100755"
-const CODE_EXTENSIONS = new Set([".py", ".js", ".mjs", ".sh", ".ts"])
-const NEWLINE_BYTE = 0x0a
 
 function main(argv: string[]): number {
   noPositionals(COMMAND, parseCommandLine(COMMAND, argv))
@@ -55,24 +50,6 @@ function buildWeeklyReport(ctx: SmokeContext): object {
   }
 }
 
-function measureCoreSize(keelHome: string): object {
-  const index = runGitOrThrow(keelHome, ["ls-files", "-s", "-z"])
-  let lines = 0
-  for (const entry of index.split("\0").filter((candidate) => candidate !== "")) {
-    const tab = entry.indexOf("\t")
-    const meta = entry.slice(0, tab)
-    const trackedPath = entry.slice(tab + 1)
-    const isCode = meta.split(/\s+/)[0] === EXECUTABLE_MODE || CODE_EXTENSIONS.has(path.extname(trackedPath))
-    if (!isTestPath(trackedPath) && isCode) lines += countLines(path.join(keelHome, trackedPath))
-  }
-  return { non_test_loc: lines, design_md_bytes: fileSize(path.join(keelHome, "docs", "DESIGN.md")) }
-}
-
-function countLines(file: string): number {
-  if (!isFile(file)) return 0
-  return fs.readFileSync(file).reduce((count, byte) => (byte === NEWLINE_BYTE ? count + 1 : count), 0)
-}
-
 function collectDefects(ctx: SmokeContext): Record<string, JsonValue> {
   const defects: Record<string, JsonValue> = {}
   for (const name of defectRunnerNames(ctx.overlayDir)) {
@@ -85,10 +62,6 @@ function collectDefects(ctx: SmokeContext): Record<string, JsonValue> {
     }
   }
   return defects
-}
-
-function fileSize(file: string): number {
-  return isFile(file) ? fs.statSync(file).size : 0
 }
 
 runMain(main)

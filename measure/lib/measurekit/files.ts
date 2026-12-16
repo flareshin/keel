@@ -48,6 +48,10 @@ export function isFile(file: string): boolean {
   return statOrNull(file)?.isFile() ?? false
 }
 
+export function fileSize(file: string): number {
+  return isFile(file) ? fs.statSync(file).size : 0
+}
+
 export function isDir(file: string): boolean {
   return statOrNull(file)?.isDirectory() ?? false
 }

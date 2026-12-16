@@ -42,7 +42,7 @@ describe("propose", () => {
   it("propose_extendsReviewBySixtyDays_whenExpiredRowStillCounts", () => {
     box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST })])
     box.fire("C-demo")
-    assert.deepEqual(propose(), [{ id: "C-demo", action: "extend", from: PAST, to: EXTENDED, reason: "metric counted 1 item(s) in the window" }])
+    assert.deepEqual(propose(), [{ id: "C-demo", action: "extend", from: PAST, to: EXTENDED, reason: "need 1, activity 1 in the window" }])
   })
 
   it("propose_rechecksRepoRow_whenExistenceCheckFails", () => {
@@ -90,6 +90,92 @@ describe("propose", () => {
       principles_md_sha256: sha("# Principles\n"), skill_md_sha256: sha("# skill\n"), session_context_sha256: sha("# Principles\n"), skill_catalog_sha256: "0".repeat(64),
     })
     assert.deepEqual(propose().map((p) => [p.id, p.action]), [["C-demo", "extend"]])
+  })
+
+  it("propose_demotes_whenTheOnlyFireIsAPass", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST })])
+    box.fire("C-demo", undefined, "pass")
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["demote", "need 0, activity 1 in the window past review_by"])
+  })
+
+  for (const outcome of ["deny", "block", "would-deny"]) {
+    it(`propose_extends_whenAFire${outcome}Counted`, () => {
+      box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST })])
+      box.fire("C-demo", undefined, "pass")
+      box.fire("C-demo", undefined, outcome)
+      const [only] = propose()
+      assert.deepEqual([only.action, only.reason], ["extend", "need 1, activity 2 in the window"])
+    })
+  }
+
+  it("propose_demotes_whenTheOnlyDenyIsFromAProbeSession", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST })])
+    box.appendLog("keel-fires.jsonl", { ts: NOW_TS, rule_id: "C-demo", hook: "ship-gate", outcome: "deny", session: "probe-1" })
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["demote", "need 0, activity 0 in the window past review_by"])
+  })
+
+  it("propose_extendsAnEvalsRow_whenItsNewestRunPasses", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST, metric: "evals:demo" })])
+    box.appendLog("keel-evals.jsonl", { ts: NOW_TS, eval_id: "demo", rule_id: "C-demo", case: "suite", pass: true, model: "m" })
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["extend", "need 1, activity 1 in the window"])
+  })
+
+  it("propose_demotesAnEvalsRow_whenItsNewestRunFails", () => {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST, metric: "evals:demo" })])
+    box.appendLog("keel-evals.jsonl", { ts: NOW_TS, eval_id: "demo", rule_id: "C-demo", case: "suite", pass: false, model: "m" })
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["demote", "need 0, activity 0 in the window past review_by"])
+  })
+
+  function givenRunner(need: string, count: number = 5): void {
+    box.writeLedger("keel/ledger.tsv", [ledgerRow("C-demo", { review_by: PAST, metric: "run:needy" })])
+    box.write("keel/measure/metrics/needy", `#!/bin/bash\necho '{"count": ${count}, "items": []${need}}'\n`, true)
+  }
+
+  it("propose_demotes_whenTheRunnerDeclaresNeedZeroDespiteActivity", () => {
+    givenRunner(', "need": 0')
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["demote", "need 0, activity 5 in the window past review_by"])
+  })
+
+  it("propose_extends_whenTheRunnerDeclaresNeedAboveZeroWithoutActivity", () => {
+    givenRunner(', "need": 3', 0)
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["extend", "need 3, activity 0 in the window"])
+  })
+
+  for (const [name, need] of [["Absent", ""], ["AString", ', "need": "2"'], ["Fractional", ', "need": 1.5']]) {
+    it(`propose_rechecks_whenTheRunnerNeedIs${name}`, () => {
+      givenRunner(need as string)
+      const [only] = propose()
+      assert.deepEqual([only.action, only.from, only.to], ["recheck", "hook", "hook"])
+      assert.ok(only.reason.includes("the runner declares no need count"), only.reason)
+    })
+  }
+
+  it("propose_extendsARepoRow_whenItsExistenceCheckPasses", () => {
+    box.writeLedger("keel/ledger.tsv", [
+      ledgerRow("C-repo", { layer: "repo", enforced_at: "repo:acme/app:ledger.tsv", metric: `exists:${box.keel}:HEAD:ledger.tsv`, review_by: PAST }),
+    ])
+    box.initRepo(box.keel)
+    box.commitAll(box.keel)
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["extend", "need 1, activity 1 in the window"])
+  })
+
+  it("propose_rechecksAnExistsRowOutsideTheRepoLayer_whateverTheCheckFinds", () => {
+    box.writeLedger("keel/ledger.tsv", [
+      ledgerRow("C-found", { review_by: PAST, metric: `exists:${box.keel}:HEAD:ledger.tsv` }),
+      ledgerRow("C-missing", { review_by: PAST, metric: `exists:${box.keel}:HEAD:nowhere.txt` }),
+    ])
+    box.initRepo(box.keel)
+    box.commitAll(box.keel)
+    const proposals = propose()
+    assert.deepEqual(proposals.map((p) => [p.id, p.action]), [["C-found", "recheck"], ["C-missing", "recheck"]])
+    assert.ok(proposals[0].reason.includes("no need count"), proposals[0].reason)
   })
 
   it("propose_reviewsAnObservedRow_likeAnActiveOne", () => {

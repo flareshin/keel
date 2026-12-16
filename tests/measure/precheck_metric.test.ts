@@ -250,6 +250,20 @@ describe("C-precheck runner", () => {
     assert.deepEqual([result.count, result.items], [0, []])
   })
 
+  it("needIsEveryCoveredFirstReview_whetherOrNotItWasPrechecked", () => {
+    givenReview({ runId: "rv-a" })
+    givenReview({ runId: "rv-b", tree: OTHER_TREE })
+    givenPrecheck()
+    const result = runMetric()
+    assert.deepEqual([result.count, result.need], [1, 2])
+  })
+
+  it("needIsZero_whenNoFirstReviewWasCovered", () => {
+    givenReview({ runId: "rv-a", paths: ["lib/a.ts"] })
+    const result = runMetric()
+    assert.deepEqual([result.count, result.need], [0, 0])
+  })
+
   it("oneRunOverTwoRepos_isOneItem_countedOnlyWhenEveryCoveredRepoWasPrechecked", () => {
     givenReview({ runId: "rv-a", repo: "flareshin/keel" })
     givenReview({ runId: "rv-a", repo: "flareshin/keel-overlay", tree: OTHER_TREE })

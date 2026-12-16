@@ -207,7 +207,7 @@ const CLI_CASES: CliCase[] = [
     setup: (box) => {
       ledgerBox(box, [ledgerRow("C-bool", { review_by: PAST, metric: "run:odd" }), ledgerRow("C-huge", { review_by: PAST, metric: "run:huge" })])
       box.write("keel/measure/metrics/odd", "#!/bin/bash\necho '{\"count\": true, \"items\": []}'\n", true)
-      box.write("keel/measure/metrics/huge", "#!/bin/bash\necho '{\"count\": 12345678901234567890, \"items\": []}'\n", true)
+      box.write("keel/measure/metrics/huge", "#!/bin/bash\necho '{\"count\": 12345678901234567890, \"items\": [], \"need\": 1}'\n", true)
     },
   },
   { name: "propose model upgrade", tool: "propose", args: ["--model-upgrade", "m\u00e9"], setup: (box) => ledgerBox(box, [charterRow("K1"), ledgerRow("C-demo")]) },
@@ -346,7 +346,7 @@ const EXPLICIT_OUTCOMES: Record<string, (summary: OutcomeSummary) => void> = {
     assert.equal(summary.status, 0)
     assert.deepEqual((summary.stdout as { proposals: unknown[] }).proposals, [
       { id: "C-bool", action: "recheck", from: "hook", to: "hook", reason: `metric errored, nothing counted: runner odd ${RUNNER_SHAPE_ERROR}` },
-      { id: "C-huge", action: "extend", from: PAST, to: addDays(TODAY, 60), reason: "metric counted 12345678901234567000 item(s) in the window" },
+      { id: "C-huge", action: "extend", from: PAST, to: addDays(TODAY, 60), reason: "need 1, activity 12345678901234567000 in the window" },
     ])
   },
   "weekly defect runner with a boolean count": (summary) => {

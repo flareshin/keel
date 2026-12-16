@@ -42,7 +42,7 @@ function main(argv: string[]): number {
   const items = [...coveredFirstReviewsByRun(since)]
     .sort(([left], [right]) => compareCodePoints(left, right))
     .map(([runId, repos]) => summarize(runId, repos, prechecked))
-  printJson({ count: items.filter((item) => item.prechecked).length, items })
+  printJson({ count: items.filter((item) => item.prechecked).length, need: items.length, items })
   return EXIT_OK
 }
 

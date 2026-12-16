@@ -41,6 +41,7 @@ export interface MetricResult {
   status: string
   error?: string
   note?: string
+  need?: JsonValue
 }
 
 export type MetricItems = [count: number, items: JsonValue[], extraKeys?: JsonObject]
@@ -58,7 +59,7 @@ export function evaluateMetric(row: LedgerRow, since: string, today: string, fin
   }
 }
 
-function splitMetric(metric: string): [kind: string, argument: string] {
+export function splitMetric(metric: string): [kind: string, argument: string] {
   const colon = metric.indexOf(":")
   return colon < 0 ? [metric, ""] : [metric.slice(0, colon), metric.slice(colon + 1)]
 }

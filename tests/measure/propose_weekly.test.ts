@@ -156,6 +156,16 @@ describe("propose", () => {
     })
   }
 
+  it("propose_extendsARepoRow_whenItsExistenceCheckPasses", () => {
+    box.writeLedger("keel/ledger.tsv", [
+      ledgerRow("C-repo", { layer: "repo", enforced_at: "repo:acme/app:ledger.tsv", metric: `exists:${box.keel}:HEAD:ledger.tsv`, review_by: PAST }),
+    ])
+    box.initRepo(box.keel)
+    box.commitAll(box.keel)
+    const [only] = propose()
+    assert.deepEqual([only.action, only.reason], ["extend", "need 1, activity 1 in the window"])
+  })
+
   it("propose_rechecksAnExistsRowOutsideTheRepoLayer_whateverTheCheckFinds", () => {
     box.writeLedger("keel/ledger.tsv", [
       ledgerRow("C-found", { review_by: PAST, metric: `exists:${box.keel}:HEAD:ledger.tsv` }),

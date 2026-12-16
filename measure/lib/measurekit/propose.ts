@@ -36,7 +36,7 @@ function proposeFromMetric(row: LedgerRow, since: string, today: string): Propos
 function needCount(kind: string, row: LedgerRow, result: MetricResult): number | undefined {
   if (row.layer === REPO_LAYER || kind === "evals") return result.count
   if (kind === "fires") return result.items.filter((fire) => isJsonObject(fire) && NEED_OUTCOMES.has(fire["outcome"])).length
-  return kind === "run" && Number.isInteger(result.need) ? (result.need as number) : undefined
+  return Number.isInteger(result.need) ? (result.need as number) : undefined
 }
 
 export function isPastReview(row: LedgerRow, today: string): boolean {
@@ -47,7 +47,7 @@ export function isPastReview(row: LedgerRow, today: string): boolean {
 export function proposeForExpiredRow(row: LedgerRow, need: number, activity: number, today: string): Proposal {
   const counts = `need ${need}, activity ${activity} in the window`
   if (row.layer === REPO_LAYER && need === 0) return recheck(row, "repo rule's existence check failed; re-check where it lives")
-  if (row.layer === REPO_LAYER || need > 0) return proposal(row, "extend", row.reviewBy, addDays(today, REVIEW_EXTENSION_DAYS), counts)
+  if (need > 0) return proposal(row, "extend", row.reviewBy, addDays(today, REVIEW_EXTENSION_DAYS), counts)
   const lower = NEXT_LOWER_LAYER[row.layer] ?? row.layer
   const action = lower === "retired" ? "retire" : "demote"
   return proposal(row, action, row.layer, lower, `${counts} past review_by`)

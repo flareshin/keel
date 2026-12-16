@@ -2,8 +2,8 @@
   "entries": [
     {
       "since": "2026-12-16",
-      "design_md_bytes": 177228,
-      "non_test_loc": 27633,
+      "design_md_bytes": 178713,
+      "non_test_loc": 27706,
       "why": "first baseline; growth from 67,868 B DESIGN.md on 2026-10-12 to this size was never explained"
     }
   ]

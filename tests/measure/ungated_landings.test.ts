@@ -80,11 +80,53 @@ describe("ungated_landings", () => {
 
     assert.deepEqual(
       { ...result, examples: undefined },
-      { updates: 7, commits: 10, covered: 6, after_pass: 1, denied_only: 1, warned_only: 1, no_fire: 1, examples: undefined },
+      { updates: 7, commits: 10, covered: 6, pushed_unready: 0, after_pass: 1, denied_only: 1, warned_only: 1, no_fire: 1, examples: undefined },
     )
     assert.deepEqual(result.examples, {
       after_pass: [g2.slice(0, 12)], denied_only: [e1.slice(0, 12)], warned_only: [w1.slice(0, 12)], no_fire: [d3.slice(0, 12)],
     })
+  })
+
+  it("classifyLandings_countsAPrePushPassAsCovered_andAPrePushWarnAsPushedUnready", () => {
+    land(commit("base"))
+    const d1 = commit("d1")
+    fire(d1, "pass", { hook: "pre-push", session: "-" })
+    land(d1)
+    const d2 = commit("d2")
+    fire(d2, "warn", { hook: "pre-push", session: "-" })
+    land(d2)
+
+    const result = classifyLandings(box.keel, "main", REPO, fires, BEFORE_COMMITS)
+
+    assert.equal(result.covered, 1)
+    assert.equal(result.pushed_unready, 1)
+    assert.equal(result.warned_only, 0)
+    assert.deepEqual(result.examples, { pushed_unready: [d2.slice(0, 12)] })
+  })
+
+  it("classifyLandings_ignoresAPrePushPassThatJudgedNothing", () => {
+    land(commit("base"))
+    const d1 = commit("d1")
+    fires.push({ hook: "pre-push", repo: REPO, head: d1, outcome: "pass", rule_id: "risk", session: "-" })
+    land(d1)
+
+    const result = classifyLandings(box.keel, "main", REPO, fires, BEFORE_COMMITS)
+
+    assert.equal(result.covered, 0)
+    assert.equal(result.no_fire, 1)
+  })
+
+  it("classifyLandings_prefersPushedUnreadyToDeniedOnly_whenTheLandedHeadWasDeniedThenPushedUnready", () => {
+    land(commit("base"))
+    const d1 = commit("d1")
+    fire(d1, "deny")
+    fire(d1, "warn", { hook: "pre-push", session: "-" })
+    land(d1)
+
+    const result = classifyLandings(box.keel, "main", REPO, fires, BEFORE_COMMITS)
+
+    assert.equal(result.pushed_unready, 1)
+    assert.equal(result.denied_only, 0)
   })
 
   it("classifyLandings_judgesEachCommitByTheFiresWhoseHeadReachesIt_whenOneUpdateCarriesTwoBranches", () => {

@@ -23,6 +23,7 @@ interface PassFields {
   repo?: string
   session?: string
   outcome?: string
+  hook?: string
   kind?: string
   files?: number
   lines?: number
@@ -40,7 +41,7 @@ describe("risk runner", () => {
 
   const givenPass = (fields: PassFields = {}): void => {
     const record: Record<string, unknown> = {
-      ts: fields.ts ?? RECENT_SHIP_TS, rule_id: "risk", hook: "ship-gate", outcome: fields.outcome ?? "pass",
+      ts: fields.ts ?? RECENT_SHIP_TS, rule_id: "risk", hook: fields.hook ?? "ship-gate", outcome: fields.outcome ?? "pass",
       repo: fields.repo ?? REPO, session: fields.session ?? SESSION,
     }
     if (fields.head !== null) record["head"] = fields.head ?? "a".repeat(40)
@@ -138,6 +139,16 @@ describe("risk runner", () => {
     assert.deepEqual(result.items.map((item: { class: string; ships: number }) => [item.class, item.ships]), [["light", 1], ["standard", 1], ["unclassified", 1]])
     assert.deepEqual([itemFor(result, "light")["escaped_defects"], itemFor(result, "light")["baseline"]], ["no source", "deferred"])
     assert.equal(itemFor(result, "light")["escaped_per_1000_ships"], "no source")
+  })
+
+  it("passLines_countAHeadOnce_whenShipGateAndThePrePushHookBothPassedIt", () => {
+    givenPass({ hook: "ship-gate" })
+    givenPass({ hook: "pre-push", session: "-" })
+
+    const [, result] = box.runJson("run", ["risk"])
+
+    assert.equal(result.count, 1)
+    assert.equal(itemFor(result, "light").ships, 1)
   })
 
   it("rootReview_countsShipsWhoseRootReviewReturnedNeedsFixes_ignoringLaterDeltaVerdicts_andNamesShipsWithNoRootEvidence", () => {

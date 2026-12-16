@@ -10,19 +10,23 @@ import { GitError, repoKey, runGitOrThrow } from "./gitutil.ts"
 import type { JsonObject } from "./json.ts"
 
 const SHIP_GATE = "ship-gate"
+const PRE_PUSH = "pre-push"
+const PUSHED_UNREADY = "pushed_unready"
+const JUDGING_HOOKS = [SHIP_GATE, PRE_PUSH]
 const PASS = "pass"
 const WARN = "warn"
 const EXAMPLES = 5
 const SHORT_SHA = 12
 const REFLOG_TIME = /@\{(\d+)\}$/
 
-type Bucket = "covered" | "after_pass" | "denied_only" | "warned_only" | "no_fire"
-const REPORTED_EXAMPLES: Bucket[] = ["after_pass", "denied_only", "warned_only", "no_fire"]
+type Bucket = "covered" | "pushed_unready" | "after_pass" | "denied_only" | "warned_only" | "no_fire"
+const REPORTED_EXAMPLES: Bucket[] = ["pushed_unready", "after_pass", "denied_only", "warned_only", "no_fire"]
 
 export interface RepoLandings {
   updates: number
   commits: number
   covered: number
+  pushed_unready: number
   after_pass: number
   denied_only: number
   warned_only: number
@@ -69,8 +73,8 @@ export function summarizeUngatedLandings(checkouts: string[], since: string): Re
 }
 
 export function classifyLandings(checkout: string, integrationBase: string, key: string, fires: JsonObject[], since: string): RepoLandings {
-  const outcomesByHead = shipGateOutcomes(fires, key)
-  const landings: RepoLandings = { updates: 0, commits: 0, covered: 0, after_pass: 0, denied_only: 0, warned_only: 0, no_fire: 0, examples: {} }
+  const outcomesByHead = judgedOutcomes(fires, key)
+  const landings: RepoLandings = { updates: 0, commits: 0, covered: 0, pushed_unready: 0, after_pass: 0, denied_only: 0, warned_only: 0, no_fire: 0, examples: {} }
   const seen = new Set<string>()
   for (const update of originUpdates(checkout, "refs/remotes/origin/" + integrationBase, since)) {
     landings.updates++
@@ -80,6 +84,7 @@ export function classifyLandings(checkout: string, integrationBase: string, key:
     const passHeads = headsWith(PASS)
     const ranges: [Bucket, Set<string>][] = [
       ["covered", reached(passHeads)],
+      ["pushed_unready", reached(headsWith(PUSHED_UNREADY))],
       ["denied_only", reached(headsWith(DENY))],
       ["warned_only", reached(headsWith(WARN))],
       ["after_pass", new Set(passHeads.flatMap((head) => revList(checkout, ["--no-merges", "--ancestry-path", `${head}..${update.tip}`])))],
@@ -99,18 +104,22 @@ export function classifyLandings(checkout: string, integrationBase: string, key:
   return landings
 }
 
-function shipGateOutcomes(fires: JsonObject[], key: string): Map<string, Set<string>> {
+function judgedOutcomes(fires: JsonObject[], key: string): Map<string, Set<string>> {
   const outcomesByHead = new Map<string, Set<string>>()
   for (const fire of fires) {
-    if (fire["hook"] !== SHIP_GATE || isSyntheticSession(fire["session"])) continue
+    if (!JUDGING_HOOKS.includes(fire["hook"] as string) || isSyntheticSession(fire["session"])) continue
     if (typeof fire["repo"] !== "string" || fire["repo"].toLowerCase() !== key) continue
     if (typeof fire["head"] !== "string" || typeof fire["outcome"] !== "string") continue
     if (fire["outcome"] === PASS && !isJudged(fire)) continue
     let outcomes = outcomesByHead.get(fire["head"])
     if (!outcomes) outcomesByHead.set(fire["head"], (outcomes = new Set()))
-    outcomes.add(fire["outcome"])
+    outcomes.add(isUnreadyPush(fire) ? PUSHED_UNREADY : fire["outcome"])
   }
   return outcomesByHead
+}
+
+function isUnreadyPush(fire: JsonObject): boolean {
+  return fire["hook"] === PRE_PUSH && fire["outcome"] !== PASS
 }
 
 function isJudged(fire: JsonObject): boolean {

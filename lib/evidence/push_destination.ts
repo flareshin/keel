@@ -6,6 +6,8 @@ export type PushedRef = { source: string; destination: string | null };
 
 export type PushTarget = { remote: string | null; namesRefspecs: boolean; spec: PushedRef };
 
+export type PushedCommit = { sha: string; target: PushTarget };
+
 export const TAG_REF_PREFIX = 'refs/tags/';
 const CURRENT_BRANCH_NAMES: ReadonlySet<string> = new Set(['HEAD', '@']);
 const BRANCH_REF_PREFIXES = ['refs/heads/', 'heads/'];
@@ -13,6 +15,12 @@ const UPSTREAM_PUSH_MODES: ReadonlySet<string> = new Set(['upstream', 'tracking'
 const DEFAULT_PUSH_MODE = 'simple';
 
 export const PUSH_OF_HEAD: PushTarget = { remote: gitcmd.DEFAULT_REMOTE, namesRefspecs: true, spec: { source: 'HEAD', destination: null } };
+
+export const HEAD_PUSHED: PushedCommit = { sha: 'HEAD', target: PUSH_OF_HEAD };
+
+export function pushedCommit(sha: string, remoteRef: string): PushedCommit {
+  return { sha, target: { remote: gitcmd.DEFAULT_REMOTE, namesRefspecs: true, spec: { source: sha, destination: remoteRef } } };
+}
 
 export function pushTargets(remote: string | null, refspecs: readonly PushedRef[]): PushTarget[] {
   if (refspecs.length === 0) return [{ remote, namesRefspecs: false, spec: { source: 'HEAD', destination: null } }];

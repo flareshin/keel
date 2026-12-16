@@ -8,6 +8,62 @@ All notable changes to keel are recorded here. The format follows
 
 New entries go in `changelog.d/`, one file per branch; `changelog.d/README.md` explains the format.
 
+## [1.1.13] - 2026-12-16
+
+- `keel review prepare` prints `auto_merge`: true when every reviewed repo's gated row sets `auto_merge=true`. A lens-review PASS on such a review says the landing needs no approval record instead of printing `keel approve`.
+
+- At `SubagentStart` the principles hook leaves out the `PERSONAL.md` lines listed in overlay `main-session-only.txt` (a `[ID]` or an exact line per entry), so subagents stop receiving owner-only steps while every main-session text stays unchanged.
+
+- removing-comments defines a trivial diff by the smoke-only or standard tier, as docs/review-policy.md does; an untiered repo no longer reads as trivial.
+
+### Added
+
+- ship-gate and git-guard also run on `PreSkillShellCommand` (Claude Code 2.1.332), so a skill's or command's injected shell command (`` !`…` ``) is held to the same push, merge and git rules as a Bash call. Before, those commands ran while the skill loaded without any PreToolUse hook seeing them. Builds up to 2.1.331 never call the event and still run injected commands unchecked.
+
+- The principles hook now also runs at `UserPromptSubmit` and adds one `[K4]` line telling the session to load `/deepening-prompts` before it writes an agent brief (`/authoring-agents` for a new agent or brief form). It fires on owner prompts of 1 to 500 characters that are not slash commands, until the session transcript shows either skill loaded, and logs a `K4` `warn` fire. The existing long-brief hint in model-assign arrives only after the Agent call it fires on: in the 21 days to 2026-12-16 it fired in 88 sessions while `deepening-prompts` loaded in 2 of 655 sessions that dispatched an agent.
+
+- `measure/smoke` has a `core-growth` check: it WARNs when `docs/DESIGN.md` bytes or non-test lines of code exceed the newest entry of `measure/core-size-baseline.json` by more than 10 %, naming current, baseline and percent for each. Before, `measure/weekly` printed `core_size` and nothing compared it to anything, so DESIGN.md grew from 67,868 B to about 175 KB and the code from 67 to 229 files with no flag. The baseline file is append-only; a new entry is a reviewed commit that says why.
+
+- Ledger row C-fail-closed at `layer=repo`: `tests/hooks/git-guard-fault-matrix.test.ts` fails when a call git-guard denies passes once the secret scanner is missing or errors or the known-values list is malformed. Two review rounds on 2026-12-05 found such a fail-open by hand; the core cap is now full (10/10).
+
+- `githooks/pre-push` records ship-gate's push judgment of each pushed commit that lands on a gated repo's integration base, so a push from your own terminal or Claude's `!` mode leaves a `keel-fires.jsonl` line (`hook` `pre-push`, `rule_id` `risk`: `pass`, `warn` with the reasons, or `error`). It never blocks; only the boundary scan can (docs/DESIGN.md, githooks).
+- `measure/weekly` `ungated_landings` counts a pre-push pass as `covered` and reports a commit the hook recorded as not ready under the new `pushed_unready` bucket.
+
+- `measure/propose` without flags now notices a working-model change itself. The working model is the one that started the most main sessions in the last 14 days (top-level session files only; temp-directory projects and `<synthetic>` skipped). Each in-force `evals:` row with no passing in-window run on that model gets a `rereview` proposal naming `measure/evals/eval --model <model> <id>`. With no session observed it proposes none and says so in a new `notes` list in the output. `--model-upgrade` is unchanged (docs/DESIGN.md, Expiry).
+
+- lens-review refuses a review of a diff that changes a non-test UI file (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`) until the author passes a ui check record as `uiCheck`: screen captures in the states the change touches and the user tasks walked on the running screen (`flow:` lines), or a `waived:` reason when no screen can be opened. `keel review prepare` binds the record to the reviewed UI blobs, refuses it when a UI file changed after it, checks and pins each capture, and the report shows it as an author claim. Before, reviewers never built or ran the project, so a UI diff could pass review with no screen ever rendered. Rule C-ui-check in `docs/review-policy.md`.
+- review-eval passes a ui check waiver (`waived: review-eval case repo…`) for a case whose change touches a UI file, as `args.uiCheck`, which lens-review's own prepare step binds, so the FE cases still reach the reviewer under the new refusal. The C-ui-check ledger row stays in grace until 2027-01-11 while incidents are gathered.
+
+- lens-review adds a built-in `ui-ux` lens when a reviewed diff changes a non-test UI file. The auditor opens each pinned capture and reports a changed screen or state no capture shows, a capture that contradicts the code, a visible defect, an affected user task with no flow, and a waiver that does not fit its files.
+
+### Changed
+
+- PRINCIPLES.md and docs/review-policy.md state the `auto_merge=true` exemption where they ask for approval: F-irreversible and the Approved activation section now say a lens-review PASS plus tests evidence stands in for the approval record there, as the ledger and ship-gate already did. PRINCIPLES.md names the policy as `$(keel home)/docs/review-policy.md`, so the path resolves from any repo.
+
+- DESIGN §9 records two Claude Code 2.1.345 checks: a hook's `updatedInput` on an Agent call is still denied in auto mode (model-assign keeps denying there), and review-eval's sealed Bash now passes the auto-mode check instead of `sandbox.autoAllowBashIfSandboxed` (probed: it still runs).
+
+- `measure/propose` expiry now asks whether the rule had to act, not whether it was active. A `fires:` row's need counts only `deny`, `block` and `would-deny` outcomes, so a rule that only logged `pass` fires is demoted; an `evals:` pass still counts; a `run:` runner declares its need as a top-level integer `need`, and one that does not (or an `exists:` metric on a non-repo row) yields a `recheck`. Each reason reads `need N, activity M in the window`. Smoke and `measure/run` keep counting activity. `C-precheck` declares `need` as its covered first reviews (docs/DESIGN.md, Expiry).
+
+- Every `keel-fires.jsonl` line is now compact JSON with sorted keys, so `grep '"hook":"pre-push"'` finds the pre-push recorder's lines the way it finds ship-gate's. The hooks that write through `FireLog` (git-guard, report-gate, config-guard, model-assign, the principles delegation cue, env-preflight, the ship-gate Stop checks and the pre-push recorder) used to write `{"ts": "…", "rule_id": "…", …}` with spaces in insertion order. Field names and values are unchanged, and every reader already parses each line as JSON. Lines already in the log keep their old spacing.
+
+- The core size measure (`measureCoreSize`) moved from `measure/weekly` into `measure/lib/measurekit/core_size.ts`, so weekly and smoke count the same way.
+
+- `keel evidence check` also prints `base`, `files` and `lines` for a judged push.
+
+- review-eval also seals each review from the notes vault the overlay declares and from Claude memory (`<config dir>/projects/*/memory`), for Bash and the file tools, and `past_seal` lists citations of those dirs, read from the workflow record without its `args`, whose lens prompts may name a sealed dir; the report's `seal` now carries `sealed_dirs`, and `--regrade` still reads raw dirs that recorded one `sealed_dir`.
+
+- review-eval seals each review from `$HOME/git`: Read, Grep and Glob stay inside the case repo and the keel roots, Bash runs in a sandbox that denies `$HOME/git` except keel and the overlay, and the report and `--regrade` list the runs whose record still cites a path past the seal (`past_seal`).
+
+- Skill and policy text now matches what keel does. A fold or prune from authoring-agents goes forward under improving-agents unless it is hurt. authoring-agents says agent calls name model and effort in auto mode and that haiku survives only on Explore or on an agent whose file pins haiku without edit tools, called with model left out. removing-comments dispatches its reviewer with opus and high effort and says rule-checks still counts the comment-only commit. descending-findings names default paths for KEEL_DATA_DIR and keel-fires.jsonl. The trivial-diff rule names the smoke-only and standard tiers. The deepening-prompts trigger no longer claims every brief. The C-improving-agents and C-improving-structure ledger statements carry the fold and outside-caller cases.
+
+### Fixed
+
+- lens-review refusals now name the fix the caller needs. A required precheck passed with an `args.prepared` made without it says to rerun `keel review prepare` with the precheck, and a precheck dropped for that reason is reported as such rather than as unreadable snapshot blobs. An `args.prepared` with no default lenses names the `lenses` key in its prepare request. `priorFindings` without `since` diffs says it belongs to the fix delta after a NEEDS_FIXES. The adversarial verifier runs a repro on a copy of the reviewed end, never in the live working tree.
+
+- git-guard: a push or `gh repo create --push` whose tracked directory is in no git work tree is now denied instead of passing unscanned. Before, `mkdir -p sub && cd sub && git push`, `cd -- . && git push` or a `cd` to a loop variable or command substitution let a commit holding a known value be pushed. Name the directory as `git -C /abs push`.
+
+- `measure/smoke --candidate` on an overlay worktree no longer fails every eval-backed metric as stale. The overlay's `measure/evals/vault-root` is gitignored, so a fresh worktree has none, and the eval session context was fingerprinted without the vault redirect the live overlay applies. When the overlay is a linked git worktree without its own copy, the copy in that repository's main worktree is now read; a worktree's own copy still wins, and an overlay that is not a linked worktree behaves as before (docs/DESIGN.md, Eval session context).
+
 ## [1.1.12] - 2026-12-10
 
 ### Added

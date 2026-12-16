@@ -1,3 +1,0 @@
-### Changed
-
-- `measure/propose` expiry now asks whether the rule had to act, not whether it was active. A `fires:` row's need counts only `deny`, `block` and `would-deny` outcomes, so a rule that only logged `pass` fires is demoted; an `evals:` pass still counts; a `run:` runner declares its need as a top-level integer `need`, and one that does not (or an `exists:` metric on a non-repo row) yields a `recheck`. Each reason reads `need N, activity M in the window`. Smoke and `measure/run` keep counting activity. `C-precheck` declares `need` as its covered first reviews (docs/DESIGN.md, Expiry).

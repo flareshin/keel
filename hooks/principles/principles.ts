@@ -6,6 +6,7 @@ import { joinPath } from "../lib/hookkit/paths.ts";
 import { readStdin } from "../lib/hookkit/stdio.ts";
 import { describeError, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
+import { CUE_EVENT, cueDelegation } from "./delegation-cue.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 
 const INJECTED_EVENTS: ReadonlySet<string> = new Set(["SessionStart", "SubagentStart"]);
@@ -22,6 +23,7 @@ function main(): number {
     throw error;
   }
   const event = getField(payload, "hook_event_name");
+  if (event === CUE_EVENT) return cueDelegation(payload);
   if (typeof event !== "string" || !INJECTED_EVENTS.has(event)) return protocol.EXIT_PASS;
   try {
     const context = event === SUBAGENT_EVENT ? subagentContext(keelHome(), overlayDir()) : principlesContext(keelHome(), overlayDir());

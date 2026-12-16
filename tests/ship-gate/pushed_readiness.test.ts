@@ -59,6 +59,13 @@ describe('PushedCommitReadinessTest', () => {
     assert.equal(readinessOf(repo, 'as-the-push', BASE_REF).ok, true);
   });
 
+  test('pushReadiness_judgesNoProduction_whenTheRegistryNamesNoneAndAPushMappingHidesTheDestination', (t) => {
+    const [sandbox, repo] = feature(t);
+    sandbox.fullBundle(repo);
+    repo.git('config', 'remote.origin.push', 'refs/heads/feature:refs/heads/feature');
+    assert.equal(pushReadiness(repo.path).ok, true);
+  });
+
   test('pushReadiness_leavesOutTheProductionCheck_whenApprovalIsSkipped', (t) => {
     const [sandbox, repo] = feature(t, PRODUCTION_REGISTRY);
     sandbox.pushBundle(repo);

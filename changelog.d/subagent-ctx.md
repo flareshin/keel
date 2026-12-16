@@ -1,1 +1,0 @@
-- At `SubagentStart` the principles hook leaves out the `PERSONAL.md` lines listed in overlay `main-session-only.txt` (a `[ID]` or an exact line per entry), so subagents stop receiving owner-only steps while every main-session text stays unchanged.

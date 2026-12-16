@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, it } from "node:test"
 
-import { readJsonl } from "../../measure/lib/measurekit/datafiles.ts"
+import { parseJsonlRecord, readJsonl } from "../../measure/lib/measurekit/datafiles.ts"
 
 describe("datafiles readJsonl", () => {
   let root: string
@@ -37,5 +37,19 @@ describe("datafiles readJsonl", () => {
   it("readJsonl_countsJsonLinesThatAreNotObjectsAsMalformed", () => {
     const file = jsonlWith(["[1]", "7", "null", '"text"', "true", '{"n": 1}'])
     assert.deepEqual(readJsonl(file), { records: [{ n: 1 }], malformed: 5 })
+  })
+})
+
+describe("datafiles parseJsonlRecord", () => {
+  it("parseJsonlRecord_returnsTheObject_whenTheLineIsAJsonObject", () => {
+    assert.deepEqual(parseJsonlRecord('{"type": "assistant", "message": {"model": "m"}}'), { type: "assistant", message: { model: "m" } })
+  })
+
+  it("parseJsonlRecord_returnsNull_whenTheLineIsNotJson", () => {
+    for (const line of ["{not json", "", '{"n": 1']) assert.equal(parseJsonlRecord(line), null, line)
+  })
+
+  it("parseJsonlRecord_returnsNull_whenTheLineIsJsonButNotAnObject", () => {
+    for (const line of ["[1]", "7", "null", '"text"', "true"]) assert.equal(parseJsonlRecord(line), null, line)
   })
 })

@@ -5,7 +5,7 @@ import path from "node:path"
 import { Refused } from "../../../lib/link/config.ts"
 import { loadPluginHooks, pluginHooksPath } from "../../../lib/link/fragments.ts"
 import { LinkStateError, readRecordedMode } from "../../../lib/link/settings_json.ts"
-import { readJsonl } from "./datafiles.ts"
+import { parseJsonlRecord, readJsonl } from "./datafiles.ts"
 import { InvalidUtf8Error, isFile, isSystemError, readUtf8, resolveLinks } from "./files.ts"
 import { DENY, NO_SESSION, WOULD_DENY } from "./fireslog.ts"
 import { iterRegistrations } from "./hook_settings.ts"
@@ -210,14 +210,7 @@ function fixtureFiresLeaked(mark: FiresLogMark, fixtureSessions: Set<string>): b
 }
 
 function isOtherSessionsLine(line: string, fixtureSessions: Set<string>): boolean {
-  let record: JsonValue
-  try {
-    record = parseJson(line)
-  } catch (error) {
-    if (error instanceof SyntaxError) return false
-    throw error
-  }
-  const session = isJsonObject(record) ? record["session"] : undefined
+  const session = parseJsonlRecord(line)?.["session"]
   return typeof session === "string" && session !== "" && session !== NO_SESSION && !fixtureSessions.has(session)
 }
 

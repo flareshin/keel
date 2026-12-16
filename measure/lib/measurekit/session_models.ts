@@ -1,9 +1,10 @@
 import fs from "node:fs"
 import path from "node:path"
 
+import { parseJsonlRecord } from "./datafiles.ts"
 import * as env from "./env.ts"
 import { isDir, isUnderTempRoot } from "./files.ts"
-import { compareCodePoints, isJsonObject, parseJson } from "./json.ts"
+import { compareCodePoints, isJsonObject } from "./json.ts"
 import type { JsonObject } from "./json.ts"
 import { isOnOrAfter } from "./metrics.ts"
 
@@ -44,7 +45,7 @@ function jsonlFilesIn(dir: string): string[] {
 
 function firstAssistantStart(file: string): SessionStart | null {
   for (const line of linesOf(file)) {
-    const start = assistantStart(parseLine(line))
+    const start = assistantStart(parseJsonlRecord(line))
     if (start !== null) return start
   }
   return null
@@ -56,16 +57,6 @@ function assistantStart(record: JsonObject | null): SessionStart | null {
   const model = isJsonObject(message) ? message["model"] : undefined
   const ts = record["timestamp"]
   return typeof model === "string" && typeof ts === "string" ? { model, ts } : null
-}
-
-function parseLine(line: string): JsonObject | null {
-  try {
-    const record = parseJson(line)
-    return isJsonObject(record) ? record : null
-  } catch (error) {
-    if (error instanceof SyntaxError) return null
-    throw error
-  }
 }
 
 function* linesOf(file: string): Generator<string> {

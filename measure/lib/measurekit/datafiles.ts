@@ -38,14 +38,14 @@ export function readJsonl(file: string): { records: JsonObject[]; malformed: num
   const records: JsonObject[] = []
   let malformed = 0
   for (const line of splitLines(readUtf8(file)).filter((candidate) => candidate.trim() !== "")) {
-    const record = parseRecord(line)
+    const record = parseJsonlRecord(line)
     if (record === null) malformed++
     else records.push(record)
   }
   return { records, malformed }
 }
 
-function parseRecord(line: string): JsonObject | null {
+export function parseJsonlRecord(line: string): JsonObject | null {
   let record: JsonValue
   try {
     record = parseJson(line)

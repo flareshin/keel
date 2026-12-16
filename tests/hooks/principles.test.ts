@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { basePayload, HookSandbox, KEEL_HOME, PRINCIPLES } from "./helpers.ts";
+import { assertFired, basePayload, HookSandbox, KEEL_HOME, PRINCIPLES } from "./helpers.ts";
 import type { HookResult } from "./helpers.ts";
 import { buildClaudeMd, HEADER } from "../../lib/link/claude_md.ts";
 import { withoutMainSessionLines } from "../../hooks/principles/principles.ts";
+import { DELEGATION_CUE } from "../../hooks/principles/delegation-cue.ts";
 
 let sandbox: HookSandbox;
 let pluginRoot: string;
@@ -108,5 +109,72 @@ describe("PrinciplesInjectionTest", () => {
     sandbox.write(join(sandbox.overlay, "PERSONAL.md"), "## Owner\nTalk to the owner in Korean.");
     const claudeMd = buildClaudeMd({ keelHome: KEEL_HOME, overlayDir: sandbox.overlay, dataDir: sandbox.data });
     assert.equal(injected(start("SessionStart"))["additionalContext"], claudeMd.slice(HEADER.length + 1));
+  });
+});
+
+describe("DelegationCueTest", () => {
+  const LOADED_LINE = (skill: string) =>
+    JSON.stringify({ type: "user", message: { content: [{ type: "text", text: `Base directory for this skill: /home/u/keel/skills/${skill}\n\n# Skill` }] } }) + "\n";
+
+  function submit(prompt: string, transcript: string | null = null): HookResult {
+    const transcriptPath = join(sandbox.root, "session.jsonl");
+    if (transcript !== null) sandbox.write(transcriptPath, transcript);
+    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, transcript === null ? "" : transcriptPath, false), prompt };
+    return sandbox.runHook(PRINCIPLES, { payload });
+  }
+
+  it("userPromptSubmit_cuesDeepeningPrompts_whenAShortPromptArrivesBeforeAnyBriefSkillLoaded", () => {
+    const result = submit("analyze the log", "");
+    assert.equal(result.code, 0);
+    assert.deepEqual(injected(result), { hookEventName: "UserPromptSubmit", additionalContext: DELEGATION_CUE });
+    assert.match(DELEGATION_CUE, /^\[K4\] .*\/deepening-prompts/);
+    assertFired(sandbox, "K4", "warn", "principles");
+  });
+
+  it("userPromptSubmit_cues_whenNoTranscriptPathIsGiven", () => {
+    assert.equal(injected(submit("investigate this"))["additionalContext"], DELEGATION_CUE);
+  });
+
+  it("userPromptSubmit_cues_atExactlyFiveHundredCharacters", () => {
+    assert.equal(injected(submit("x".repeat(500), ""))["additionalContext"], DELEGATION_CUE);
+  });
+
+  it("userPromptSubmit_staysSilent_overFiveHundredCharacters", () => {
+    const result = submit("x".repeat(501), "");
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assert.equal(sandbox.fires().length, 0);
+  });
+
+  for (const prompt of ["/lens-review", "  /ship1 now", "", "   "]) {
+    it(`userPromptSubmit_staysSilent_forPrompt_${JSON.stringify(prompt)}`, () => {
+      const result = submit(prompt, "");
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+    });
+  }
+
+  for (const skill of ["deepening-prompts", "authoring-agents"]) {
+    it(`userPromptSubmit_staysSilent_onceTheTranscriptShows_${skill}_loaded`, () => {
+      const result = submit("analyze the log", LOADED_LINE("writing-readable-code") + LOADED_LINE(skill));
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+    });
+  }
+
+  it("userPromptSubmit_stillCues_whenTheTranscriptOnlyMentionsTheSkillOrLoadsASimilarName", () => {
+    const earlierCue = JSON.stringify({ type: "attachment", content: DELEGATION_CUE }) + "\n";
+    const result = submit("analyze the log", earlierCue + LOADED_LINE("deepening-prompts-old"));
+    assert.equal(injected(result)["additionalContext"], DELEGATION_CUE);
+  });
+
+  it("userPromptSubmit_cues_whenTheTranscriptCannotBeRead", () => {
+    mkdirSync(join(sandbox.root, "a-directory"));
+    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, join(sandbox.root, "a-directory"), false), prompt: "check it" };
+    assert.equal(injected(sandbox.runHook(PRINCIPLES, { payload }))["additionalContext"], DELEGATION_CUE);
+  });
+
+  it("userPromptSubmit_passesSilently_whenThePromptFieldIsNotText", () => {
+    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, "", false), prompt: ["x"] };
+    const result = sandbox.runHook(PRINCIPLES, { payload });
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assertFired(sandbox, "K4", "error", "principles");
   });
 });

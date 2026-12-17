@@ -63,16 +63,6 @@
             "timeout": 10
           }
         ]
-      },
-      {
-        "matcher": "Agent|Workflow",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/principles/principles.ts",
-            "timeout": 10
-          }
-        ]
       }
     ],
     "PreSkillShellCommand": [
@@ -122,6 +112,17 @@
       }
     ],
     "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/principles/principles.ts",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
       {
         "hooks": [
           {

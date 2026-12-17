@@ -5,13 +5,15 @@ import { joinPath } from "../lib/hookkit/paths.ts";
 import { SPACE_CHARS, WORD_CHARS } from "../lib/hookkit/text.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { isFile, isSystemError, resolveSymlinksKeepingMissingTail, tryReadText } from "../lib/hookkit/files.ts";
+import { isFile, isSystemError, linesFromEnd, resolveSymlinksKeepingMissingTail, tryReadText } from "../lib/hookkit/files.ts";
 import { parseJson, parsePayload } from "../lib/hookkit/json.ts";
 import { findToplevel } from "../lib/hookkit/repo.ts";
 import { describeError, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
 import { readStdin } from "../lib/hookkit/stdio.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
+import { isOwnerPrompt, parseEntry } from "../lib/hookkit/transcript.ts";
+import { BRIEF_SKILL_LOADED } from "../principles/delegation-cue.ts";
 
 const HOOK = "model-assign";
 const RULE = "C-dispatch";
@@ -26,6 +28,15 @@ const REQUIRED_SCRIPT_OPTIONS: ReadonlyArray<readonly [string, RegExp]> = ["mode
 ]);
 const BRIEF_HINT_MIN_CHARS = 500;
 const BRIEF_HINT_OWNERS: ReadonlySet<string> = new Set(["keel:auditor", "keel:reporter", "keel:comment-reviewer"]);
+const K4 = "K4";
+const NOT_OWNER_BRIEF_TYPES: ReadonlySet<string> = new Set([
+  ...BRIEF_HINT_OWNERS, "keel-comment-reviewer", "explore", "web-fetch", "claude-code-guide", "statusline-setup",
+]);
+const REVIEW_WORKFLOWS: ReadonlySet<string> = new Set(["keel:lens-review", "keel:adversarial-audit"]);
+const OWNER_ORIGIN_TEXT = '"human"';
+const BRIEF_SKILL_DENY_MARKER = "brief-skill-deny";
+export const LOAD_BRIEF_SKILL =
+  "Load /deepening-prompts (/authoring-agents for a new agent or brief form), rewrite the brief from it, then send the call again.";
 const STATE_NAME_UNSAFE = new RegExp(`[^${WORD_CHARS}.-]`, "gu");
 const BRIEF_HINT =
   "keel: a long agent brief - load /deepening-prompts (one-reading but loose request) or /authoring-agents " +
@@ -44,6 +55,8 @@ const WORKFLOW_GUIDE =
   "for census and implementation, 'high' for review. Any explicit value passes.";
 
 type Choice = readonly [value: string, why: string];
+
+type BriefSkillState = "loaded" | "not-loaded" | "no-owner-prompt";
 
 type AgentFile = { readonly model: string; readonly pinsEffort: boolean; readonly canEdit: boolean };
 
@@ -71,6 +84,8 @@ function main(): number {
 function assignDispatch(payload: Payload, fires: FireLog): number {
   const name = protocol.toolName(payload);
   const toolArgs = protocol.toolInput(payload);
+  const briefSkillDenial = denyOnceWithoutBriefSkill(payload, name, toolArgs, fires);
+  if (briefSkillDenial !== null) return protocol.deny(briefSkillDenial);
   if (name === "workflow") return checkWorkflowScript(toolArgs, fires);
   if (name !== "agent" && name !== "task") return protocol.EXIT_PASS;
   const agentType = textField(toolArgs, "subagent_type").toLowerCase();
@@ -111,20 +126,82 @@ function denyForExplicitValues(
   return protocol.deny(protocol.formatMessage(HOOK, "name the model and effort in the call", [[RULE, text]], AUTO_MODE_NEXT_STEP));
 }
 
+function denyOnceWithoutBriefSkill(payload: Payload, tool: string, toolArgs: Payload, fires: FireLog): string | null {
+  try {
+    const session = getField(payload, "session_id");
+    const transcript = getField(payload, "transcript_path");
+    if (!isNonEmptyString(session) || !isNonEmptyString(transcript) || !isOwnerBriefDispatch(payload, tool, toolArgs)) return null;
+    if (briefSkillState(transcript) !== "not-loaded") return null;
+    if (!claimSessionMarker(session, BRIEF_SKILL_DENY_MARKER)) {
+      fires.append(K4, "pass", { detail: "dispatch before a brief skill loaded, after this session's one deny" });
+      return null;
+    }
+    fires.append(K4, "deny", { detail: "dispatch before a brief skill loaded" });
+    const text = "This call hands work to an agent, and this session has loaded neither /deepening-prompts nor /authoring-agents. " +
+      "This deny comes once per session.";
+    return protocol.formatMessage(HOOK, "load a brief skill before the first dispatch", [[K4, text]], LOAD_BRIEF_SKILL);
+  } catch (error) {
+    fires.append(K4, "error", { detail: describeError(error) });
+    return null;
+  }
+}
+
+function isOwnerBriefDispatch(payload: Payload, tool: string, toolArgs: Payload): boolean {
+  if (protocol.isSubagent(payload)) return false;
+  if (tool === "workflow") return !isNonEmptyString(getField(toolArgs, "resumeFromRunId")) && !REVIEW_WORKFLOWS.has(lowerText(toolArgs, "name"));
+  return (tool === "agent" || tool === "task") && !NOT_OWNER_BRIEF_TYPES.has(lowerText(toolArgs, "subagent_type"));
+}
+
+function lowerText(toolArgs: Payload, key: string): string {
+  const value = getField(toolArgs, key);
+  return typeof value === "string" ? value.toLowerCase() : "";
+}
+
+function briefSkillState(transcriptPath: string): BriefSkillState {
+  try {
+    return judgeBriefSkillLines(linesFromEnd(transcriptPath));
+  } catch (error) {
+    if (isSystemError(error) && error.code === "ENOENT") return "no-owner-prompt";
+    throw error;
+  }
+}
+
+function judgeBriefSkillLines(lines: Iterable<string>): BriefSkillState {
+  let ownerPromptSeen = false;
+  for (const line of lines) {
+    if (BRIEF_SKILL_LOADED.test(line)) return "loaded";
+    if (!ownerPromptSeen && line.includes(OWNER_ORIGIN_TEXT)) {
+      const entry = parseEntry(line);
+      ownerPromptSeen = entry !== null && getField(entry, "isSidechain") !== true && isOwnerPrompt(entry);
+    }
+  }
+  return ownerPromptSeen ? "not-loaded" : "no-owner-prompt";
+}
+
 function briefHint(payload: Payload, toolArgs: Payload, agentType: string, fires: FireLog): string | null {
   const session = textField(payload, "session_id");
   if (session === "" || protocol.isSubagent(payload) || BRIEF_HINT_OWNERS.has(agentType)) return null;
   if (textField(toolArgs, "prompt").length < BRIEF_HINT_MIN_CHARS) return null;
-  const marker = joinPath(dataDir(), "state", "keel", "sessions", `${session.replace(STATE_NAME_UNSAFE, "_")}.brief-hint`);
   try {
-    mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, "", { flag: "wx" });
+    if (!claimSessionMarker(session, "brief-hint")) return null;
   } catch (error) {
     if (!isSystemError(error)) throw error;
     return null;
   }
   fires.append(RULE, "warn", { detail: "long brief skill hint" });
   return BRIEF_HINT;
+}
+
+function claimSessionMarker(session: string, name: string): boolean {
+  const marker = joinPath(dataDir(), "state", "keel", "sessions", `${session.replace(STATE_NAME_UNSAFE, "_")}.${name}`);
+  mkdirSync(dirname(marker), { recursive: true });
+  try {
+    writeFileSync(marker, "", { flag: "wx" });
+  } catch (error) {
+    if (isSystemError(error) && error.code === "EEXIST") return false;
+    throw error;
+  }
+  return true;
 }
 
 function resolveModel(model: string, readOnlyType: boolean, judgment: boolean): Choice | null {

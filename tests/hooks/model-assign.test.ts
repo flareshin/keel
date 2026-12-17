@@ -3,6 +3,7 @@ import { chmodSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import { assertBulletIdsSeeded, assertFired, HookSandbox, MODEL_ASSIGN, preToolUse } from "./helpers.ts";
+import { LOAD_BRIEF_SKILL } from "../../hooks/model-assign/model-assign.ts";
 import type { HookResult } from "./helpers.ts";
 import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts";
 
@@ -472,5 +473,119 @@ describe("FailureTest", () => {
   it("modelAssign_ignoresOtherTools", () => {
     const result = sandbox.runHook(MODEL_ASSIGN, { payload: preToolUse("Bash", { command: "ls" }, sandbox.root) });
     assert.deepEqual([result.stdout, sandbox.fires()], ["", []]);
+  });
+});
+
+describe("BriefSkillDenyOnceTest", () => {
+  const OWNER_PROMPT = JSON.stringify({ type: "user", origin: { kind: "human" }, message: { role: "user", content: "analyze the log" } }) + "\n";
+  const LOADED = (skill: string) =>
+    JSON.stringify({ type: "user", message: { content: [{ type: "text", text: `Base directory for this skill: /home/u/keel/skills/${skill}\n\n# Skill` }] } }) + "\n";
+  const SIDECHAIN_PROMPT = JSON.stringify({ type: "user", isSidechain: true, origin: { kind: "human" }, message: { role: "user", content: "x" } }) + "\n";
+
+  function ownerSession(extra = ""): string {
+    return sandbox.write(join(sandbox.root, "session.jsonl"), OWNER_PROMPT + extra);
+  }
+
+  function dispatchIn(transcript: string, tool = "Agent", toolInput: Record<string, unknown> = {}, inSubagent = false): HookResult {
+    const input = tool === "Agent"
+      ? { description: "Find callers", prompt: "Find every caller of parse().", model: "sonnet", effort: "medium", ...toolInput }
+      : toolInput;
+    return sandbox.runHook(MODEL_ASSIGN, { payload: preToolUse(tool, input, sandbox.root, transcript, inSubagent) });
+  }
+
+  function assertBriefSkillDeny(result: HookResult): void {
+    assert.equal(result.code, 2, result.stdout);
+    assert.ok(result.stderr.startsWith("[K4] model-assign: "), result.stderr);
+    assert.equal(result.stderr.trimEnd().split("\n").pop(), LOAD_BRIEF_SKILL);
+  }
+
+  it("firstOwnerDispatch_isDenied_whenNoBriefSkillIsLoaded", () => {
+    assertBriefSkillDeny(dispatchIn(ownerSession()));
+    assertFired(sandbox, "K4", "deny", "model-assign");
+  });
+
+  it("workflowDispatch_isDenied_whenNoBriefSkillIsLoaded", () => {
+    assertBriefSkillDeny(dispatchIn(ownerSession(), "Workflow", { script: "await agent('probe', {model: 'sonnet', effort: 'medium'})" }));
+  });
+
+  for (const skill of ["deepening-prompts", "authoring-agents"]) {
+    it(`dispatch_passes_whenTheTranscriptShows_${skill}_loaded`, () => {
+      const result = dispatchIn(ownerSession(LOADED(skill)));
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+      assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+    });
+  }
+
+  it("dispatch_isDenied_whenOnlyASimilarSkillNameIsLoaded", () => {
+    assertBriefSkillDeny(dispatchIn(ownerSession(LOADED("deepening-prompts-old"))));
+  });
+
+  it("secondUnloadedDispatch_passes_afterOneDeny_andRecordsAK4Pass", () => {
+    const transcript = ownerSession();
+    assertBriefSkillDeny(dispatchIn(transcript));
+    const second = dispatchIn(transcript);
+    assert.deepEqual([second.code, second.stdout], [0, ""]);
+    const third = dispatchIn(transcript, "Workflow", { script: "await agent('probe', {model: 'sonnet', effort: 'medium'})" });
+    assert.equal(third.code, 0, third.stderr);
+    const k4 = sandbox.fires().filter((fire) => fire.rule_id === "K4").map((fire) => fire.outcome);
+    assert.deepEqual(k4, ["deny", "pass", "pass"]);
+  });
+
+  for (const subagentType of [
+    "keel:auditor", "keel:reporter", "keel:comment-reviewer", "keel-comment-reviewer", "Explore", "web-fetch", "claude-code-guide", "statusline-setup",
+  ]) {
+    it(`dispatch_passes_forTheNonOwnerBriefType_${subagentType}`, () => {
+      const result = dispatchIn(ownerSession(), "Agent", { subagent_type: subagentType });
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+    });
+  }
+
+  for (const name of ["keel:lens-review", "keel:adversarial-audit"]) {
+    it(`workflow_passes_forTheReviewWorkflow_${name}`, () => {
+      const result = dispatchIn(ownerSession(), "Workflow", { name, args: { prepared: {} } });
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+      assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+    });
+  }
+
+  it("workflowResume_passes", () => {
+    const result = dispatchIn(ownerSession(), "Workflow", { resumeFromRunId: "wf-1" });
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+  });
+
+  it("subagentDispatch_passes_againstAnUnloadedOwnerSession", () => {
+    const result = dispatchIn(ownerSession(), "Agent", {}, true);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+  });
+
+  it("dispatch_passes_whenTheTranscriptHoldsNoMainSessionOwnerPrompt", () => {
+    for (const transcript of ["/dev/null", sandbox.write(join(sandbox.root, "side.jsonl"), SIDECHAIN_PROMPT)]) {
+      const result = dispatchIn(transcript);
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+    }
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+  });
+
+  it("missingTranscript_passesWithoutAFire", () => {
+    const result = dispatchIn(join(sandbox.root, "missing.jsonl"));
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+  });
+
+  it("unreadableTranscript_failsOpen_withAK4ErrorFire", () => {
+    const directory = join(sandbox.root, "a-directory");
+    sandbox.write(join(directory, "x"), "");
+    const result = dispatchIn(directory);
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assertFired(sandbox, "K4", "error", "model-assign");
+  });
+
+  it("unwritableSessionState_failsOpen_withAK4ErrorFire", () => {
+    sandbox.write(join(sandbox.data, "state", "keel", "sessions"), "a file where the directory belongs");
+    const result = dispatchIn(ownerSession());
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4").map((fire) => fire.outcome), ["error"]);
   });
 });

@@ -5,15 +5,15 @@ import { tryReadText } from "../lib/hookkit/files.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 
-export const CUE_EVENT = "PreToolUse";
+export const CUE_EVENT = "UserPromptSubmit";
 const HOOK = "principles";
 const RULE = "K4";
-const DISPATCH_TOOLS: ReadonlySet<string> = new Set(["agent", "task", "workflow"]);
-const BRIEF_SKILL_LOADED = /Base directory for this skill: [^"\n]*\/skills\/(?:deepening-prompts|authoring-agents)(?![\w-])/u;
+const CUE_MAX_PROMPT_CHARS = 500;
+const SLASH_COMMAND = "/";
+export const BRIEF_SKILL_LOADED = /Base directory for this skill: [^"\n]*\/skills\/(?:deepening-prompts|authoring-agents)(?![\w-])/u;
 export const DELEGATION_CUE =
-  "[K4] keel: this call hands work to an agent before /deepening-prompts is loaded; if its brief carries the owner's loose words, " +
-  "load /deepening-prompts and write the next brief from it (/authoring-agents for a new agent or brief form); " +
-  "a fully specified or mechanical task goes through as written.";
+  "[K4] keel: if you hand this request to an agent, load /deepening-prompts before you write the brief " +
+  "(/authoring-agents for a new agent or brief form); a fully specified or mechanical task goes through as written.";
 
 export function cueDelegation(payload: Payload): number {
   const fires = new FireLog(HOOK, getField(payload, "session_id") as string | null);
@@ -28,7 +28,8 @@ export function cueDelegation(payload: Payload): number {
 }
 
 function needsCue(payload: Payload): boolean {
-  if (!DISPATCH_TOOLS.has(protocol.toolName(payload)) || protocol.isSubagent(payload)) return false;
+  const prompt = textField(payload, "prompt").trim();
+  if (prompt === "" || prompt.length > CUE_MAX_PROMPT_CHARS || prompt.startsWith(SLASH_COMMAND)) return false;
   return !briefSkillLoaded(textField(payload, "transcript_path"));
 }
 

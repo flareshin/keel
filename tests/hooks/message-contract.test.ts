@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import {
-  basePayload, bash, CONFIG_GUARD, ENV_PREFLIGHT, GIT_GUARD, HookSandbox, MODEL_ASSIGN, preToolUse, REPORT_GATE, SEEDED_RULE_IDS, SESSION_ID, SHIP_GATE, subagentStop,
+  ADVISOR_CUE, basePayload, bash, CONFIG_GUARD, ENV_PREFLIGHT, GIT_GUARD, HookSandbox, MODEL_ASSIGN, preToolUse, REPORT_GATE, SEEDED_RULE_IDS, SESSION_ID, SHIP_GATE, subagentStop,
 } from "./helpers.ts";
 import { HANDBACK_TAIL } from "../../hooks/report-gate/report-gate.ts";
 import { DROP_COMMENTS } from "../../hooks/git-guard/git-guard.ts";
@@ -70,6 +70,16 @@ function unadvisedStop(): Record<string, unknown> {
   return { ...basePayload("Stop", sandbox.home, transcript, false), stop_hook_active: false };
 }
 
+function unadvisedFirstEdit(): Record<string, unknown> {
+  const transcript = sandbox.mainTranscript();
+  const lines = [
+    { type: "attachment", attachment: { type: "advisor_tool", available: true } },
+    { type: "user", origin: { kind: "human" }, message: { role: "user", content: "fix it" } },
+  ];
+  sandbox.write(transcript, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+  return preToolUse("Edit", { file_path: "src/app.ts", old_string: "a", new_string: "b" }, sandbox.home, transcript);
+}
+
 function refusedReviewStop(): Record<string, unknown> {
   const transcript = sandbox.mainTranscript();
   const prompt = { type: "user", timestamp: "2026-12-01T10:00:00.000Z", origin: { kind: "human" }, message: { role: "user", content: "ship it" } };
@@ -94,6 +104,12 @@ describe("MessageContractTest", () => {
   it("shipGate_warn_followsTheContract", () => {
     const repo = gatedFeatureRepo();
     const result = sandbox.runHook(SHIP_GATE, { payload: bash("gh pr create --title t --body b", repo) });
+    assert.equal(result.code, 0, result.stderr);
+    assertWarnShape(result.json().hookSpecificOutput.additionalContext);
+  });
+
+  it("shipGate_advisorCue_followsTheWarnContract", () => {
+    const result = sandbox.runHook(ADVISOR_CUE, { payload: unadvisedFirstEdit() });
     assert.equal(result.code, 0, result.stderr);
     assertWarnShape(result.json().hookSpecificOutput.additionalContext);
   });

@@ -35,6 +35,16 @@
         ]
       },
       {
+        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/ship-gate/advisor-cue.ts",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "SubagentHandback",
         "hooks": [
           {
@@ -50,6 +60,16 @@
           {
             "type": "command",
             "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/model-assign/model-assign.ts",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/principles/principles.ts",
             "timeout": 10
           }
         ]
@@ -102,17 +122,6 @@
       }
     ],
     "SubagentStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node --import=${CLAUDE_PLUGIN_ROOT}/hooks/lib/hookkit/compile-cache.ts ${CLAUDE_PLUGIN_ROOT}/hooks/principles/principles.ts",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
       {
         "hooks": [
           {

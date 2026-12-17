@@ -8,7 +8,15 @@ import type { JsonObject } from "../../measure/lib/measurekit/json.ts"
 const KEEL_ROOT = path.resolve(import.meta.dirname, "..", "..")
 const LINK_PLACEHOLDER = "{{KEEL}}"
 const PLUGIN_ROOT_VARIABLE = "${CLAUDE_PLUGIN_ROOT}"
-const PRINCIPLES_EVENTS = ["SessionStart", "SubagentStart", "UserPromptSubmit"]
+const PRINCIPLES_EVENTS = ["SessionStart", "SubagentStart"]
+const PRINCIPLES_SCRIPT = `${PLUGIN_ROOT_VARIABLE}/hooks/principles/principles.ts`
+const DISPATCH_MATCHER = "Agent|Workflow"
+
+type HookGroup = { matcher?: string; hooks: Array<{ command: string }> }
+
+function runsPrinciples(group: HookGroup): boolean {
+  return group.hooks.every((hook) => hook.command.endsWith(PRINCIPLES_SCRIPT))
+}
 
 function readJson(relativePath: string): Record<string, unknown> {
   return JSON.parse(fs.readFileSync(path.join(KEEL_ROOT, relativePath), "utf8")) as Record<string, unknown>
@@ -19,10 +27,12 @@ function readText(relativePath: string): string {
 }
 
 describe("plugin manifest", () => {
-  it("pluginHooks_registerTheSameHooksAsTheLinkCoreFragment_besidesThePrinciplesEvents", () => {
+  it("pluginHooks_registerTheSameHooksAsTheLinkCoreFragment_besidesThePrinciplesHook", () => {
     const linkHooks = JSON.parse(readText("settings/core.json").replaceAll(LINK_PLACEHOLDER, PLUGIN_ROOT_VARIABLE))
-    const pluginHooks = readJson("hooks/hooks.json")["hooks"] as Record<string, unknown>
-    const sharedEvents = Object.fromEntries(Object.entries(pluginHooks).filter(([event]) => !PRINCIPLES_EVENTS.includes(event)))
+    const pluginHooks = readJson("hooks/hooks.json")["hooks"] as Record<string, HookGroup[]>
+    const sharedEvents = Object.fromEntries(Object.entries(pluginHooks)
+      .map(([event, groups]) => [event, groups.filter((group) => !runsPrinciples(group))] as const)
+      .filter(([, groups]) => groups.length > 0))
     assert.deepEqual(sharedEvents, linkHooks.hooks)
   })
 
@@ -49,6 +59,13 @@ describe("plugin manifest", () => {
       const commands = (pluginHooks[event] ?? []).flatMap((group) => group.hooks.map((hook) => hook.command))
       assert.deepEqual(commands.map((command) => command.endsWith(`${PLUGIN_ROOT_VARIABLE}/hooks/principles/principles.ts`)), [true], event)
     }
+  })
+
+  it("pluginHooks_runTheDelegationCueOnAgentAndWorkflowCalls_andNotOnPromptSubmit", () => {
+    const pluginHooks = readJson("hooks/hooks.json")["hooks"] as Record<string, HookGroup[]>
+    const principlesMatchers = (pluginHooks["PreToolUse"] ?? []).filter(runsPrinciples).map((group) => group.matcher)
+    assert.deepEqual(principlesMatchers, [DISPATCH_MATCHER])
+    assert.equal(pluginHooks["UserPromptSubmit"], undefined)
   })
 
   it("pluginHooks_injectThePrinciplesOnEverySessionSource", () => {

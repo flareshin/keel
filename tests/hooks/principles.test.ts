@@ -116,64 +116,79 @@ describe("DelegationCueTest", () => {
   const LOADED_LINE = (skill: string) =>
     JSON.stringify({ type: "user", message: { content: [{ type: "text", text: `Base directory for this skill: /home/u/keel/skills/${skill}\n\n# Skill` }] } }) + "\n";
 
-  function submit(prompt: string, transcript: string | null = null): HookResult {
+  function dispatch(tool: string, transcript: string | null = null, extra: Record<string, unknown> = {}): HookResult {
     const transcriptPath = join(sandbox.root, "session.jsonl");
     if (transcript !== null) sandbox.write(transcriptPath, transcript);
-    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, transcript === null ? "" : transcriptPath, false), prompt };
+    const payload = {
+      ...basePayload("PreToolUse", sandbox.root, transcript === null ? "" : transcriptPath, false),
+      tool_name: tool, tool_input: { prompt: "analyze the log", description: "log" }, tool_use_id: "toolu_dispatch", ...extra,
+    };
     return sandbox.runHook(PRINCIPLES, { payload });
   }
 
-  it("userPromptSubmit_cuesDeepeningPrompts_whenAShortPromptArrivesBeforeAnyBriefSkillLoaded", () => {
-    const result = submit("analyze the log", "");
-    assert.equal(result.code, 0);
-    assert.deepEqual(injected(result), { hookEventName: "UserPromptSubmit", additionalContext: DELEGATION_CUE });
-    assert.match(DELEGATION_CUE, /^\[K4\] .*\/deepening-prompts/);
-    assertFired(sandbox, "K4", "warn", "principles");
+  for (const tool of ["Agent", "Workflow"]) {
+    it(`preToolUse_${tool}_cuesDeepeningPrompts_beforeAnyBriefSkillLoaded`, () => {
+      const result = dispatch(tool, "");
+      assert.equal(result.code, 0);
+      assert.deepEqual(injected(result), { hookEventName: "PreToolUse", additionalContext: DELEGATION_CUE });
+      assert.match(DELEGATION_CUE, /^\[K4\] .*\/deepening-prompts/);
+      assertFired(sandbox, "K4", "warn", "principles");
+    });
+  }
+
+  it("preToolUse_cuesAsAWarningNeverADecision", () => {
+    const output = dispatch("Agent", "").json();
+    assert.deepEqual(Object.keys(output), ["hookSpecificOutput"]);
+    assert.deepEqual(Object.keys(output.hookSpecificOutput).sort(), ["additionalContext", "hookEventName"]);
   });
 
-  it("userPromptSubmit_cues_whenNoTranscriptPathIsGiven", () => {
-    assert.equal(injected(submit("investigate this"))["additionalContext"], DELEGATION_CUE);
+  it("preToolUse_cues_whenNoTranscriptPathIsGiven", () => {
+    assert.equal(injected(dispatch("Agent"))["additionalContext"], DELEGATION_CUE);
   });
 
-  it("userPromptSubmit_cues_atExactlyFiveHundredCharacters", () => {
-    assert.equal(injected(submit("x".repeat(500), ""))["additionalContext"], DELEGATION_CUE);
+  for (const skill of ["deepening-prompts", "authoring-agents"]) {
+    it(`preToolUse_staysSilent_onceTheTranscriptShows_${skill}_loaded`, () => {
+      const result = dispatch("Agent", LOADED_LINE("writing-readable-code") + LOADED_LINE(skill));
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+      assert.equal(sandbox.fires().length, 0);
+    });
+  }
+
+  it("preToolUse_stillCues_whenTheTranscriptOnlyMentionsTheSkillOrLoadsASimilarName", () => {
+    const earlierCue = JSON.stringify({ type: "attachment", content: DELEGATION_CUE }) + "\n";
+    const result = dispatch("Agent", earlierCue + LOADED_LINE("deepening-prompts-old"));
+    assert.equal(injected(result)["additionalContext"], DELEGATION_CUE);
   });
 
-  it("userPromptSubmit_staysSilent_overFiveHundredCharacters", () => {
-    const result = submit("x".repeat(501), "");
+  it("preToolUse_cues_whenTheTranscriptCannotBeRead", () => {
+    mkdirSync(join(sandbox.root, "a-directory"));
+    const result = dispatch("Agent", null, { transcript_path: join(sandbox.root, "a-directory") });
+    assert.equal(injected(result)["additionalContext"], DELEGATION_CUE);
+  });
+
+  it("preToolUse_staysSilent_whenASubagentDispatches", () => {
+    const result = dispatch("Agent", "", { agent_id: "a1b2c3d4e5f6", agent_type: "worker" });
     assert.deepEqual([result.code, result.stdout], [0, ""]);
     assert.equal(sandbox.fires().length, 0);
   });
 
-  for (const prompt of ["/lens-review", "  /ship1 now", "", "   "]) {
-    it(`userPromptSubmit_staysSilent_forPrompt_${JSON.stringify(prompt)}`, () => {
-      const result = submit(prompt, "");
+  for (const tool of ["Bash", "Edit", "Read"]) {
+    it(`preToolUse_staysSilent_forTheNonDispatchTool_${tool}`, () => {
+      const result = dispatch(tool, "");
       assert.deepEqual([result.code, result.stdout], [0, ""]);
     });
   }
 
-  for (const skill of ["deepening-prompts", "authoring-agents"]) {
-    it(`userPromptSubmit_staysSilent_onceTheTranscriptShows_${skill}_loaded`, () => {
-      const result = submit("analyze the log", LOADED_LINE("writing-readable-code") + LOADED_LINE(skill));
-      assert.deepEqual([result.code, result.stdout], [0, ""]);
-    });
-  }
-
-  it("userPromptSubmit_stillCues_whenTheTranscriptOnlyMentionsTheSkillOrLoadsASimilarName", () => {
-    const earlierCue = JSON.stringify({ type: "attachment", content: DELEGATION_CUE }) + "\n";
-    const result = submit("analyze the log", earlierCue + LOADED_LINE("deepening-prompts-old"));
-    assert.equal(injected(result)["additionalContext"], DELEGATION_CUE);
-  });
-
-  it("userPromptSubmit_cues_whenTheTranscriptCannotBeRead", () => {
-    mkdirSync(join(sandbox.root, "a-directory"));
-    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, join(sandbox.root, "a-directory"), false), prompt: "check it" };
-    assert.equal(injected(sandbox.runHook(PRINCIPLES, { payload }))["additionalContext"], DELEGATION_CUE);
-  });
-
-  it("userPromptSubmit_passesSilently_whenThePromptFieldIsNotText", () => {
-    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, "", false), prompt: ["x"] };
+  it("userPromptSubmit_noLongerCues_evenForAShortPromptBeforeAnyBriefSkillLoaded", () => {
+    const transcriptPath = sandbox.write(join(sandbox.root, "session.jsonl"), "");
+    const payload = { ...basePayload("UserPromptSubmit", sandbox.root, transcriptPath, false), prompt: "analyze the log" };
     const result = sandbox.runHook(PRINCIPLES, { payload });
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assert.equal(sandbox.fires().length, 0);
+  });
+
+  it("preToolUse_passesSilently_whenTheTranscriptPathIsNotText", () => {
+    const result = dispatch("Agent", null, { transcript_path: ["x"] });
     assert.deepEqual([result.code, result.stdout], [0, ""]);
     assertFired(sandbox, "K4", "error", "principles");
   });

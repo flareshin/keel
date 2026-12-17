@@ -22,6 +22,11 @@ interface TurnWork {
   advisorCalled: boolean;
 }
 
+export interface AdvisorTurn {
+  advisorAvailable: boolean;
+  work: TurnWork | null;
+}
+
 export function advisorReminder(payload: Payload, session: string): string | null {
   const transcript = getField(payload, "transcript_path");
   if (typeof transcript !== "string") return null;
@@ -41,17 +46,25 @@ export function advisorReminder(payload: Payload, session: string): string | nul
 }
 
 function unadvisedTurn(transcript: string): TurnWork | null {
-  let advisorAvailable = false;
-  let turn: TurnWork | null = null;
+  const { advisorAvailable, work } = scanAdvisorTurn(transcript);
+  if (!advisorAvailable || work === null || work.advisorCalled) return null;
+  return mayHaveChangedFiles(work) ? work : null;
+}
+
+export function scanAdvisorTurn(transcript: string, pendingCallId: string | null = null): AdvisorTurn {
+  const turn: AdvisorTurn = { advisorAvailable: false, work: null };
   for (const entry of iterEntries(transcript)) {
     if (getField(entry, "isSidechain") === true) continue;
     const availability = advisorAvailability(entry);
-    if (availability !== null) advisorAvailable = availability;
-    if (isOwnerPrompt(entry)) turn = { toolCalls: 0, fileEdits: 0, bashWrites: 0, advisorCalled: false };
-    else if (turn !== null && getField(entry, "type") === "assistant") countWork(turn, entry);
+    if (availability !== null) turn.advisorAvailable = availability;
+    if (isOwnerPrompt(entry)) {
+      turn.work = { toolCalls: 0, fileEdits: 0, bashWrites: 0, advisorCalled: false };
+    } else if (turn.work !== null && getField(entry, "type") === "assistant") {
+      const reachedPendingCall = countWorkBefore(turn.work, entry, pendingCallId);
+      if (reachedPendingCall) break;
+    }
   }
-  if (!advisorAvailable || turn === null || turn.advisorCalled) return null;
-  return mayHaveChangedFiles(turn) ? turn : null;
+  return turn;
 }
 
 function mayHaveChangedFiles(turn: TurnWork): boolean {
@@ -64,11 +77,12 @@ function advisorAvailability(entry: Entry): boolean | null {
   return getField(attachment, "available") === true;
 }
 
-function countWork(turn: TurnWork, entry: Entry): void {
+function countWorkBefore(turn: TurnWork, entry: Entry, pendingCallId: string | null): boolean {
   const content = contentOf(entry);
-  if (!Array.isArray(content)) return;
+  if (!Array.isArray(content)) return false;
   for (const block of content) {
     if (!isRecord(block)) continue;
+    if (pendingCallId !== null && getField(block, "id") === pendingCallId) return true;
     const name = getField(block, "name");
     if (typeof name !== "string") continue;
     const kind = getField(block, "type");
@@ -80,13 +94,14 @@ function countWork(turn: TurnWork, entry: Entry): void {
     if (editsFile(name.toLowerCase(), toolArgs)) turn.fileEdits += 1;
     if (writesThroughBash(name.toLowerCase(), toolArgs)) turn.bashWrites += 1;
   }
+  return false;
 }
 
-function editsFile(tool: string, toolArgs: Record<string, unknown>): boolean {
+export function editsFile(tool: string, toolArgs: Record<string, unknown>): boolean {
   return protocol.FILE_EDIT_TOOLS.has(tool) && !isScratchPath(editTarget(toolArgs).path);
 }
 
-function writesThroughBash(tool: string, toolArgs: Record<string, unknown>): boolean {
+export function writesThroughBash(tool: string, toolArgs: Record<string, unknown>): boolean {
   const command = getField(toolArgs, "command");
   return tool === "bash" && typeof command === "string" && commandWritesFiles(command, SCRATCH_PREFIXES);
 }

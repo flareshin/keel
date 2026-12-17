@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { isDirectory, isFile, resolveSymlinksKeepingMissingTail } from "../../hooks/lib/hookkit/files.ts";
+import { isDirectory, isFile, linesFromEnd, resolveSymlinksKeepingMissingTail } from "../../hooks/lib/hookkit/files.ts";
 import { Sandbox } from "./helpers.ts";
 
 describe("hookkit files", () => {
@@ -47,5 +47,22 @@ describe("hookkit files", () => {
     const resolvedRoot = resolveSymlinksKeepingMissingTail(sandbox.root);
     assert.equal(resolveSymlinksKeepingMissingTail(join(sandbox.root, "a", "x")), join(resolvedRoot, "a", "x"));
   });
-});
 
+  it("linesFromEnd yields every line newest first across chunk boundaries, multibyte characters and long lines", () => {
+    const path = join(sandbox.root, "lines.jsonl");
+    const lines = ["first", "", "café üñ😀", "x".repeat(17), "last"];
+    for (const chunkBytes of [1, 2, 3, 7, 1 << 20]) {
+      writeFileSync(path, lines.join("\n") + "\n");
+      assert.deepEqual([...linesFromEnd(path, chunkBytes)], ["", ...[...lines].reverse()], `chunk ${chunkBytes}`);
+      writeFileSync(path, lines.join("\n"));
+      assert.deepEqual([...linesFromEnd(path, chunkBytes)], [...lines].reverse(), `chunk ${chunkBytes}, no final newline`);
+    }
+  });
+
+  it("linesFromEnd yields one empty line for an empty file and throws ENOENT for a missing one", () => {
+    const path = join(sandbox.root, "empty");
+    writeFileSync(path, "");
+    assert.deepEqual([...linesFromEnd(path)], [""]);
+    assert.throws(() => [...linesFromEnd(join(sandbox.root, "absent"))], { code: "ENOENT" });
+  });
+});

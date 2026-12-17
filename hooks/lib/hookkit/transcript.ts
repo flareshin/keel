@@ -30,15 +30,20 @@ export function textOf(content: unknown): string | null {
 
 export function* iterEntries(path: string): Generator<Entry> {
   for (const line of splitLines(readFileSync(path, "utf8"))) {
-    let entry: unknown;
-    try {
-      entry = parseTranscriptLine(trimSpace(line));
-    } catch (error) {
-      if (error instanceof JsonSyntaxError) continue;
-      throw error;
-    }
-    if (isRecord(entry)) yield entry;
+    const entry = parseEntry(line);
+    if (entry !== null) yield entry;
   }
+}
+
+export function parseEntry(line: string): Entry | null {
+  let entry: unknown;
+  try {
+    entry = parseTranscriptLine(trimSpace(line));
+  } catch (error) {
+    if (error instanceof JsonSyntaxError) return null;
+    throw error;
+  }
+  return isRecord(entry) ? entry : null;
 }
 
 function messageOf(entry: Entry): Entry {

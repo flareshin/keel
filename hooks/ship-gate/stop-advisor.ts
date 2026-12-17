@@ -4,7 +4,8 @@ import { FireLog } from "../lib/hookkit/fires.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { writeStderr } from "../lib/hookkit/stdio.ts";
-import { contentOf, isOwnerPrompt, iterEntries } from "../lib/hookkit/transcript.ts";
+import { linesFromEnd } from "../lib/hookkit/files.ts";
+import { contentOf, isOwnerPrompt, iterEntries, parseEntry } from "../lib/hookkit/transcript.ts";
 import type { Entry } from "../lib/hookkit/transcript.ts";
 import { commandWritesFiles, isScratchPath, SCRATCH_PREFIXES } from "../lib/hookkit/writes.ts";
 
@@ -12,6 +13,7 @@ const HOOK = "ship-gate";
 const RULE = "K1";
 const ADVISOR_TOOL = "advisor";
 const ADVISOR_ATTACHMENT = "advisor_tool";
+const ADVISOR_ATTACHMENT_TEXT = `"${ADVISOR_ATTACHMENT}"`;
 const SUBSTANTIVE_TOOL_CALLS = 6;
 export const CALL_ADVISOR = "Call advisor() now, weigh its advice, then finish the turn.";
 
@@ -46,14 +48,14 @@ export function advisorReminder(payload: Payload, session: string): string | nul
 }
 
 function unadvisedTurn(transcript: string): TurnWork | null {
-  const { advisorAvailable, work } = scanAdvisorTurn(transcript);
+  const { advisorAvailable, work } = scanAdvisorTurn(iterEntries(transcript));
   if (!advisorAvailable || work === null || work.advisorCalled) return null;
   return mayHaveChangedFiles(work) ? work : null;
 }
 
-export function scanAdvisorTurn(transcript: string, pendingCallId: string | null = null): AdvisorTurn {
+export function scanAdvisorTurn(entries: Iterable<Entry>, pendingCallId: string | null = null): AdvisorTurn {
   const turn: AdvisorTurn = { advisorAvailable: false, work: null };
-  for (const entry of iterEntries(transcript)) {
+  for (const entry of entries) {
     if (getField(entry, "isSidechain") === true) continue;
     const availability = advisorAvailability(entry);
     if (availability !== null) turn.advisorAvailable = availability;
@@ -65,6 +67,24 @@ export function scanAdvisorTurn(transcript: string, pendingCallId: string | null
     }
   }
   return turn;
+}
+
+export function latestTurnEntries(transcript: string): Entry[] {
+  const newestFirst: Entry[] = [];
+  let promptFound = false;
+  let availabilityFound = false;
+  for (const line of linesFromEnd(transcript)) {
+    if (promptFound && availabilityFound) break;
+    if (promptFound && !line.includes(ADVISOR_ATTACHMENT_TEXT)) continue;
+    const entry = parseEntry(line);
+    if (entry === null || getField(entry, "isSidechain") === true) continue;
+    const isAvailability = advisorAvailability(entry) !== null;
+    if (promptFound && !isAvailability) continue;
+    newestFirst.push(entry);
+    promptFound ||= isOwnerPrompt(entry);
+    availabilityFound ||= isAvailability;
+  }
+  return newestFirst.reverse();
 }
 
 function mayHaveChangedFiles(turn: TurnWork): boolean {

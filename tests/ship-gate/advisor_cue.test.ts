@@ -19,9 +19,13 @@ type Call = { name: string; input?: Line; id?: string; sidechain?: boolean };
 const advisorAvailable = (available = true): Line => ({
   type: 'attachment', attachment: { type: 'advisor_tool', available, model: 'claude-fable-5-2', toolChange: 'add' },
 });
-const ownerPrompt = (text = 'fix it'): Line => ({
-  type: 'user', origin: { kind: 'human' }, timestamp: '2026-12-17T10:00:00.000Z', message: { role: 'user', content: text },
+const ownerPrompt = (text = 'fix it', timestamp = '2026-12-17T10:00:00.000Z'): Line => ({
+  type: 'user', origin: { kind: 'human' }, timestamp, message: { role: 'user', content: text },
 });
+const codeModeScript = (id: string): Line => assistant([{ name: 'REPL', input: { code: 'await edit(...)' }, id }]);
+const unrelated = (count: number): Line[] => Array.from({ length: count }, (_unused, index) => ({
+  type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `toolu_r${index}`, content: 'x'.repeat(5000) }] },
+}));
 const assistant = (calls: Call[]): Line => ({
   type: 'assistant', isSidechain: calls.some((call) => call.sidechain === true),
   message: {
@@ -50,15 +54,15 @@ function runCue(sandbox: Sandbox, payload: Line): Run {
   return new Run(completed.status ?? -1, completed.stdout, completed.stderr);
 }
 
-function assertCued(sandbox: Sandbox, run: Run): void {
+function assertCued(sandbox: Sandbox, run: Run, firesSoFar = 1): void {
   assert.equal(run.rc, 0, run.stderr);
   assert.deepEqual(run.json, { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: ADVISOR_CUE } });
-  assert.equal(sandbox.fires(RULE, 'warn').length, 1, JSON.stringify(sandbox.fires()));
+  assert.equal(sandbox.fires(RULE, 'warn').length, firesSoFar, JSON.stringify(sandbox.fires()));
 }
 
-function assertSilent(sandbox: Sandbox, run: Run): void {
+function assertSilent(sandbox: Sandbox, run: Run, firesSoFar = 0): void {
   assert.deepEqual([run.rc, run.stdout, run.stderr], [0, '', '']);
-  assert.deepEqual(sandbox.fires(), []);
+  assert.equal(sandbox.fires().length, firesSoFar, JSON.stringify(sandbox.fires()));
 }
 
 function sandboxFor(t: TestContext): Sandbox {
@@ -98,6 +102,24 @@ describe('AdvisorCueTest', () => {
     const sandbox = sandboxFor(t);
     const lines = [...UNADVISED_TURN, assistant([edit('src/a.ts', 'toolu_a')]), ownerPrompt('and now the docs')];
     assertCued(sandbox, preToolUse(sandbox, lines, edit('docs/a.md')));
+  });
+
+  test('preToolUse_cuesOnce_whenTheTurnsWritesRunInsideOneCodeModeScript_thatTheTranscriptDoesNotShowYet', (t) => {
+    const sandbox = sandboxFor(t);
+    const lines = [...UNADVISED_TURN, codeModeScript('toolu_repl')];
+    assertCued(sandbox, preToolUse(sandbox, lines, edit('src/a.ts', 'toolu_nested_1')));
+    assertSilent(sandbox, preToolUse(sandbox, lines, { name: 'Write', input: { file_path: 'src/b.ts' }, id: 'toolu_nested_2' }), 1);
+    const nextPrompt = ownerPrompt('next', new Date(Date.now() + 2000).toISOString());
+    assertCued(sandbox, preToolUse(sandbox, [...lines, nextPrompt, codeModeScript('toolu_repl_2')], edit('src/c.ts', 'toolu_nested_3')), 2);
+  });
+
+  test('preToolUse_findsTheAdvisorAttachment_farBeforeTheOwnersPrompt_orInsideTheTurn', (t) => {
+    const sandbox = sandboxFor(t);
+    assertCued(sandbox, preToolUse(sandbox, [advisorAvailable(), ...unrelated(400), ownerPrompt()], edit()));
+    const later = sandboxFor(t);
+    assertCued(later, preToolUse(later, [ownerPrompt(), advisorAvailable()], edit()));
+    const withdrawn = sandboxFor(t);
+    assertSilent(withdrawn, preToolUse(withdrawn, [advisorAvailable(), ...unrelated(400), advisorAvailable(false), ownerPrompt()], edit()));
   });
 
   test('preToolUse_cuesOnABashCommandThatWritesAFile', (t) => {

@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { approvedFastForward } from '../../lib/evidence/activation.ts';
-import { AUTO_MERGE_REGISTRY, LOGIC_WITH_TEST, Sandbox, readJson } from './helpers.ts';
+import { AUTO_MERGE_REGISTRY, LOGIC_WITH_TEST, Sandbox } from './helpers.ts';
+import { readJson } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
 const ROOT = 'rv-root-0001';

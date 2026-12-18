@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { approvedFastForward } from '../../lib/evidence/activation.ts';
-import { AUTO_MERGE_REGISTRY, LOGIC_WITH_TEST, Sandbox } from './helpers.ts';
+import { AUTO_MERGE_REGISTRY, LOGIC_WITH_TEST, Sandbox, readJson } from './helpers.ts';
 import type { Repo } from './helpers.ts';
 
 const ROOT = 'rv-root-0001';
@@ -102,6 +102,14 @@ describe('FlaggedHandBackTest', () => {
     });
   }
 
+  test('push_isAllowed_whenTheWarningStandsInAJournalRowThatIsNotAResult', (t) => {
+    const change = reviewed(t);
+    const journal = writeJournal(change.sandbox, [{ agentId: REPORTER, result: reportOf(ROOT) }]);
+    writeFileSync(journal, JSON.stringify({ type: 'progress', agentId: REPORTER, result: BLOCKED }) + '\n', { flag: 'a' });
+    const run = landOnMain(change);
+    assert.equal(run.rc, 0, run.stderr);
+  });
+
   test('push_isDenied_whenALaterCleanDeltaBuildsOnAFlaggedReview', (t) => {
     const change = reviewed(t);
     writeJournal(change.sandbox, [{ agentId: REPORTER, result: `${BLOCKED}\n\n${reportOf(ROOT)}` }]);
@@ -120,6 +128,16 @@ describe('FlaggedHandBackTest', () => {
     const run = change.sandbox.keel(['evidence', 'check', '--repo', change.repo.path]);
     assert.equal(run.json.ok, false, run.stdout);
     assert.match(run.json.reasons[0].text, /SECURITY WARNING/);
+  });
+
+  test('liveFastForward_isRefusedAtItsTarget_whenThePassIsAForkReviewAndTheOtherReviewNeedsFixes', (t) => {
+    const change = reviewed(t);
+    change.sandbox.patchProcessEnv(t);
+    const path = change.sandbox.evidenceFiles('review').at(-1)!;
+    const passed = readJson(path);
+    writeFileSync(path, JSON.stringify({ ...passed, source: { ...passed.source, agent_type: 'fork' } }));
+    change.sandbox.review(change.repo, { runId: 'rv-other-0001', agentId: 'ag2', verdict: 'NEEDS_FIXES' });
+    assert.equal(approvedFastForward(change.repo.path, change.head), false);
   });
 
   test('liveFastForward_isRefused_untilTheOwnerApprovesTheFlaggedReview', (t) => {

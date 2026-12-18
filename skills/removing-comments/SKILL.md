@@ -9,7 +9,11 @@ An author defends its own comments, so a context that did not write them decides
 
 ## How it works
 
-1. **Spawn the reviewer.** Dispatch a `keel:comment-reviewer` agent (`comment-reviewer` under the link install; in Codex, a new reviewer context given `agents/comment-reviewer.md` under KEEL_HOME as its brief) with the repository's absolute path and the review base, or, for a request that names files, those files' absolute paths, and with `model: "opus"` and `effort: "high"` named, since it is a reviewer and its brief carries no marker the model hook raises. Do not restate its rules or pre-judge any comment in the brief.
+1. **Scan, and spawn the reviewer only on `REVIEW`.** For a review base, run `keel comments scan --repo <absolute repo path> --base <review base>` first; it reads the reviewer's scope and changes nothing.
+   - `CLEAN` (exit 0): the scope holds no comment a reviewer could remove. The pass ends here: dispatch no reviewer, and carry the `files=… · tree …` line (and the `no code file in scope` line, when it prints one) into step 6. It holds for that tree only: scan again when a file changes before the review.
+   - `REVIEW` (exit 1), any other exit, a `keel` without this command, or a request that names files: dispatch the reviewer. The printed lines only say why a reviewer is needed; keep them out of its brief.
+
+   Dispatch a `keel:comment-reviewer` agent (`comment-reviewer` under the link install; in Codex, a new reviewer context given `agents/comment-reviewer.md` under KEEL_HOME as its brief) with the repository's absolute path and the review base, or, for a request that names files, those files' absolute paths, and with `model: "opus"` and `effort: "high"` named, since it is a reviewer and its brief carries no marker the model hook raises. Do not restate its rules or pre-judge any comment in the brief.
 
 2. **Check the list, not the verdicts.** Reject a line only when it cites a file outside the scope, a file:line that holds no comment, a `KEEP` whose tool or notice does not exist, or a `MUST KILL` / `ENCODE` that names a symbol or check that is not there. Rerun the reviewer once with the rejected lines named; a second bad list is reported open in the reading guide. Disagreeing with a `DELETE` is not a ground: the comment goes.
 
@@ -19,7 +23,7 @@ An author defends its own comments, so a context that did not write them decides
 
 5. **Offer each `ENCODE`.** Ask the owner through `AskUserQuestion` whether to add the named type, test or lint rule. On yes, add it with its red-then-green test. On no, the comment stays deleted and the constraint goes open in the reading guide's Decisions with the source that backs it.
 
-6. **Report into the reading guide.** Paste the reviewer's summary line and list the reshapes done, the encodings added or declined, and anything open, under Decisions. The review reads it there; a candidate without that line has not had the pass. A standalone cleanup request has no reading guide: put the same lines in the reply.
+6. **Report into the reading guide.** Paste the reviewer's summary line, or the scan's when it printed `CLEAN`, and list the reshapes done, the encodings added or declined, and anything open, under Decisions. The review reads it there; a candidate without that line has not had the pass. A standalone cleanup request has no reading guide: put the same lines in the reply.
 
 ## Rules
 - [K5.14] Every comment in a file in scope (the diff's files, or the files a request names) goes unless it is a legal notice or a tool-consumed directive; the reviewer's `DELETE` stands unless the line it cites is wrong.

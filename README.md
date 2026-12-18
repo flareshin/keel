@@ -89,7 +89,7 @@ Then, in a Claude Code session in that repo: work in a worktree, run `keel test 
 | `lens-review`, `adversarial-audit` | The review engine: independent lenses, finding verification, a verdict with evidence |
 | `refining-requests` | Turns an ambiguous request into a brief, asking only what changes the work |
 | `writing-readable-code` | Rules for code a person can follow, with a script for rule signals |
-| `removing-comments` | A comment pass by a context that did not write the comments |
+| `removing-comments` | A comment pass: a mechanical scan, and a context that did not write the comments when the scan finds one or cannot decide |
 | `improving-structure` | One structural improvement or a specified refactoring, with behavior pinned before and after |
 | `descending-findings` | Moves a recurring review finding to a stronger layer, such as a lint rule |
 | `authoring-agents`, `improving-agents`, `deepening-prompts` | Writing and improving agent definitions and prompts |
@@ -101,6 +101,7 @@ Then, in a Claude Code session in that repo: work in a worktree, run `keel test 
 |---|---|
 | `keel test -- <cmd…>` | Run tests and write tests evidence |
 | `keel snapshot <repo>` | Write the working tree to a tree object for reviewers to read |
+| `keel comments scan --repo --base` | Read-only: do the changed files hold any comment to judge; `CLEAN` (exit 0) needs no comment-reviewer, `REVIEW` (exit 1) lists why one is needed |
 | `keel approve <root_run_id> [--read]` | Owner-only approval of a review chain (`--read` only acknowledges) |
 | `keel approve --promote <owner/repo> <sha>` | Owner-only approval of one develop→production merge of that sha; develop chains need only their PASS |
 | `keel evidence show [--repo] [--root]` | Read-only view of chains, tests and smoke evidence |

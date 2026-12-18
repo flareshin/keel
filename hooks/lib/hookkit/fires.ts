@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { dataDir } from "./env.ts";
 import { isSystemError } from "./files.ts";
 import { joinPath } from "./paths.ts";
-import { textOrEmpty } from "./fields.ts";
+import { isRecord, textOrEmpty } from "./fields.ts";
 import { truncate } from "./text.ts";
 import { firesLogName } from "../../../measure/lib/measurekit/fireslog.ts";
 import { stringifySorted } from "../../../measure/lib/measurekit/json.ts";
@@ -31,7 +31,7 @@ export class FireLog {
       if (value === null || value === undefined) continue;
       record[key] = key === "detail" ? truncate(textOrEmpty(value, "detail"), DETAIL_LIMIT) : value;
     }
-    const path = joinPath(dataDir(), "logs", firesLogName(this.session, dataDir()));
+    const path = firesLogPath(this.session);
     try {
       mkdirSync(dirname(path), { recursive: true });
       appendFileSync(path, stringifySorted(record) + "\n", "utf8");
@@ -44,4 +44,19 @@ export class FireLog {
 
 function describeError(error: unknown): string {
   return `${(error as Error).name}(${(error as Error).message})`;
+}
+
+export function firesLogPath(session: string): string {
+  return joinPath(dataDir(), "logs", firesLogName(session, dataDir()));
+}
+
+export function parseFireLine(line: string): Record<string, unknown> | null {
+  if (line.trim() === "") return null;
+  try {
+    const value: unknown = JSON.parse(line);
+    return isRecord(value) ? value : null;
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
 }

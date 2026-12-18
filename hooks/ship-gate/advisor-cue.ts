@@ -1,11 +1,8 @@
-import { firesLogName } from "../../measure/lib/measurekit/fireslog.ts";
-import { dataDir } from "../lib/hookkit/env.ts";
 import { describeError, RecursionError, ValueError } from "../lib/hookkit/errors.ts";
-import { getField, isNonEmptyString, isRecord } from "../lib/hookkit/fields.ts";
+import { getField, isNonEmptyString } from "../lib/hookkit/fields.ts";
 import { isSystemError, linesFromEnd } from "../lib/hookkit/files.ts";
-import { FireLog } from "../lib/hookkit/fires.ts";
+import { FireLog, firesLogPath, parseFireLine } from "../lib/hookkit/fires.ts";
 import { parsePayload } from "../lib/hookkit/json.ts";
-import { joinPath } from "../lib/hookkit/paths.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { readStdin } from "../lib/hookkit/stdio.ts";
@@ -71,25 +68,14 @@ function cuedSincePrompt(session: string, prompt: Entry | undefined): boolean {
 }
 
 function* firesNewestFirst(session: string): Generator<Record<string, unknown>> {
-  const path = joinPath(dataDir(), "logs", firesLogName(session, dataDir()));
   try {
-    for (const line of linesFromEnd(path)) {
-      const fire = parsedFire(line);
+    for (const line of linesFromEnd(firesLogPath(session))) {
+      const fire = parseFireLine(line);
       if (fire !== null) yield fire;
     }
   } catch (error) {
     if (isSystemError(error) && error.code === "ENOENT") return;
     throw error;
-  }
-}
-
-function parsedFire(line: string): Record<string, unknown> | null {
-  if (line.trim() === "") return null;
-  try {
-    const value: unknown = JSON.parse(line);
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
   }
 }
 

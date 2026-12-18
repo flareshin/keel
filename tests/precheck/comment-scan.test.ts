@@ -21,6 +21,10 @@ const COMMENTS_AND_DOUBTS: Record<string, Sample[]> = {
     ["a.ts", "run();\n'this waits for the lock';"], ["a.ts", "function f() { 'note'; return 1 }"], ["a.ts", "`\nnote\n`;"], ["a.ts", "('note');"], ["a.ts", "void 'note'"], ["a.ts", "if (a) 'note'"], ["a.ts", "'a' + 'b'"],
     ["a.tsx", "run()\n'note'\nrun()"], ["a.js", "'note';"], ["a.mjs", "class A { static { 'note' } }"], ["a.ts", "'use the cache here'"],
   ],
+  "directives and shebang lines in a language whose tools do not read them": [
+    ["a.sql", "#! note\nselect 1"], ["a.sql", "#!/bin/x note\nselect 1"], ["A.java", "/* #__PURE__ */ int x;"], ["A.java", "/// <reference types=\"node\" />"], ["a.css", "/* @__PURE__ */ a {}"], ["a.css", "/* @jest-environment node */"],
+    ["a.ts", "#! this waits for the lock\nrun()"],
+  ],
   "script comments": [
     ["a.ts", "// note"], ["a.ts", "/** Doc. */"], ["a.ts", "run() /* note */"], ["a.ts", "#!/usr/bin/env node\nrun() // note"],
     ["a.ts", "/* SPDX-License-Identifier: MIT */ run() // note"], ["a.ts", "<!-- old"], ["a.js", "--> old"],
@@ -79,7 +83,7 @@ const BINARY_EXTENSIONS = [
 
 const KEPT: Sample[] = [
   ["a.ts", "#!/usr/bin/env node\nrun()"], ["a.mjs", "#!/usr/bin/env node\nrun()"], ["a.ts", "const a = /* #__PURE__ */ run()"], ["a.ts", "/// <reference types=\"node\" />"],
-  ["a.test.ts", "// @vitest-environment jsdom"], ["a.test.ts", "/** @jest-environment node */"], ["a.ts", "// SPDX-License-Identifier: Apache-2.0"], ["a.ts", "// SPDX-License-Identifier: MIT OR Apache-2.0"],
+  ["a.test.ts", "// @vitest-environment jsdom"], ["a.test.ts", "/** @jest-environment node */"], ["a.ts", "// SPDX-License-Identifier: Apache-2.0"], ["a.ts", "// SPDX-License-Identifier: MIT OR Apache-2.0"], ["A.java", "/* SPDX-License-Identifier: MIT */"], ["a.sql", "-- SPDX-License-Identifier: MIT\nselect 1"],
 ]
 
 describe("scanFile", () => {

@@ -13,12 +13,12 @@ const JAVA_ESCAPED_SYNTAX = /\\u+00(?:2[27aAfF]|0[aAdD]|5[cC])/u;
 
 const QUOTES = '"\'`';
 type LiteralSyntax = { pattern: RegExp; leavesTheLiteral: RegExp; quotesThatSpanLines?: string };
-type Language = { markers: RegExp; literals?: LiteralSyntax; escapedSyntax?: RegExp; hasStringStatements?: boolean };
+type Language = { markers: RegExp; literals?: LiteralSyntax; escapedSyntax?: RegExp; isScript?: boolean };
 const ESCAPABLE_LITERAL = /(["'`])(?:\\.|(?!\1)[^\\])*\1/gu;
 const UNESCAPED_LITERAL = /(["'`])(?:(?!\1)[^\\])*\1/gu;
 const UNSPACED_LITERAL = /(["'])(?:(?!\1)[^\s\\])*\1/gu;
-const SCRIPT: Language = { markers: SCRIPT_MARKER, hasStringStatements: true, literals: { pattern: ESCAPABLE_LITERAL, leavesTheLiteral: /`|\$\{/u, quotesThatSpanLines: '`' } };
-const JSX_SCRIPT: Language = { markers: SCRIPT_MARKER, hasStringStatements: true, literals: { pattern: UNESCAPED_LITERAL, leavesTheLiteral: /[`<>{]/u, quotesThatSpanLines: QUOTES } };
+const SCRIPT: Language = { markers: SCRIPT_MARKER, isScript: true, literals: { pattern: ESCAPABLE_LITERAL, leavesTheLiteral: /`|\$\{/u, quotesThatSpanLines: '`' } };
+const JSX_SCRIPT: Language = { markers: SCRIPT_MARKER, isScript: true, literals: { pattern: UNESCAPED_LITERAL, leavesTheLiteral: /[`<>{]/u, quotesThatSpanLines: QUOTES } };
 const STYLE: Language = { markers: SLASH_MARKER, literals: { pattern: UNSPACED_LITERAL, leavesTheLiteral: /\{/u } };
 const DECIDABLE_LANGUAGES: Readonly<Record<string, Language>> = {
   '.ts': SCRIPT, '.mts': SCRIPT, '.cts': SCRIPT, '.mjs': SCRIPT, '.cjs': SCRIPT, '.tsx': JSX_SCRIPT, '.jsx': JSX_SCRIPT, '.js': JSX_SCRIPT,
@@ -40,12 +40,12 @@ const COMMENT_KEY = /^(?:\/\/|\/\*|#|[$_]*comment|[$_]+(?:note|doc|readme|todo))
 const DIRECTIVE_PROLOGUE = /^(["'])use (?:strict|client|server|cache|asm|memo|no memo)\1;?$/u;
 const STARTS_WITH_A_STRING = /^(?:[\s([!+~-]|void\b|typeof\b)*["'`]/u;
 
-const SHEBANG = /^#![^\n]*/u;
-const KEPT_COMMENT = new RegExp('^(?:' + [
+const SHEBANG = /^#!\s*\/[^\n]*/u;
+const LEGAL_NOTICE = /^(?:\/\/|--|\/\*)\s*SPDX-License-Identifier: [\w.+-]+(?: (?:AND|OR|WITH) [\w.+-]+)*(?:\s*\*\/)?$/u;
+const SCRIPT_DIRECTIVE = new RegExp('^(?:' + [
   String.raw`/\*\s*[#@]__PURE__\s*\*/`,
   String.raw`/// <reference (?:path|types|lib)="[^"]+"\s*/>`,
   String.raw`(?://|/\*\*?)\s*@(?:vitest|jest)-environment [\w./@-]+(?:\s*\*/)?`,
-  String.raw`(?://|--|/\*)\s*SPDX-License-Identifier: [\w.+-]+(?: (?:AND|OR|WITH) [\w.+-]+)*(?:\s*\*/)?`,
 ].join('|') + ')$', 'u');
 
 const URL_SCHEME_BEFORE = /(?<quote>["'`]?)\b(?:https?|wss?|file|s?ftp|ssh|git|s3|redis|mysql|postgres(?:ql)?):$/u;
@@ -124,7 +124,7 @@ function jsonCommentLines(text: string): number[] {
     if (unparsed.length > 0) return unparsed;
   }
   const keys = [...text.matchAll(JSON_STRING)].filter((string) => string[1] !== undefined);
-  return keys.filter(([key]) => COMMENT_KEY.test(JSON.parse(key) as string)).map((key) => text.slice(0, key.index).split('\n').length);
+  return keys.filter(([key]) => COMMENT_KEY.test(String(JSON.parse(key)))).map((key) => text.slice(0, key.index).split('\n').length);
 }
 
 function isStrictJson(text: string): boolean {
@@ -137,19 +137,21 @@ function isStrictJson(text: string): boolean {
 }
 
 function scanCode(path: string, text: string, language: Language): FileScan {
-  const code = text.replace(SHEBANG, '');
+  const shebang = (language.isScript && SHEBANG.exec(text)?.[0]) || '';
+  const code = text.slice(shebang.length);
   const lines = splitlines(code);
   const findings = new Map<number, string>();
-  let kept = code === text ? 0 : 1;
+  let kept = shebang === '' ? 0 : 1;
+  if (code.startsWith('#!')) findings.set(1, 'comment');
   for (const comment of commentLines(path, code) ?? []) {
-    if (KEPT_COMMENT.test(comment.text)) {
+    if (LEGAL_NOTICE.test(comment.text) || (language.isScript && SCRIPT_DIRECTIVE.test(comment.text))) {
       kept += 1;
       lines[comment.line - 1] = lines[comment.line - 1]!.replace(comment.text, '');
     } else {
       findings.set(comment.line, 'comment');
     }
   }
-  if (language.hasStringStatements) for (const line of stringStatementLines(path, code)) findings.set(line, 'undecided: a string statement may be prose');
+  if (language.isScript) for (const line of stringStatementLines(path, code)) findings.set(line, 'undecided: a string statement may be prose');
   const openQuotes = quotesLeftOpen(lines, language.literals);
   for (const [index, line] of lines.entries()) {
     if (findings.has(index + 1)) continue;

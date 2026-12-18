@@ -68,7 +68,7 @@ const LOAD_LENSES_COMMAND = `jq -c '{lenses, guardrails}' ${DEFAULT_LENSES_FILE}
 const NO_RISK_CLASS = 'none'
 const REPORT_START = '<<<KEEL-REPORT'
 const REPORT_END = 'KEEL-REPORT>>>'
-const AUTO_MODE_WARNING = /^SECURITY WARNING: auto mode blocked [^\n]*/
+const SECURITY_WARNING = /^SECURITY WARNING: [^\n]*/
 const HARNESS_NOTICE = /^\[harness: [^\n]*\]\n\s*\n/
 const RULE_CHECKS_SUMMARY = /summary repos=\d+ scanned_lines=\d+ signals=\d+ unscanned=[^\n]*? blocked=(\S+)/g
 const TRAILING_QUOTE_OR_PUNCTUATION = /[`'".,;:)\]]+$/
@@ -890,7 +890,7 @@ async function handBackWithOneRetry(report, evidenceLines) {
   const first = withoutHarnessNotice(await handBackReport(report, ''))
   const firstProblem = findHandBackProblem(first, report, evidenceLines)
   if (!firstProblem) return { message: first }
-  if (findAutoModeWarning(first)) return { message: first, problem: firstProblem }
+  if (findSecurityWarning(first)) return { message: first, problem: firstProblem }
   log(`reporter agent: ${firstProblem}; asking once more`)
   const second = withoutHarnessNotice(await handBackReport(report, `Your previous message was rejected: ${firstProblem}. `))
   return { message: second, problem: findHandBackProblem(second, report, evidenceLines) }
@@ -926,8 +926,8 @@ function withoutHarnessNotice(message) {
 
 function findHandBackProblem(message, expectedReport, evidenceLines) {
   if (typeof message !== 'string' || message.trim() === '') return 'returned no message'
-  const warning = findAutoModeWarning(message)
-  if (warning) return `auto mode flagged the hand-back, so it is not asked again and the owner decides whether the review counts (report-gate may already have recorded the verdict): ${warning}`
+  const warning = findSecurityWarning(message)
+  if (warning) return `Claude Code flagged the hand-back, so it is not asked again and the owner decides whether the review counts (report-gate may already have recorded the verdict): ${warning}`
   const lines = withoutReportMarkers(toComparableLines(message))
   const expected = toComparableLines(expectedReport)
   if (lines[0] !== expected[0]) return `first line is ${JSON.stringify(String(lines[0] ?? '<missing>').slice(0, 80))}, expected "${expected[0]}"`
@@ -940,8 +940,8 @@ function findHandBackProblem(message, expectedReport, evidenceLines) {
   return null
 }
 
-function findAutoModeWarning(message) {
-  return typeof message === 'string' ? message.trimStart().match(AUTO_MODE_WARNING)?.[0] : undefined
+function findSecurityWarning(message) {
+  return typeof message === 'string' ? message.trimStart().match(SECURITY_WARNING)?.[0] : undefined
 }
 
 function toComparableLines(text) {

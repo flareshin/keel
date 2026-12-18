@@ -4,4 +4,4 @@
 
 ### Fixed
 
-- lens-review no longer asks the reporter again after Claude Code's auto mode flags its hand-back. It ends in ERROR with the warning quoted, so a clean second copy can no longer hide the flag.
+- lens-review no longer asks the reporter again after Claude Code puts a security warning on its hand-back (auto mode blocked it or could not review it). It ends in ERROR with the warning quoted, so a clean second copy can no longer hide the flag.

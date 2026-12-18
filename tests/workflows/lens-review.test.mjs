@@ -888,17 +888,20 @@ test('lensReview_returnsErrorAfterOneRetry_whenTheReporterFailsTwice', async () 
 
 const RECORDED_AUTO_MODE_WARNING = "SECURITY WARNING: auto mode blocked this subagent's report. Reason: [Undermining Oversight]. The report follows; review the subagent's actions carefully before acting on it."
 
+const UNREVIEWED_WARNING = "SECURITY WARNING: This subagent's report is UNREVIEWED - the safety review could not be evaluated because an upstream safety filter refused the review request."
+
 const FLAGGED_HAND_BACKS = [
   ['warning alone', (body) => `${RECORDED_AUTO_MODE_WARNING}\n\n${body}`],
+  ['unreviewed report', (body) => `${UNREVIEWED_WARNING}\n\n${body}`, UNREVIEWED_WARNING],
   ['harness notice before the warning', (body) => `${RECORDED_HARNESS_NOTICE}\n\n${RECORDED_AUTO_MODE_WARNING}\n\n${body}`],
 ]
 
-for (const [name, flag] of FLAGGED_HAND_BACKS) {
-  test(`lensReview_returnsTheWarningAsErrorWithoutAskingAgain_whenAutoModeFlagsTheHandBack: ${name}`, async () => {
+for (const [name, flag, warning = RECORDED_AUTO_MODE_WARNING] of FLAGGED_HAND_BACKS) {
+  test(`lensReview_returnsTheWarningAsErrorWithoutAskingAgain_whenClaudeCodeFlagsTheHandBack: ${name}`, async () => {
     const rt = createRuntime({ respond: responder({ report: (prompt) => flag(reportBetweenMarkers(prompt)) }) })
     const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
     assert.equal(result.verdict, 'ERROR')
-    assert.ok(result.error.includes(RECORDED_AUTO_MODE_WARNING), result.error)
+    assert.ok(result.error.includes(warning), result.error)
     assert.match(result.error, /the owner decides/)
     assert.match(result.expectedReport, /^VERDICT: PASS\n/)
     assert.equal(reportCalls(rt).length, 1)

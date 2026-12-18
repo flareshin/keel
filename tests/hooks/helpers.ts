@@ -55,6 +55,7 @@ export class Sandbox {
 export const EXAMPLES = join(KEEL_HOME, "examples", "hooks");
 export const REPORT_GATE = "hooks/report-gate/report-gate.ts";
 export const SHIP_GATE = "hooks/ship-gate/ship-gate.ts";
+export const ADVISOR_CUE = "hooks/ship-gate/advisor-cue.ts";
 export const GIT_GUARD = "hooks/git-guard/git-guard.ts";
 export const MODEL_ASSIGN = "hooks/model-assign/model-assign.ts";
 export const CONFIG_GUARD = "hooks/config-guard/config-guard.ts";

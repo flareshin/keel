@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import {
-  basePayload, bash, CONFIG_GUARD, ENV_PREFLIGHT, GIT_GUARD, HookSandbox, MODEL_ASSIGN, preToolUse, REPORT_GATE, SEEDED_RULE_IDS, SESSION_ID, SHIP_GATE, subagentStop,
+  ADVISOR_CUE, basePayload, bash, CONFIG_GUARD, ENV_PREFLIGHT, GIT_GUARD, HookSandbox, MODEL_ASSIGN, preToolUse, REPORT_GATE, SEEDED_RULE_IDS, SESSION_ID, SHIP_GATE, subagentStop,
 } from "./helpers.ts";
 import { HANDBACK_TAIL } from "../../hooks/report-gate/report-gate.ts";
 import { DROP_COMMENTS } from "../../hooks/git-guard/git-guard.ts";
 import { CALL_ADVISOR } from "../../hooks/ship-gate/stop-advisor.ts";
+import { LOAD_BRIEF_SKILL } from "../../hooks/model-assign/model-assign.ts";
 import { RERUN_UNSAVED_REVIEWS } from "../../hooks/ship-gate/stop-refused-evidence.ts";
 
 const FIRST_LINE = /^\[[A-Za-z0-9-]+\] (ship-gate|git-guard|report-gate|model-assign|config-guard|env-preflight): \S/;
@@ -14,7 +15,7 @@ const BULLET = /^- \[[A-Za-z0-9-]+\] \S/;
 const RUN_YOURSELF = "Run it yourself in your terminal: ";
 const ASK_USER = "Stop and ask the user.";
 const MESSAGE_LIMIT = 2000;
-const NEXT_STEPS = [RUN_YOURSELF, ASK_USER, HANDBACK_TAIL, DROP_COMMENTS, CALL_ADVISOR, RERUN_UNSAVED_REVIEWS];
+const NEXT_STEPS = [RUN_YOURSELF, ASK_USER, HANDBACK_TAIL, DROP_COMMENTS, CALL_ADVISOR, RERUN_UNSAVED_REVIEWS, LOAD_BRIEF_SKILL];
 
 let sandbox: HookSandbox;
 
@@ -70,6 +71,16 @@ function unadvisedStop(): Record<string, unknown> {
   return { ...basePayload("Stop", sandbox.home, transcript, false), stop_hook_active: false };
 }
 
+function unadvisedFirstEdit(): Record<string, unknown> {
+  const transcript = sandbox.mainTranscript();
+  const lines = [
+    { type: "attachment", attachment: { type: "advisor_tool", available: true } },
+    { type: "user", origin: { kind: "human" }, message: { role: "user", content: "fix it" } },
+  ];
+  sandbox.write(transcript, lines.map((line) => JSON.stringify(line) + "\n").join(""));
+  return preToolUse("Edit", { file_path: "src/app.ts", old_string: "a", new_string: "b" }, sandbox.home, transcript);
+}
+
 function refusedReviewStop(): Record<string, unknown> {
   const transcript = sandbox.mainTranscript();
   const prompt = { type: "user", timestamp: "2026-12-01T10:00:00.000Z", origin: { kind: "human" }, message: { role: "user", content: "ship it" } };
@@ -94,6 +105,12 @@ describe("MessageContractTest", () => {
   it("shipGate_warn_followsTheContract", () => {
     const repo = gatedFeatureRepo();
     const result = sandbox.runHook(SHIP_GATE, { payload: bash("gh pr create --title t --body b", repo) });
+    assert.equal(result.code, 0, result.stderr);
+    assertWarnShape(result.json().hookSpecificOutput.additionalContext);
+  });
+
+  it("shipGate_advisorCue_followsTheWarnContract", () => {
+    const result = sandbox.runHook(ADVISOR_CUE, { payload: unadvisedFirstEdit() });
     assert.equal(result.code, 0, result.stderr);
     assertWarnShape(result.json().hookSpecificOutput.additionalContext);
   });
@@ -160,6 +177,15 @@ describe("MessageContractTest", () => {
 
   it("modelAssign_deny_followsTheContract", () => {
     const payload = preToolUse("Workflow", { script: "await agent('probe', {effort: 'medium'})" }, sandbox.root);
+    const result = sandbox.runHook(MODEL_ASSIGN, { payload });
+    assert.equal(result.code, 2);
+    assertDenyShape(result.stderr);
+  });
+
+  it("modelAssign_briefSkillDeny_followsTheContract", () => {
+    const transcript = sandbox.write(join(sandbox.root, "owner.jsonl"),
+      JSON.stringify({ type: "user", origin: { kind: "human" }, message: { role: "user", content: "analyze the log" } }) + "\n");
+    const payload = preToolUse("Agent", { description: "d", prompt: "analyze the log", model: "sonnet", effort: "medium" }, sandbox.root, transcript);
     const result = sandbox.runHook(MODEL_ASSIGN, { payload });
     assert.equal(result.code, 2);
     assertDenyShape(result.stderr);

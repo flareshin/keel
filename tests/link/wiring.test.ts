@@ -277,7 +277,7 @@ describe("shipped settings", () => {
         entries.flatMap((entry) => entry.hooks.map((hook) => hook.command)),
       ),
     )
-    assert.equal(commands.length, 11)
+    assert.equal(commands.length, 12)
     const uncached = commands.filter((command) => !command.startsWith("node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/"))
     assert.deepEqual(uncached, [])
   })
@@ -295,7 +295,7 @@ describe("shipped settings", () => {
   it("shippedCore_registersShipGateOnPreToolUseBashTheMcpWriteMatcherSkillShellCommandsAndStopOnly", () => {
     const hooks: Record<string, { matcher?: string; hooks: { command?: string }[] }[]> = JSON.parse(readFile(path.join(KEEL_ROOT, "settings", "core.json"))).hooks
     const shipGate = Object.entries(hooks).flatMap(([event, entries]) =>
-      entries.flatMap((entry) => entry.hooks.filter((hook) => (hook.command ?? "").includes("ship-gate")).map(() => [event, entry.matcher ?? ""])),
+      entries.flatMap((entry) => entry.hooks.filter((hook) => (hook.command ?? "").includes("ship-gate/ship-gate.ts")).map(() => [event, entry.matcher ?? ""])),
     )
     assert.deepEqual(shipGate, [["PreToolUse", "Bash"], ["PreToolUse", MCP_WRITE_MATCHER], ["PreSkillShellCommand", "Bash"], ["Stop", ""]])
   })

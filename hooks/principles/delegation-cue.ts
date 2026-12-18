@@ -10,7 +10,7 @@ const HOOK = "principles";
 const RULE = "K4";
 const CUE_MAX_PROMPT_CHARS = 500;
 const SLASH_COMMAND = "/";
-const BRIEF_SKILL_LOADED = /Base directory for this skill: [^"\n]*\/skills\/(?:deepening-prompts|authoring-agents)(?![\w-])/u;
+export const BRIEF_SKILL_LOADED = /Base directory for this skill: [^"\n]*\/skills\/(?:deepening-prompts|authoring-agents)(?![\w-])/u;
 export const DELEGATION_CUE =
   "[K4] keel: if you hand this request to an agent, load /deepening-prompts before you write the brief " +
   "(/authoring-agents for a new agent or brief form); a fully specified or mechanical task goes through as written.";

@@ -35,6 +35,16 @@
         ]
       },
       {
+        "matcher": "Bash|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node --import={{KEEL}}/hooks/lib/hookkit/compile-cache.ts {{KEEL}}/hooks/ship-gate/advisor-cue.ts",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "matcher": "SubagentHandback",
         "hooks": [
           {

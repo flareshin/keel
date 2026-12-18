@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync, readlinkSync, readSync, statSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 
 export function isFile(path: string): boolean {
@@ -82,5 +82,34 @@ export function tryReadText(path: string): string | null {
   } catch (error) {
     if (isSystemError(error)) return null;
     throw error;
+  }
+}
+
+const NEWLINE_BYTE = 0x0a;
+const READ_BACK_CHUNK_BYTES = 1 << 20;
+
+export function* linesFromEnd(path: string, chunkBytes: number = READ_BACK_CHUNK_BYTES): Generator<string> {
+  const descriptor = openSync(path, "r");
+  try {
+    let position = fstatSync(descriptor).size;
+    let unfinishedLine = Buffer.alloc(0);
+    while (position > 0) {
+      const size = Math.min(chunkBytes, position);
+      position -= size;
+      const chunk = Buffer.alloc(size);
+      readSync(descriptor, chunk, 0, size, position);
+      const buffer = Buffer.concat([chunk, unfinishedLine]);
+      let end = buffer.length;
+      let newline = end > 0 ? buffer.lastIndexOf(NEWLINE_BYTE, end - 1) : -1;
+      while (newline !== -1) {
+        yield buffer.subarray(newline + 1, end).toString("utf8");
+        end = newline;
+        newline = end > 0 ? buffer.lastIndexOf(NEWLINE_BYTE, end - 1) : -1;
+      }
+      unfinishedLine = buffer.subarray(0, end);
+    }
+    yield unfinishedLine.toString("utf8");
+  } finally {
+    closeSync(descriptor);
   }
 }

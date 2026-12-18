@@ -3,7 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import * as contract from "../../hooks/lib/hookkit/contract.ts";
-import { FireLog } from "../../hooks/lib/hookkit/fires.ts";
+import { FireLog, parseFireLine } from "../../hooks/lib/hookkit/fires.ts";
 import * as knownvalues from "../../hooks/lib/hookkit/knownvalues.ts";
 import { OverlayDataError, readTsv } from "../../hooks/lib/hookkit/overlay.ts";
 import * as protocol from "../../hooks/lib/hookkit/protocol.ts";
@@ -973,5 +973,16 @@ describe("ReadTsvTest", () => {
     assert.deepEqual(readTsv(first, ["a"], ["c", "d"]), [{ a: "1", c: "3" }]);
     assert.deepEqual(readTsv(both, ["a"], ["c", "d"]), [{ a: "1", c: "3", d: "4" }]);
     assert.throws(() => readTsv(gap, ["a"], ["c", "d"]), OverlayDataError);
+  });
+});
+
+describe("FireLineTest", () => {
+  it("parseFireLine_returnsTheRecord_onlyForAJsonObjectLine", () => {
+    assert.deepEqual(parseFireLine('{"rule_id":"K1","outcome":"warn"}'), { rule_id: "K1", outcome: "warn" });
+
+    assert.deepEqual(
+      ["", "  ", '{"rule_id":"K1"', "[1]", "7", "null"].map(parseFireLine),
+      [null, null, null, null, null, null],
+    );
   });
 });

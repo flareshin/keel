@@ -1,11 +1,8 @@
 import { readFileSync } from "node:fs";
-import { firesLogName } from "../../measure/lib/measurekit/fireslog.ts";
-import { dataDir } from "../lib/hookkit/env.ts";
 import { describeError } from "../lib/hookkit/errors.ts";
-import { getField, isRecord } from "../lib/hookkit/fields.ts";
+import { getField } from "../lib/hookkit/fields.ts";
 import { isSystemError } from "../lib/hookkit/files.ts";
-import { FireLog } from "../lib/hookkit/fires.ts";
-import { joinPath } from "../lib/hookkit/paths.ts";
+import { FireLog, firesLogPath, parseFireLine } from "../lib/hookkit/fires.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
 import { isUnsavedWriteDetail } from "../lib/hookkit/reviewwrite.ts";
@@ -47,7 +44,7 @@ function latestOwnerPromptMs(transcript: string): number | null {
 }
 
 function unsavedWritesSince(session: string, sinceMs: number): string[] {
-  const path = joinPath(dataDir(), "logs", firesLogName(session, dataDir()));
+  const path = firesLogPath(session);
   let text: string;
   try {
     text = readFileSync(path, "utf8");
@@ -56,21 +53,11 @@ function unsavedWritesSince(session: string, sinceMs: number): string[] {
     throw error;
   }
   return text.split("\n").flatMap((line) => {
-    const fire = parsedFire(line);
+    const fire = parseFireLine(line);
     if (fire === null || !isUnsavedWrite(fire, session)) return [];
     const firedMs = Date.parse(String(getField(fire, "ts")));
     return firedMs >= sinceMs ? [String(getField(fire, "detail"))] : [];
   });
-}
-
-function parsedFire(line: string): Record<string, unknown> | null {
-  if (line.trim() === "") return null;
-  try {
-    const value: unknown = JSON.parse(line);
-    return isRecord(value) ? value : null;
-  } catch {
-    return null;
-  }
 }
 
 function isUnsavedWrite(fire: Record<string, unknown>, session: string): boolean {

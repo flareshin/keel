@@ -43,7 +43,8 @@ function wholeWord(directive: string): string {
   return /[A-Za-z]$/u.test(directive) ? `${directive}(?![A-Za-z])` : directive;
 }
 
-type CommentFinder = (text: string) => string[];
+export type CommentLine = { line: number; text: string };
+type CommentFinder = (text: string) => CommentLine[];
 type SpanContent = "comment" | "string" | "heredoc";
 type Span = { content: SpanContent; closes: (line: string) => boolean };
 type LineScan = { comments: string[]; open: Span | null };
@@ -56,6 +57,10 @@ const RAW_TEXT_BLOCKS: SlashDialect = { isStyleSheet: false, textBlockEscapes: f
 const STYLE_SHEET: SlashDialect = { isStyleSheet: true, textBlockEscapes: true };
 const SHELL: HashDialect = { heredoc: /^<<-?[ \t]*\\?(['"]?)([A-Za-z_]\w*)\1/u, singleQuoteEscapes: false };
 const SCRIPT: HashDialect = { heredoc: /^<<[-~]?(['"]?)([A-Za-z_]\w*)\1/u, singleQuoteEscapes: true };
+
+export function commentLines(path: string, text: string): CommentLine[] | null {
+  return commentFinderOf(path)?.(text) ?? null;
+}
 
 export function addedComments(path: string, before: string, after: string): string[] {
   const findComments = commentFinderOf(path);
@@ -91,17 +96,18 @@ function commentFinderOf(path: string): CommentFinder | null {
   return null;
 }
 
-function scannedComments(text: string, scanLine: (line: string) => LineScan): string[] {
-  const found: string[] = [];
+function scannedComments(text: string, scanLine: (line: string) => LineScan): CommentLine[] {
+  const found: CommentLine[] = [];
   let open: Span | null = null;
-  for (const line of trimmedLines(text)) {
+  for (const [index, line] of trimmedLines(text).entries()) {
+    const report = (comment: string): number => found.push({ line: index + 1, text: comment });
     if (open !== null) {
-      if (open.content === "comment") found.push(line);
-      if (open.content === "string" && scanLine(line).comments[0] === line) found.push(line);
+      if (open.content === "comment") report(line);
+      if (open.content === "string" && scanLine(line).comments[0] === line) report(line);
       if (open.closes(line)) open = null;
     } else {
       const scan = scanLine(line);
-      found.push(...scan.comments);
+      scan.comments.forEach(report);
       open = scan.open;
     }
   }
@@ -204,19 +210,20 @@ function scanHashLine(line: string, dialect: HashDialect): LineScan {
   return { comments: [], open };
 }
 
-function pythonComments(text: string): string[] {
-  const found: string[] = [];
+function pythonComments(text: string): CommentLine[] {
+  const found: CommentLine[] = [];
   let openString: "docstring" | "data" | null = null;
   let previousCode: string | null = null;
-  for (const line of trimmedLines(text)) {
+  for (const [index, line] of trimmedLines(text).entries()) {
+    const report = (comment: string): number => found.push({ line: index + 1, text: comment });
     const quoteCount = line.match(TRIPLE_QUOTE)?.length ?? 0;
     if (openString === null) {
       const isDocstring = DOCSTRING_OPENER.test(line) && (previousCode === null || previousCode.endsWith(":"));
-      found.push(...(isDocstring ? [line] : scanMarkerLine(line, "#", true).comments));
+      (isDocstring ? [line] : scanMarkerLine(line, "#", true).comments).forEach(report);
       if (quoteCount % 2 === 1) openString = isDocstring ? "docstring" : "data";
       if (line !== "" && !line.startsWith("#")) previousCode = line;
     } else {
-      if (openString === "docstring") found.push(line);
+      if (openString === "docstring") report(line);
       if (quoteCount % 2 === 1) openString = null;
     }
   }
@@ -244,8 +251,8 @@ function trimmedLines(text: string): string[] {
   return splitlines(text).map(trimSpace);
 }
 
-function reported(comments: readonly string[]): string[] {
-  return comments.filter((line) => {
+function reported(comments: readonly CommentLine[]): string[] {
+  return comments.map((comment) => comment.text).filter((line) => {
     if (line.startsWith(SHEBANG)) return false;
     const body = trimSpace(line.replace(COMMENT_MARKERS, "").replace(/\*\/$|"""$|'''$/u, ""));
     return body !== "" && !ALLOWED_BODY.test(body) && !(line.startsWith(BLOCK_OPEN) && !line.startsWith(DOC_BLOCK_OPEN) && GLOBALS_DIRECTIVE.test(body));

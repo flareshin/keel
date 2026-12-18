@@ -112,11 +112,15 @@ holds only for its tree: any later change to the tree keeps those lines open unt
 you rerun it.
 
 [C-no-comments] For every candidate that changes a code file, run `/removing-comments`
-after the tests are green and before `keel review prepare`: a
+after the tests are green and before `keel review prepare`. It runs
+`keel comments scan --repo <path> --base <ref>` first: `CLEAN` (exit 0) means every
+changed file was decidable and holds no comment but tool directives and legal
+notices, so the pass ends with the scan's summary line and no agent. On
+`REVIEW` (exit 1) or any other exit, a
 `comment-reviewer` agent judges every comment in the files the diff changes
 against K5.14, and the author deletes what it lists as a comment-only commit,
 reshapes each `MUST KILL` symbol with a test, and offers each `ENCODE` check to the
-owner. Its summary line and anything left open go in the reading guide's
+owner. The summary line and anything left open go in the reading guide's
 Decisions. Skip it for docs-only, smoke-only and trivial diffs (see Candidate and scope) and
 for a fix delta; a test-only diff still gets it, since K5.14 covers test code.
 

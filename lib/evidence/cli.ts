@@ -5,7 +5,6 @@ import type { JsonValue } from '../../measure/lib/measurekit/json.ts';
 import * as affected from '../precheck/affected.ts';
 import { ruleCheckLines, typecheck } from '../precheck/author.ts';
 import { bindPrecheck, censusBeforeRerun, missingRunnableTestReason, precheckRequirement } from '../precheck/binding.ts';
-import { renderCommentScan, scanWorkingTree } from '../precheck/comment-scan.ts';
 import { renderCensus, renderRerun, summarizeCensus, summarizeRerun } from '../precheck/render.ts';
 import * as autoMerge from './auto_merge.ts';
 import { buildChains } from './chain.ts';
@@ -80,7 +79,7 @@ const WITH_REPLAYS = '--with-replays';
 const PRECHECK_LOG = 'keel-precheck.jsonl';
 const MODULE_NOT_FOUND = 'ERR_MODULE_NOT_FOUND';
 
-export const seams = { print: printResult, loadCensus: () => import('../precheck/census.ts'), loadRerun: () => import('../precheck/rerun.ts'), resolveTypescript: () => import.meta.resolve('typescript'), typescriptResolves };
+export const seams = { print: printResult, loadCensus: () => import('../precheck/census.ts'), loadRerun: () => import('../precheck/rerun.ts'), loadCommentScan: () => import('../precheck/comment-scan.ts'), resolveTypescript: () => import.meta.resolve('typescript'), typescriptResolves };
 
 export async function main(argv: string[]): Promise<number> {
   try {
@@ -196,7 +195,7 @@ function precheckRequired(rest: string[]): number {
 
 async function precheckRun(rest: string[]): Promise<number> {
   const { options, base, repoRoot, reviewBase } = resolvePrecheckTarget(rest, PRECHECK_RUN_OPTIONS, 'keel precheck run --repo <path> --base <ref>');
-  const { runCensus } = await loadNeedingTypescript(seams.loadCensus, 'run');
+  const { runCensus } = await loadNeedingTypescript(seams.loadCensus, 'precheck run');
   requireTypecheck(repoRoot);
   const tree = gitcmd.snapshotTree(repoRoot);
   refuseWithoutRunnableTest(repoRoot, reviewBase, tree);
@@ -208,7 +207,7 @@ async function precheckRun(rest: string[]): Promise<number> {
 
 async function precheckRerun(rest: string[]): Promise<number> {
   const { options, base, repoRoot, reviewBase } = resolvePrecheckTarget(rest, PRECHECK_RERUN_OPTIONS, 'keel precheck rerun --repo <path> --base <ref> --census <file>');
-  const { RerunRefused, rerunSurvivors } = await loadNeedingTypescript(seams.loadRerun, 'rerun');
+  const { RerunRefused, rerunSurvivors } = await loadNeedingTypescript(seams.loadRerun, 'precheck rerun');
   requireTypecheck(repoRoot);
   const census = censusBeforeRerun(readCensusFile(options['--census']!));
   try {
@@ -222,9 +221,10 @@ async function precheckRerun(rest: string[]): Promise<number> {
   }
 }
 
-function comments(rest: string[]): number {
+async function comments(rest: string[]): Promise<number> {
   if (rest[0] !== 'scan') throw new writers.Usage(COMMENTS_SCAN_USAGE);
   const { base, repoRoot, reviewBase } = resolvePrecheckTarget(rest.slice(1), COMMENTS_SCAN_OPTIONS, COMMENTS_SCAN_USAGE);
+  const { renderCommentScan, scanWorkingTree } = await loadNeedingTypescript(seams.loadCommentScan, 'comments scan');
   const tree = gitcmd.snapshotTree(repoRoot);
   const scan = scanWorkingTree(repoRoot, reviewBase, tree);
   if (scan.changedFiles === 0) throw new writers.Refused(`nothing changed since ${base}`);
@@ -268,11 +268,11 @@ function requireTypecheck(repoRoot: string): void {
   if (!typechecked.ok) throw new writers.Refused(`tsc --noEmit failed in ${repoRoot}\n${typechecked.head}`);
 }
 
-async function loadNeedingTypescript<Module>(load: () => Promise<Module>, subcommand: string): Promise<Module> {
+async function loadNeedingTypescript<Module>(load: () => Promise<Module>, command: string): Promise<Module> {
   try {
     return await load();
   } catch (error) {
-    if (!seams.typescriptResolves()) throw new writers.Refused(`keel precheck ${subcommand} needs typescript; run npm ci in the keel checkout`);
+    if (!seams.typescriptResolves()) throw new writers.Refused(`keel ${command} needs typescript; run npm ci in the keel checkout`);
     throw error;
   }
 }

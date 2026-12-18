@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { posix } from 'node:path';
+import ts from 'typescript';
 import { commentLines } from '../../hooks/git-guard/comments.ts';
 import { splitlines } from '../../hooks/lib/hookkit/text.ts';
 import * as gitcmd from '../evidence/gitcmd.ts';
@@ -7,54 +8,44 @@ import { changedSince } from './affected.ts';
 
 const SLASH_MARKER = /\/(?=[/*])/gu;
 const SCRIPT_MARKER = /\/(?=[/*])|<!--|^\s*-->/gu;
-const HASH_MARKER = /#/gu;
-const SHELL_MARKER = /(?<![^\s;|&()<>`'"])#|\/\/|(?<![^\s;(){,])\/\*/gu;
 const SQL_MARKER = /--|#|\/\*/gu;
 const JAVA_ESCAPED_SYNTAX = /\\u+00(?:2[27aAfF]|0[aAdD]|5[cC])/u;
-const PYTHON_STRING_STATEMENT = new RegExp([
-  String.raw`^\s*\(*\s*[A-Za-z]{0,2}(?:"""|''')`,
-  String.raw`^\s*\(*\s*[A-Za-z]{0,2}["'].*["'\\]\)*;?\s*$`,
-  String.raw`^\s*(?:async\s+)?(?:def|class|if|elif|else|for|while|try|except|finally|with)\b.*:\s*\(*[A-Za-z]{0,2}["']`,
-  String.raw`;\s*\(*[A-Za-z]{0,2}["']`,
-].join('|'), 'u');
-const SHELL_NO_OP = /(?:^|[;&|({])\s*:\s+(?!"?\$)/u;
 
 const QUOTES = '"\'`';
 type LiteralSyntax = { pattern: RegExp; leavesTheLiteral: RegExp; quotesThatSpanLines?: string };
-type Language = { markers: RegExp; proseWithoutMarker?: RegExp; literals?: LiteralSyntax };
+type Language = { markers: RegExp; literals?: LiteralSyntax; escapedSyntax?: RegExp; hasStringStatements?: boolean };
 const ESCAPABLE_LITERAL = /(["'`])(?:\\.|(?!\1)[^\\])*\1/gu;
 const UNESCAPED_LITERAL = /(["'`])(?:(?!\1)[^\\])*\1/gu;
 const UNSPACED_LITERAL = /(["'])(?:(?!\1)[^\s\\])*\1/gu;
-const SCRIPT: Language = { markers: SCRIPT_MARKER, literals: { pattern: ESCAPABLE_LITERAL, leavesTheLiteral: /`|\$\{/u, quotesThatSpanLines: '`' } };
-const JSX_SCRIPT: Language = { markers: SCRIPT_MARKER, literals: { pattern: UNESCAPED_LITERAL, leavesTheLiteral: /[`<>{]/u, quotesThatSpanLines: QUOTES } };
+const SCRIPT: Language = { markers: SCRIPT_MARKER, hasStringStatements: true, literals: { pattern: ESCAPABLE_LITERAL, leavesTheLiteral: /`|\$\{/u, quotesThatSpanLines: '`' } };
+const JSX_SCRIPT: Language = { markers: SCRIPT_MARKER, hasStringStatements: true, literals: { pattern: UNESCAPED_LITERAL, leavesTheLiteral: /[`<>{]/u, quotesThatSpanLines: QUOTES } };
 const STYLE: Language = { markers: SLASH_MARKER, literals: { pattern: UNSPACED_LITERAL, leavesTheLiteral: /\{/u } };
-const SHELL: Language = { markers: SHELL_MARKER, proseWithoutMarker: SHELL_NO_OP };
-const PYTHON: Language = { markers: HASH_MARKER, proseWithoutMarker: PYTHON_STRING_STATEMENT, literals: { pattern: UNSPACED_LITERAL, leavesTheLiteral: /"""|'''|\{/u } };
 const DECIDABLE_LANGUAGES: Readonly<Record<string, Language>> = {
   '.ts': SCRIPT, '.mts': SCRIPT, '.cts': SCRIPT, '.mjs': SCRIPT, '.cjs': SCRIPT, '.tsx': JSX_SCRIPT, '.jsx': JSX_SCRIPT, '.js': JSX_SCRIPT,
-  '.java': { markers: SLASH_MARKER, proseWithoutMarker: JAVA_ESCAPED_SYNTAX, literals: { pattern: ESCAPABLE_LITERAL, leavesTheLiteral: /"""/u } },
+  '.java': { markers: SLASH_MARKER, escapedSyntax: JAVA_ESCAPED_SYNTAX, literals: { pattern: ESCAPABLE_LITERAL, leavesTheLiteral: /"""/u } },
   '.css': STYLE, '.scss': STYLE, '.less': STYLE,
-  '.sh': SHELL, '.bash': SHELL, '.zsh': SHELL,
-  '.py': PYTHON, '.pyi': PYTHON,
   '.sql': { markers: SQL_MARKER },
 };
 
 const NO_CODE_EXTENSIONS: ReadonlySet<string> = new Set([
-  '.md', '.txt', '.json', '.jsonl', '.tsv', '.csv', '.log', '.pdf', '.gz', '.zip', '.xlsx',
+  '.md', '.json', '.jsonl', '.tsv', '.csv', '.pdf', '.gz', '.zip', '.xlsx',
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.icns', '.tiff', '.woff', '.woff2',
 ]);
-const DATA_COMMENT: Readonly<Record<string, RegExp>> = {
-  '.tsv': /^\s*#/u,
-  '.csv': /^\s*#/u,
-  '.json': /^\s*\/[/*]|"[$_]?comment"\s*:/u,
-};
+const TABLE_COMMENT = /(?:^|[\s,;"])(?:#|\/\/|\/\*)|^\s*--/u;
+const MARKDOWN_COMMENT_OUTSIDE_CODE = /<!--(?=(?:[^`]*`[^`]*`)*[^`]*$)|^\s*\[[^\]]*\]:\s*(?:#|<>)\s*["'(]/u;
+const COMMENT_LINE: Readonly<Record<string, RegExp>> = { '.tsv': TABLE_COMMENT, '.csv': TABLE_COMMENT, '.md': MARKDOWN_COMMENT_OUTSIDE_CODE };
+const JSON_STRING = /"(?:[^"\\]|\\.)*"(?=(\s*:)?)/gu;
+const COMMENT_KEY = /^(?:\/\/|\/\*|#|[$_]*comment|[$_]+(?:note|doc|readme|todo))/iu;
+
+const DIRECTIVE_PROLOGUE = /^(["'])use (?:strict|client|server|cache|asm|memo|no memo)\1;?$/u;
+const STARTS_WITH_A_STRING = /^(?:[\s([!+~-]|void\b|typeof\b)*["'`]/u;
 
 const SHEBANG = /^#![^\n]*/u;
 const KEPT_COMMENT = new RegExp('^(?:' + [
   String.raw`/\*\s*[#@]__PURE__\s*\*/`,
   String.raw`/// <reference (?:path|types|lib)="[^"]+"\s*/>`,
   String.raw`(?://|/\*\*?)\s*@(?:vitest|jest)-environment [\w./@-]+(?:\s*\*/)?`,
-  String.raw`(?://|#|--|/\*)\s*SPDX-License-Identifier: [\w.+-]+(?: (?:AND|OR|WITH) [\w.+-]+)*(?:\s*\*/)?`,
+  String.raw`(?://|--|/\*)\s*SPDX-License-Identifier: [\w.+-]+(?: (?:AND|OR|WITH) [\w.+-]+)*(?:\s*\*/)?`,
 ].join('|') + ')$', 'u');
 
 const URL_SCHEME_BEFORE = /(?<quote>["'`]?)\b(?:https?|wss?|file|s?ftp|ssh|git|s3|redis|mysql|postgres(?:ql)?):$/u;
@@ -105,19 +96,44 @@ export function renderCommentScan(scan: CommentScan, revision: ScannedRevision):
 
 export function scanFile(path: string, bytes: Buffer): FileScan {
   const extension = extensionOf(path);
-  if (NO_CODE_EXTENSIONS.has(extension)) return scanData(bytes, DATA_COMMENT[extension]);
+  if (NO_CODE_EXTENSIONS.has(extension)) return scanData(extension, bytes);
   const language = Object.hasOwn(DECIDABLE_LANGUAGES, extension) ? DECIDABLE_LANGUAGES[extension]! : null;
   if (language === null) return undecidedFile(`the scan cannot decide a ${extension || 'file without an extension'}`);
   const text = textOrNull(bytes);
   return text === null ? undecidedFile('not UTF-8 text') : scanCode(path, text, language);
 }
 
-function scanData(bytes: Buffer, comment: RegExp | undefined): FileScan {
-  if (comment === undefined) return { kept: 0, findings: [] };
+function scanData(extension: string, bytes: Buffer): FileScan {
+  const isJson = extension === '.json' || extension === '.jsonl';
+  const comment = COMMENT_LINE[extension];
+  if (!isJson && comment === undefined) return { kept: 0, findings: [] };
   const text = textOrNull(bytes);
   if (text === null) return undecidedFile('not UTF-8 text');
-  const findings = splitlines(text).flatMap((line, index) => (comment.test(line) ? [{ line: index + 1, reason: 'comment in a data file' }] : []));
-  return { kept: 0, findings };
+  if (extension === '.json' && text.trim() !== '' && !isStrictJson(text)) return undecidedFile('not strict JSON, so it may hold a comment');
+  const lines = isJson ? jsonCommentLines(text) : linesMatching(text, comment!);
+  return { kept: 0, findings: lines.map((line) => ({ line, reason: 'comment in a data file, or text that may be one' })) };
+}
+
+function linesMatching(text: string, comment: RegExp): number[] {
+  return splitlines(text).flatMap((line, index) => (comment.test(line) ? [index + 1] : []));
+}
+
+function jsonCommentLines(text: string): number[] {
+  if (!isStrictJson(text)) {
+    const unparsed = text.split('\n').flatMap((line, index) => (line.trim() === '' || isStrictJson(line) ? [] : [index + 1]));
+    if (unparsed.length > 0) return unparsed;
+  }
+  const keys = [...text.matchAll(JSON_STRING)].filter((string) => string[1] !== undefined);
+  return keys.filter(([key]) => COMMENT_KEY.test(JSON.parse(key) as string)).map((key) => text.slice(0, key.index).split('\n').length);
+}
+
+function isStrictJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function scanCode(path: string, text: string, language: Language): FileScan {
@@ -133,13 +149,26 @@ function scanCode(path: string, text: string, language: Language): FileScan {
       findings.set(comment.line, 'comment');
     }
   }
+  if (language.hasStringStatements) for (const line of stringStatementLines(path, code)) findings.set(line, 'undecided: a string statement may be prose');
   const openQuotes = quotesLeftOpen(lines, language.literals);
   for (const [index, line] of lines.entries()) {
     if (findings.has(index + 1)) continue;
-    if (language.proseWithoutMarker?.test(line)) findings.set(index + 1, 'undecided: may hold prose without a comment marker');
+    if (language.escapedSyntax?.test(line)) findings.set(index + 1, 'undecided: a unicode escape may hide a comment');
     else if (holdsUnexplainedMarker(line, language, openQuotes[index]!)) findings.set(index + 1, 'undecided: holds a comment marker that may sit inside a literal');
   }
   return { kept, findings: [...findings].sort(([left], [right]) => left - right).map(([line, reason]) => ({ line, reason })) };
+}
+
+function stringStatementLines(path: string, code: string): number[] {
+  const source = ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
+  const lines: number[] = [];
+  const visit = (node: ts.Node): void => {
+    const text = ts.isExpressionStatement(node) ? node.getText(source) : '';
+    if (STARTS_WITH_A_STRING.test(text) && !DIRECTIVE_PROLOGUE.test(text)) lines.push(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return lines;
 }
 
 function quotesLeftOpen(lines: string[], literals: LiteralSyntax | undefined): string[] {
@@ -182,8 +211,7 @@ function isPartOfUrl(line: string, marker: RegExpExecArray, language: Language):
   const scheme = URL_SCHEME_BEFORE.exec(before);
   if (scheme === null) return false;
   const quote = scheme.groups!['quote']!;
-  if (language.literals) return quote !== '' && opensAfter(before, quote);
-  return [...QUOTES].some((candidate) => opensAfter(before, candidate));
+  return quote !== '' && opensAfter(before, quote);
 }
 
 function opensAfter(before: string, quote: string): boolean {

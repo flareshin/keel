@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { appendFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, describe, it } from "node:test"
+import * as cli from "../../lib/evidence/cli.ts"
 import { committedRepo, writeFiles } from "./fixture.ts"
 
 const KEEL = join(import.meta.dirname, "..", "..", "bin", "keel.ts")
@@ -37,7 +38,7 @@ describe("keel comments scan", () => {
 
   it("scan_printsCleanWithTheReviewersSummaryAndTheScannedTree_whenTheChangedFilesHoldOnlyAShebang", () => {
     const repo = repoWith({ "old.ts": "// a comment in a file the change leaves alone\n", "gone.ts": "// deleted\n" })
-    writeFiles(repo, { "src/a.ts": "export const a = 1\n", "bin/run.sh": "#!/bin/bash\nrun\n", "notes.md": "# Notes\n" })
+    writeFiles(repo, { "src/a.ts": "export const a = 1\n", "bin/run.mjs": "#!/usr/bin/env node\nrun()\n", "notes.md": "# Notes\n" })
     rmSync(join(repo, "gone.ts"))
 
     const completed = scanRepo(repo)
@@ -116,6 +117,15 @@ describe("keel comments scan", () => {
       assert.equal(completed.status, 3, base)
       assert.equal(completed.stdout, "")
       assert.equal(completed.stderr.trimEnd(), `keel: refused: ${reason}`)
+    }
+  })
+
+  it("scan_refusesWhenTypescriptIsNotInstalled_andTreatsAnyOtherLoadFailureAsInternal", async (t) => {
+    const repo = repoWith({ "a.ts": "export const a = 1\n" })
+    t.mock.method(cli.seams, "loadCommentScan", () => Promise.reject(new Error("load failed")))
+    for (const [resolves, status] of [[false, 3], [true, 70]] as const) {
+      t.mock.method(cli.seams, "typescriptResolves", () => resolves)
+      assert.equal(await cli.main(["comments", "scan", "--repo", repo, "--base", "base"]), status)
     }
   })
 

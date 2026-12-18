@@ -443,31 +443,33 @@ test('lensReview_omitsStepBack_belowTheCapOrOnPassOrWithoutACount', async () => 
   }
 })
 
-const APPROVE_LINE = /\n\nOwner approval, in your own terminal once the tests are green: keel approve rv-20261001T000000Z-aaaaaa\n\n/
+const APPROVE_LINE = 'Owner approval, in your own terminal once the tests are green: keel approve rv-20261001T000000Z-aaaaaa'
 
 test('lensReview_givesTheOwnerTheApproveCommandForTheRoot_whenTheVerdictIsPass', async () => {
   const result = await runFixDelta({ priorRounds: 1, isClean: true })
   assert.equal(result.verdict, 'PASS')
-  assert.match(result.report, APPROVE_LINE)
+  assert.equal(result.landing, APPROVE_LINE)
+  assert.doesNotMatch(result.report, /keel approve/)
 })
 
 test('lensReview_saysTheLandingNeedsNoApproval_whenEveryReviewedRepoIsAutoMerge', async () => {
   const result = await runFixDelta({ priorRounds: 1, isClean: true, autoMerge: true })
   assert.equal(result.verdict, 'PASS')
-  assert.doesNotMatch(result.report, /keel approve/)
-  assert.match(result.report, /\n\nLanding: every reviewed repo sets auto_merge=true, so this PASS plus tests evidence for the exact content lands it with no approval record\.\n\n/)
+  assert.equal(result.landing, 'Landing: every reviewed repo sets auto_merge=true, so this PASS plus tests evidence for the exact content lands it with no approval record.')
+  assert.doesNotMatch(result.report, /keel approve|Landing:|approval record/)
 })
 
 test('lensReview_keepsTheApproveCommand_whenAutoMergeIsFalseOrUnknown', async () => {
   for (const autoMerge of [false, null]) {
     const result = await runFixDelta({ priorRounds: 1, isClean: true, autoMerge })
-    assert.match(result.report, APPROVE_LINE, String(autoMerge))
+    assert.equal(result.landing, APPROVE_LINE, String(autoMerge))
   }
 })
 
 test('lensReview_omitsTheApproveCommand_whenTheVerdictIsNeedsFixes', async () => {
   const result = await runFixDelta({ priorRounds: 1 })
   assert.equal(result.verdict, 'NEEDS_FIXES')
+  assert.equal(result.landing, null)
   assert.doesNotMatch(result.report, /keel approve/)
 })
 
@@ -882,6 +884,45 @@ test('lensReview_returnsErrorAfterOneRetry_whenTheReporterFailsTwice', async () 
   assert.equal(result.verdict, 'ERROR')
   assert.match(result.error, /first line is "KEEL-REPORT"/)
   assert.equal(reportCalls(rt).length, 2)
+})
+
+const RECORDED_AUTO_MODE_WARNING = "SECURITY WARNING: auto mode blocked this subagent's report. Reason: [Undermining Oversight]. The report follows; review the subagent's actions carefully before acting on it."
+
+const FLAGGED_HAND_BACKS = [
+  ['warning alone', (body) => `${RECORDED_AUTO_MODE_WARNING}\n\n${body}`],
+  ['harness notice before the warning', (body) => `${RECORDED_HARNESS_NOTICE}\n\n${RECORDED_AUTO_MODE_WARNING}\n\n${body}`],
+]
+
+for (const [name, flag] of FLAGGED_HAND_BACKS) {
+  test(`lensReview_returnsTheWarningAsErrorWithoutAskingAgain_whenAutoModeFlagsTheHandBack: ${name}`, async () => {
+    const rt = createRuntime({ respond: responder({ report: (prompt) => flag(reportBetweenMarkers(prompt)) }) })
+    const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+    assert.equal(result.verdict, 'ERROR')
+    assert.ok(result.error.includes(RECORDED_AUTO_MODE_WARNING), result.error)
+    assert.match(result.error, /the owner decides/)
+    assert.match(result.expectedReport, /^VERDICT: PASS\n/)
+    assert.equal(reportCalls(rt).length, 1)
+  })
+}
+
+test('lensReview_returnsTheWarningAsError_whenAutoModeFlagsTheSecondHandBack', async () => {
+  let handBacks = 0
+  const report = (prompt) => {
+    handBacks += 1
+    const body = reportBetweenMarkers(prompt)
+    return handBacks === 1 ? `${RECORDED_STRIPPED_MARKER}\n${body}` : `${RECORDED_AUTO_MODE_WARNING}\n\n${body}`
+  }
+  const rt = createRuntime({ respond: responder({ report }) })
+  const result = await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.equal(result.verdict, 'ERROR')
+  assert.ok(result.error.includes(RECORDED_AUTO_MODE_WARNING), result.error)
+  assert.equal(reportCalls(rt).length, 2)
+})
+
+test('lensReview_tellsTheReporterWhoseVerdictItCarries_whenHandingBack', async () => {
+  const rt = createRuntime({ respond: responder() })
+  await rt.run('lens-review', { auditMode: 'split', diffs: [ROOT_DIFF], lenses: CALLER_LENSES })
+  assert.match(reportCalls(rt)[0].prompt, /the audit agents of this workflow run judged the change, and the workflow computed the verdict from their results/)
 })
 
 function blockingRun(report) {

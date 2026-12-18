@@ -68,6 +68,7 @@ const LOAD_LENSES_COMMAND = `jq -c '{lenses, guardrails}' ${DEFAULT_LENSES_FILE}
 const NO_RISK_CLASS = 'none'
 const REPORT_START = '<<<KEEL-REPORT'
 const REPORT_END = 'KEEL-REPORT>>>'
+const AUTO_MODE_WARNING = /^SECURITY WARNING: auto mode blocked [^\n]*/
 const HARNESS_NOTICE = /^\[harness: [^\n]*\]\n\s*\n/
 const RULE_CHECKS_SUMMARY = /summary repos=\d+ scanned_lines=\d+ signals=\d+ unscanned=[^\n]*? blocked=(\S+)/g
 const TRAILING_QUOTE_OR_PUNCTUATION = /[`'".,;:)\]]+$/
@@ -160,6 +161,7 @@ return {
   rootRunId,
   fixableFindings: outcome.fixableFindings,
   report: handBack.message,
+  landing: outcome.verdict === 'PASS' ? describeLanding() : null,
   evidence: evidenceLines.map((line) => JSON.parse(line.slice(EVIDENCE_PREFIX.length))),
   lensesFired: outcome.lensesFired,
   failedLenses: outcome.failedLenses,
@@ -840,7 +842,6 @@ function buildReport(outcome, score, audit, reviewed, evidenceLines, precheck) {
     describeScoreBreakdown(score, outcome, audit),
     describeScoreRelay(score),
     ...(outcome.needsFixesRound >= NEEDS_FIXES_ROUND_CAP && outcome.verdict === 'NEEDS_FIXES' ? [describeStepBack(outcome.needsFixesRound)] : []),
-    ...(outcome.verdict === 'PASS' ? [describeApproval()] : []),
     describeLensNotes(audit.lensNotes || []),
     evidenceLines.join('\n'),
   ].join('\n\n')
@@ -866,7 +867,7 @@ function describeStepBack(round) {
   return `Step back: NEEDS_FIXES round ${round} on root ${rootRunId} (cap ${NEEDS_FIXES_ROUND_CAP}). Before another fix, reconsider the approach and tell the owner what keeps failing.`
 }
 
-function describeApproval() {
+function describeLanding() {
   if (autoMerge) return 'Landing: every reviewed repo sets auto_merge=true, so this PASS plus tests evidence for the exact content lands it with no approval record.'
   return `Owner approval, in your own terminal once the tests are green: keel approve ${rootRunId}`
 }
@@ -889,13 +890,14 @@ async function handBackWithOneRetry(report, evidenceLines) {
   const first = withoutHarnessNotice(await handBackReport(report, ''))
   const firstProblem = findHandBackProblem(first, report, evidenceLines)
   if (!firstProblem) return { message: first }
+  if (findAutoModeWarning(first)) return { message: first, problem: firstProblem }
   log(`reporter agent: ${firstProblem}; asking once more`)
   const second = withoutHarnessNotice(await handBackReport(report, `Your previous message was rejected: ${firstProblem}. `))
   return { message: second, problem: findHandBackProblem(second, report, evidenceLines) }
 }
 
 function handBackReport(report, rejection) {
-  const prompt = `${rejection}Your final message must be exactly the report between the two marker lines below, character for character: no text before or after it, no markdown fences, no edits. The two marker lines frame the report and are not part of your message: it starts with the line that begins VERDICT: and ends with the last line before the closing marker. Do not run any tool and do not judge the report.
+  const prompt = `${rejection}You carry a finished code review report back to its caller. You did not make the review: the audit agents of this workflow run judged the change, and the workflow computed the verdict from their results. Handing the report back does not make its verdict yours. Your final message must be exactly the report between the two marker lines below, character for character: no text before or after it, no markdown fences, no edits. The two marker lines frame the report and are not part of your message: it starts with the line that begins VERDICT: and ends with the last line before the closing marker. Do not run any tool and do not judge the report.
 ${REPORT_START}
 ${report}
 ${REPORT_END}`
@@ -924,6 +926,8 @@ function withoutHarnessNotice(message) {
 
 function findHandBackProblem(message, expectedReport, evidenceLines) {
   if (typeof message !== 'string' || message.trim() === '') return 'returned no message'
+  const warning = findAutoModeWarning(message)
+  if (warning) return `auto mode flagged the hand-back, so it is not asked again and the owner decides whether the review counts (report-gate may already have recorded the verdict): ${warning}`
   const lines = withoutReportMarkers(toComparableLines(message))
   const expected = toComparableLines(expectedReport)
   if (lines[0] !== expected[0]) return `first line is ${JSON.stringify(String(lines[0] ?? '<missing>').slice(0, 80))}, expected "${expected[0]}"`
@@ -934,6 +938,10 @@ function findHandBackProblem(message, expectedReport, evidenceLines) {
   const differing = findFirstDifferentLine(lines, expected)
   if (differing >= 0) return `line ${differing + 1} differs from the expected report: ${JSON.stringify(String(lines[differing] ?? '<missing>').slice(0, 80))}`
   return null
+}
+
+function findAutoModeWarning(message) {
+  return typeof message === 'string' ? message.trimStart().match(AUTO_MODE_WARNING)?.[0] : undefined
 }
 
 function toComparableLines(text) {

@@ -5,6 +5,7 @@ import * as codexReview from './codex_review.ts';
 import * as commentCleanup from './comment_cleanup.ts';
 import * as gitcmd from './gitcmd.ts';
 import type { PathEntry } from './gitcmd.ts';
+import { securityWarningOn } from './hand_back.ts';
 import * as registry from './registry.ts';
 import type { GatedRepo } from './registry.ts';
 import { SMOKE_ONLY, classify, hasTestPath, logicPaths } from './risk.ts';
@@ -359,11 +360,11 @@ function chainReasons(outgoing: Outgoing, chain: Chain, entries: PathEntry[]): R
     });
   }
   reasons.push(...coverageReasons(chain, entries, outgoing.repoRoot));
-  return [...reasons, ...kindReasons(chain), ...provenanceReasons(chain), ...approvalReasons(outgoing, chain)];
+  return [...reasons, ...kindReasons(chain), ...provenanceReasons(chain), ...flaggedHandBackReasons(chain, outgoing.repoKey), ...approvalReasons(outgoing, chain)];
 }
 
 function chainLevelReasons(outgoing: Outgoing, chain: Chain): Reason[] {
-  return [...verdictReasons(chain), ...kindReasons(chain), ...provenanceReasons(chain), ...approvalReasons(outgoing, chain)];
+  return [...verdictReasons(chain), ...kindReasons(chain), ...provenanceReasons(chain), ...flaggedHandBackReasons(chain, outgoing.repoKey), ...approvalReasons(outgoing, chain)];
 }
 
 function verdictReasons(chain: Chain): Reason[] {
@@ -411,6 +412,19 @@ export function provenanceReasons(chain: Chain): Reason[] {
     if ((link.source || {})['agent_type'] === writers.FORK_AGENT_TYPE) {
       return [{ ruleId: K1, text: `review ${link.evidence_id} was written by a fork reviewer` }];
     }
+  }
+  return [];
+}
+
+export function flaggedHandBackReasons(chain: Chain, repoKey: string): Reason[] {
+  for (const link of chain.links) {
+    const warning = securityWarningOn(link);
+    if (warning === null) continue;
+    if (boundApproval(chain, repoKey)) return [];
+    return [{
+      ruleId: K1,
+      text: `Claude Code flagged the report of review ${link.run_id}, so it counts only once the owner accepts it with \`keel approve ${chain.rootRunId}\`: ${warning}`,
+    }];
   }
   return [];
 }

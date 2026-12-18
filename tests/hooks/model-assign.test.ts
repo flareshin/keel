@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { chmodSync } from "node:fs";
+import { appendFileSync, chmodSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
-import { assertBulletIdsSeeded, assertFired, HookSandbox, MODEL_ASSIGN, preToolUse } from "./helpers.ts";
+import { spawn } from "node:child_process";
+import { assertBulletIdsSeeded, assertFired, HookSandbox, KEEL_HOME, MODEL_ASSIGN, preToolUse, SESSION_ID } from "./helpers.ts";
 import { LOAD_BRIEF_SKILL } from "../../hooks/model-assign/model-assign.ts";
 import type { HookResult } from "./helpers.ts";
 import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts";
@@ -481,6 +482,22 @@ describe("BriefSkillDenyOnceTest", () => {
   const LOADED = (skill: string) =>
     JSON.stringify({ type: "user", message: { content: [{ type: "text", text: `Base directory for this skill: /home/u/keel/skills/${skill}\n\n# Skill` }] } }) + "\n";
   const SIDECHAIN_PROMPT = JSON.stringify({ type: "user", isSidechain: true, origin: { kind: "human" }, message: { role: "user", content: "x" } }) + "\n";
+  const RESPONSE = (requestId: string, extra: Record<string, unknown> = {}) => JSON.stringify({
+    type: "assistant", requestId, message: { id: `msg_${requestId}`, role: "assistant", content: [{ type: "tool_use", id: `toolu_${requestId}`, name: "Agent", input: {} }] },
+    ...extra,
+  }) + "\n";
+
+  function runHookInParallel(payload: Record<string, unknown>): Promise<number | null> {
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [join(KEEL_HOME, MODEL_ASSIGN)], { env: sandbox.env, cwd: sandbox.root, stdio: ["pipe", "ignore", "ignore"] });
+      child.on("close", (code) => resolve(code));
+      child.stdin.end(JSON.stringify(payload));
+    });
+  }
+
+  function appendTo(transcript: string, text: string): void {
+    appendFileSync(transcript, text);
+  }
 
   function ownerSession(extra = ""): string {
     return sandbox.write(join(sandbox.root, "session.jsonl"), OWNER_PROMPT + extra);
@@ -520,16 +537,66 @@ describe("BriefSkillDenyOnceTest", () => {
     assertBriefSkillDeny(dispatchIn(ownerSession(LOADED("deepening-prompts-old"))));
   });
 
-  it("secondUnloadedDispatch_passes_afterOneDeny_andRecordsAK4Pass", () => {
-    const transcript = ownerSession();
+  it("threeParallelDispatchesOfOneResponse_areAllDenied_andALaterResponsesUnloadedDispatchPasses", () => {
+    const transcript = ownerSession(RESPONSE("req_batch"));
+    for (let call = 0; call < 3; call += 1) assertBriefSkillDeny(dispatchIn(transcript));
+    appendTo(transcript, RESPONSE("req_batch", { message: { id: "msg_req_batch", role: "assistant", content: [{ type: "text", text: "streamed later" }] } }));
+    appendTo(transcript, JSON.stringify({ type: "assistant", ranByToolUseId: "toolu_repl", message: { id: "msg_nested", content: [] } }) + "\n");
     assertBriefSkillDeny(dispatchIn(transcript));
-    const second = dispatchIn(transcript);
-    assert.deepEqual([second.code, second.stdout], [0, ""]);
+    appendTo(transcript, RESPONSE("req_after_the_deny"));
+    const later = dispatchIn(transcript);
+    assert.deepEqual([later.code, later.stdout], [0, ""]);
     const third = dispatchIn(transcript, "Workflow", { script: "await agent('probe', {model: 'sonnet', effort: 'medium'})" });
     assert.equal(third.code, 0, third.stderr);
     const k4 = sandbox.fires().filter((fire) => fire.rule_id === "K4").map((fire) => fire.outcome);
-    assert.deepEqual(k4, ["deny", "pass", "pass"]);
+    assert.deepEqual(k4, ["deny", "deny", "deny", "deny", "pass", "pass"]);
   });
+
+  it("threeTrulyParallelDispatches_areAllDenied", async () => {
+    const transcript = ownerSession(RESPONSE("req_batch"));
+    const payload = preToolUse("Agent", { description: "d", prompt: "analyze the log", model: "sonnet", effort: "medium" }, sandbox.root, transcript);
+    const codes = await Promise.all([0, 1, 2].map(() => runHookInParallel(payload)));
+    assert.deepEqual(codes, [2, 2, 2]);
+  });
+
+  it("dispatch_isDeniedInTheSameResponse_whileTheDenyMarkerIsBeingWritten", () => {
+    const transcript = ownerSession(RESPONSE("req_batch"));
+    sandbox.write(join(sandbox.data, "state", "keel", "sessions", `${SESSION_ID}.brief-skill-deny`), "");
+    assertBriefSkillDeny(dispatchIn(transcript));
+  });
+
+  it("autoModeDispatch_getsOneDenyCarryingBothTheBriefSkillAndTheModelAndEffortSteps", () => {
+    const transcript = ownerSession();
+    const payload = { ...preToolUse("Agent", { description: "d", prompt: "analyze the log" }, sandbox.root, transcript), permission_mode: "auto" };
+    const result = sandbox.runHook(MODEL_ASSIGN, { payload });
+    assert.equal(result.code, 2, result.stdout);
+    const lines = result.stderr.trimEnd().split("\n");
+    assert.equal(lines[0], "[K4] model-assign: load a brief skill before the first dispatch; name the model and effort in the call");
+    assert.deepEqual(lines.slice(1, -1).map((line) => line.slice(0, 16)), ["- [K4] This call", "- [C-dispatch] I"]);
+    assert.ok(lines[2]?.includes('model: "sonnet", effort: "medium"'), lines[2]);
+    assert.equal(lines.at(-1), `${LOAD_BRIEF_SKILL} Then go on; this needs no user input.`);
+    assert.deepEqual(sandbox.fires().map((fire) => [fire.rule_id, fire.outcome]), [["K4", "deny"], ["C-dispatch", "deny"]]);
+  });
+
+  it("workflowDispatch_getsOneDenyCarryingBothTheBriefSkillAndTheMissingOpts", () => {
+    const result = dispatchIn(ownerSession(), "Workflow", { script: "await agent('probe', {effort: 'medium'})" });
+    assert.equal(result.code, 2);
+    assert.ok(result.stderr.includes("- [K4] ") && result.stderr.includes("- [C-dispatch] The agent() calls name no opts.model"), result.stderr);
+    assert.equal(result.stderr.trimEnd().split("\n").at(-1), LOAD_BRIEF_SKILL);
+  });
+
+  for (const [label, start] of [
+    ["triggerOrigin", { type: "user", origin: { kind: "human", subkind: "scheduled-trigger" }, message: { role: "user", content: "weekly audit" } }],
+    ["taskTag", { type: "user", origin: { kind: "human" }, message: { role: "user", content: "<scheduled-task name=\"weekly-audit\">run it</scheduled-task>" } }],
+  ] as const) {
+    it(`scheduledRun_passes_whenItsOnlyPromptIsTheScheduledStart_${label}`, () => {
+      const transcript = sandbox.write(join(sandbox.root, "scheduled.jsonl"), JSON.stringify(start) + "\n");
+      const result = dispatchIn(transcript);
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+      appendTo(transcript, OWNER_PROMPT);
+      assertBriefSkillDeny(dispatchIn(transcript));
+    });
+  }
 
   for (const subagentType of [
     "keel:auditor", "keel:reporter", "keel:comment-reviewer", "keel-comment-reviewer", "Explore", "web-fetch", "claude-code-guide", "statusline-setup",

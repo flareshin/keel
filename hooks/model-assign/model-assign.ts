@@ -12,7 +12,8 @@ import { describeError, RecursionError, ValueError } from "../lib/hookkit/errors
 import { readStdin } from "../lib/hookkit/stdio.ts";
 import * as protocol from "../lib/hookkit/protocol.ts";
 import type { Payload } from "../lib/hookkit/protocol.ts";
-import { isOwnerPrompt, parseEntry } from "../lib/hookkit/transcript.ts";
+import { contentOf, isOwnerPrompt, parseEntry, textOf } from "../lib/hookkit/transcript.ts";
+import type { Entry } from "../lib/hookkit/transcript.ts";
 import { BRIEF_SKILL_LOADED } from "../principles/delegation-cue.ts";
 
 const HOOK = "model-assign";
@@ -34,6 +35,10 @@ const NOT_OWNER_BRIEF_TYPES: ReadonlySet<string> = new Set([
 ]);
 const REVIEW_WORKFLOWS: ReadonlySet<string> = new Set(["keel:lens-review", "keel:adversarial-audit"]);
 const OWNER_ORIGIN_TEXT = '"human"';
+const ASSISTANT_TYPE_TEXT = '"type":"assistant"';
+const SCHEDULED_TRIGGER = "scheduled-trigger";
+const SCHEDULED_TASK_TAG = "<scheduled-task";
+const UNRECORDED = Symbol("unrecorded");
 const BRIEF_SKILL_DENY_MARKER = "brief-skill-deny";
 export const LOAD_BRIEF_SKILL =
   "Load /deepening-prompts (/authoring-agents for a new agent or brief form), rewrite the brief from it, then send the call again.";
@@ -57,6 +62,10 @@ const WORKFLOW_GUIDE =
 type Choice = readonly [value: string, why: string];
 
 type BriefSkillState = "loaded" | "not-loaded" | "no-owner-prompt";
+
+type DenyTurn = "first" | "same-response" | "spent";
+
+type Denial = { readonly summary: string; readonly bullets: readonly protocol.Bullet[]; readonly nextStep: string };
 
 type AgentFile = { readonly model: string; readonly pinsEffort: boolean; readonly canEdit: boolean };
 
@@ -84,9 +93,8 @@ function main(): number {
 function assignDispatch(payload: Payload, fires: FireLog): number {
   const name = protocol.toolName(payload);
   const toolArgs = protocol.toolInput(payload);
-  const briefSkillDenial = denyOnceWithoutBriefSkill(payload, name, toolArgs, fires);
-  if (briefSkillDenial !== null) return protocol.deny(briefSkillDenial);
-  if (name === "workflow") return checkWorkflowScript(toolArgs, fires);
+  const briefSkill = briefSkillDenial(payload, name, toolArgs, fires);
+  if (name === "workflow") return denyOrPass([briefSkill, workflowScriptDenial(toolArgs, fires)]);
   if (name !== "agent" && name !== "task") return protocol.EXIT_PASS;
   const agentType = textField(toolArgs, "subagent_type").toLowerCase();
   const judgment = JUDGMENT_RE.test(`${textField(toolArgs, "prompt")} ${textField(toolArgs, "description")}`);
@@ -100,21 +108,35 @@ function assignDispatch(payload: Payload, fires: FireLog): number {
     ...(agentFile.pinsEffort ? [] : [["effort", resolveEffort(textField(toolArgs, "effort"), judgment)] as [string, Choice | null]]),
   ];
   const assigned = choices.flatMap(([key, choice]) => (choice ? [[key, choice] as const] : []));
+  const note = assigned.map(([key, [value, why]]) => `${key} -> ${value} (${why})`).join(", ");
+  const autoMode = getField(payload, "permission_mode") === AUTO_MODE;
+  if (briefSkill !== null) {
+    const valuesDenial = autoMode && assigned.length > 0 ? explicitValuesDenial(toolArgs, choices, note, null, fires) : null;
+    return denyOrPass([briefSkill, valuesDenial]);
+  }
   const hint = briefHint(payload, toolArgs, agentType, fires);
   if (assigned.length === 0) {
     fires.append(RULE, "pass");
     return hint === null ? protocol.EXIT_PASS : protocol.warn("PreToolUse", hint);
   }
-  const note = assigned.map(([key, [value, why]]) => `${key} -> ${value} (${why})`).join(", ");
-  if (getField(payload, "permission_mode") === AUTO_MODE) return denyForExplicitValues(toolArgs, choices, note, hint, fires);
+  if (autoMode) return denyOrPass([explicitValuesDenial(toolArgs, choices, note, hint, fires)]);
   fires.append(RULE, "record", { detail: note });
   const values = Object.fromEntries(assigned.map(([key, [value]]) => [key, value]));
   return protocol.rewriteInput({ ...toolArgs, ...values }, note, hint);
 }
 
-function denyForExplicitValues(
+function denyOrPass(denials: ReadonlyArray<Denial | null>): number {
+  const found = denials.filter((denial): denial is Denial => denial !== null);
+  if (found.length === 0) return protocol.EXIT_PASS;
+  const concreteSteps = found.map((denial) => denial.nextStep).filter((step) => step !== protocol.ASK_USER);
+  const nextStep = concreteSteps.length > 0 ? [...new Set(concreteSteps)].join(" ") : protocol.ASK_USER;
+  const summary = found.map((denial) => denial.summary).join("; ");
+  return protocol.deny(protocol.formatMessage(HOOK, summary, found.flatMap((denial) => denial.bullets), nextStep));
+}
+
+function explicitValuesDenial(
   toolArgs: Payload, choices: ReadonlyArray<readonly [string, Choice | null]>, note: string, hint: string | null, fires: FireLog,
-): number {
+): Denial {
   fires.append(RULE, "deny", { detail: `auto mode: ${note}` });
   const values = choices
     .map(([key, choice]) => [key, choice ? choice[0] : textField(toolArgs, key)] as const)
@@ -123,23 +145,25 @@ function denyForExplicitValues(
     .join(", ");
   const text = `Issue the same Agent call again with ${values} set (${note}). Auto mode reviews the call as written, ` +
     "so a hook rewrite would be refused as unreviewed input." + (hint === null ? "" : ` ${hint}`);
-  return protocol.deny(protocol.formatMessage(HOOK, "name the model and effort in the call", [[RULE, text]], AUTO_MODE_NEXT_STEP));
+  return { summary: "name the model and effort in the call", bullets: [[RULE, text]], nextStep: AUTO_MODE_NEXT_STEP };
 }
 
-function denyOnceWithoutBriefSkill(payload: Payload, tool: string, toolArgs: Payload, fires: FireLog): string | null {
+function briefSkillDenial(payload: Payload, tool: string, toolArgs: Payload, fires: FireLog): Denial | null {
   try {
     const session = getField(payload, "session_id");
     const transcript = getField(payload, "transcript_path");
     if (!isNonEmptyString(session) || !isNonEmptyString(transcript) || !isOwnerBriefDispatch(payload, tool, toolArgs)) return null;
     if (briefSkillState(transcript) !== "not-loaded") return null;
-    if (!claimSessionMarker(session, BRIEF_SKILL_DENY_MARKER)) {
+    const turn = briefSkillDenyTurn(session, transcript);
+    if (turn === "spent") {
       fires.append(K4, "pass", { detail: "dispatch before a brief skill loaded, after this session's one deny" });
       return null;
     }
-    fires.append(K4, "deny", { detail: "dispatch before a brief skill loaded" });
+    const detail = turn === "first" ? "dispatch before a brief skill loaded" : "dispatch before a brief skill loaded, in the response of this session's deny";
+    fires.append(K4, "deny", { detail });
     const text = "This call hands work to an agent, and this session has loaded neither /deepening-prompts nor /authoring-agents. " +
-      "This deny comes once per session.";
-    return protocol.formatMessage(HOOK, "load a brief skill before the first dispatch", [[K4, text]], LOAD_BRIEF_SKILL);
+      "This deny covers the dispatches of one response, once per session.";
+    return { summary: "load a brief skill before the first dispatch", bullets: [[K4, text]], nextStep: LOAD_BRIEF_SKILL };
   } catch (error) {
     fires.append(K4, "error", { detail: describeError(error) });
     return null;
@@ -172,10 +196,51 @@ function judgeBriefSkillLines(lines: Iterable<string>): BriefSkillState {
     if (BRIEF_SKILL_LOADED.test(line)) return "loaded";
     if (!ownerPromptSeen && line.includes(OWNER_ORIGIN_TEXT)) {
       const entry = parseEntry(line);
-      ownerPromptSeen = entry !== null && getField(entry, "isSidechain") !== true && isOwnerPrompt(entry);
+      ownerPromptSeen = entry !== null && getField(entry, "isSidechain") !== true && isOwnerPrompt(entry) && !isScheduledRunStart(entry);
     }
   }
   return ownerPromptSeen ? "not-loaded" : "no-owner-prompt";
+}
+
+function isScheduledRunStart(entry: Entry): boolean {
+  const origin = getField(entry, "origin");
+  if (isRecord(origin) && getField(origin, "subkind") === SCHEDULED_TRIGGER) return true;
+  return (textOf(contentOf(entry)) ?? "").trimStart().startsWith(SCHEDULED_TASK_TAG);
+}
+
+function briefSkillDenyTurn(session: string, transcript: string): DenyTurn {
+  const response = latestResponseKey(transcript);
+  if (claimSessionMarker(session, BRIEF_SKILL_DENY_MARKER, JSON.stringify({ response }))) return "first";
+  const recorded = recordedDenyResponse(sessionMarkerPath(session, BRIEF_SKILL_DENY_MARKER));
+  return recorded === UNRECORDED || recorded === response ? "same-response" : "spent";
+}
+
+function latestResponseKey(transcript: string): string | null {
+  for (const line of linesFromEnd(transcript)) {
+    if (!line.includes(ASSISTANT_TYPE_TEXT)) continue;
+    const entry = parseEntry(line);
+    if (entry === null || getField(entry, "type") !== "assistant" || getField(entry, "isSidechain") === true) continue;
+    if (isNonEmptyString(getField(entry, "ranByToolUseId"))) continue;
+    const requestId = getField(entry, "requestId");
+    if (isNonEmptyString(requestId)) return requestId;
+    const message = getField(entry, "message");
+    const messageId = isRecord(message) ? getField(message, "id") : null;
+    if (isNonEmptyString(messageId)) return messageId;
+  }
+  return null;
+}
+
+function recordedDenyResponse(marker: string): string | null | typeof UNRECORDED {
+  let record: unknown;
+  try {
+    record = JSON.parse(readFileSync(marker, "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) return UNRECORDED;
+    throw error;
+  }
+  if (!isRecord(record)) return UNRECORDED;
+  const response = getField(record, "response");
+  return typeof response === "string" ? response : null;
 }
 
 function briefHint(payload: Payload, toolArgs: Payload, agentType: string, fires: FireLog): string | null {
@@ -192,11 +257,15 @@ function briefHint(payload: Payload, toolArgs: Payload, agentType: string, fires
   return BRIEF_HINT;
 }
 
-function claimSessionMarker(session: string, name: string): boolean {
-  const marker = joinPath(dataDir(), "state", "keel", "sessions", `${session.replace(STATE_NAME_UNSAFE, "_")}.${name}`);
+function sessionMarkerPath(session: string, name: string): string {
+  return joinPath(dataDir(), "state", "keel", "sessions", `${session.replace(STATE_NAME_UNSAFE, "_")}.${name}`);
+}
+
+function claimSessionMarker(session: string, name: string, content = ""): boolean {
+  const marker = sessionMarkerPath(session, name);
   mkdirSync(dirname(marker), { recursive: true });
   try {
-    writeFileSync(marker, "", { flag: "wx" });
+    writeFileSync(marker, content, { flag: "wx" });
   } catch (error) {
     if (isSystemError(error) && error.code === "EEXIST") return false;
     throw error;
@@ -225,20 +294,20 @@ function resolveEffort(effort: string, judgment: boolean): Choice | null {
   return judgment ? ["high", "judgment marker"] : ["medium", "default"];
 }
 
-function checkWorkflowScript(toolArgs: Payload, fires: FireLog): number {
-  if (isNonEmptyString(getField(toolArgs, "resumeFromRunId"))) return protocol.EXIT_PASS;
+function workflowScriptDenial(toolArgs: Payload, fires: FireLog): Denial | null {
+  if (isNonEmptyString(getField(toolArgs, "resumeFromRunId"))) return null;
   const script = workflowScript(toolArgs);
-  if (!script || !script.includes("agent(")) return protocol.EXIT_PASS;
+  if (!script || !script.includes("agent(")) return null;
   const missing = REQUIRED_SCRIPT_OPTIONS.filter(([, pattern]) => !pattern.test(script)).map(([key]) => key);
   if (missing.length === 0) {
     fires.append(RULE, "pass");
-    return protocol.EXIT_PASS;
+    return null;
   }
   fires.append(RULE, "deny", { detail: `workflow script names no ${missing.join("/")}` });
   let text = `The agent() calls name no opts.${missing.join(" / opts.")}, so every agent inherits main's. ${WORKFLOW_GUIDE}`;
   const scriptPath = getField(toolArgs, "scriptPath");
   if (isNonEmptyString(scriptPath)) text += ` Edit ${scriptPath} and invoke it again.`;
-  return protocol.deny(protocol.formatMessage(HOOK, "workflow agents need a model and an effort", [[RULE, text]]));
+  return { summary: "workflow agents need a model and an effort", bullets: [[RULE, text]], nextStep: protocol.ASK_USER };
 }
 
 function readAgentFile(agentType: string, cwd: string): AgentFile {

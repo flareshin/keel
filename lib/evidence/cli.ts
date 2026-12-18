@@ -13,6 +13,7 @@ import * as compileCache from './compile-cache.ts';
 import * as env from './env.ts';
 import * as gc from './gc.ts';
 import * as gitcmd from './gitcmd.ts';
+import { securityWarningOn } from './hand_back.ts';
 import * as prepare from './prepare.ts';
 import { pushReadiness } from './readiness.ts';
 import * as registry from './registry.ts';
@@ -297,8 +298,18 @@ function approve(rest: string[]): number {
   const positional = rest.filter((arg) => !arg.startsWith('--'));
   if (positional.length !== 1 || flags.some((flag) => flag !== '--read')) throw new writers.Usage('keel approve <root_run_id> [--read]');
   const kind = flags.includes('--read') ? 'ack' : 'approval';
+  warnAboutFlaggedReviews(positional[0]!);
   seams.print(writers.writeApproval(positional[0]!, kind));
   return EXIT_OK;
+}
+
+function warnAboutFlaggedReviews(rootRunId: string): void {
+  for (const chain of writers.newestChains(rootRunId).values()) {
+    for (const link of chain.links) {
+      const warning = securityWarningOn(link);
+      if (warning !== null) printErrorLine(`Claude Code flagged the report of review ${link.run_id}: ${warning}`);
+    }
+  }
 }
 
 function snapshot(rest: string[]): number {

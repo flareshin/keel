@@ -5,6 +5,7 @@ import type { JsonValue } from '../../measure/lib/measurekit/json.ts';
 import * as affected from '../precheck/affected.ts';
 import { ruleCheckLines, typecheck } from '../precheck/author.ts';
 import { bindPrecheck, censusBeforeRerun, missingRunnableTestReason, precheckRequirement } from '../precheck/binding.ts';
+import { renderCommentScan, scanWorkingTree } from '../precheck/comment-scan.ts';
 import { renderCensus, renderRerun, summarizeCensus, summarizeRerun } from '../precheck/render.ts';
 import * as autoMerge from './auto_merge.ts';
 import { buildChains } from './chain.ts';
@@ -43,7 +44,8 @@ const USAGE = `usage:
   keel precheck run --repo <path> --base <ref>
   keel precheck rerun --repo <path> --base <ref> --census <file>
   keel precheck bind --repo <path> --base <sha> --end <sha> --tree <precheck tree>
-  keel precheck required --repo <path> --base <sha> --end <sha>`;
+  keel precheck required --repo <path> --base <sha> --end <sha>
+  keel comments scan --repo <path> --base <ref>   (is there any comment to judge? exit 1 = dispatch the comment-reviewer)`;
 const PROMOTE_USAGE = 'keel approve --promote <owner/repo> <sha>';
 const EXIT_OK = 0;
 const EXIT_NOT_READY = 1;
@@ -69,6 +71,8 @@ const PRECHECK_BIND_OPTIONS = new Set(['--repo', '--base', '--end', '--tree']);
 const PRECHECK_REQUIRED_OPTIONS = new Set(['--repo', '--base', '--end']);
 const PRECHECK_RUN_OPTIONS = new Set(['--repo', '--base']);
 const PRECHECK_RERUN_OPTIONS = new Set(['--repo', '--base', '--census']);
+const COMMENTS_SCAN_OPTIONS = new Set(['--repo', '--base']);
+const COMMENTS_SCAN_USAGE = 'keel comments scan --repo <path> --base <ref>';
 const TEST_AFFECTED_OPTIONS = new Set(['--base']);
 const DEFAULT_AFFECTED_BASE = 'origin/HEAD';
 const SET_ORIGIN_HEAD_HINT = '; run `git remote set-head origin --auto` or pass --base <ref>';
@@ -98,7 +102,7 @@ export async function main(argv: string[]): Promise<number> {
 async function dispatch(argv: string[]): Promise<number> {
   if (argv.length === 0) throw new writers.Usage('missing command');
   const commands: Record<string, (rest: string[]) => number | Promise<number>> = {
-    test: runTest, home, update, approve, snapshot, evidence, review, precheck,
+    test: runTest, home, update, approve, snapshot, evidence, review, precheck, comments,
   };
   const command = Object.hasOwn(commands, argv[0]!) ? commands[argv[0]!] : undefined;
   if (command === undefined) throw new writers.Usage('unknown command ' + argv[0]);
@@ -216,6 +220,16 @@ async function precheckRerun(rest: string[]): Promise<number> {
     if (error instanceof RerunRefused) throw new writers.Refused(error.message);
     throw error;
   }
+}
+
+function comments(rest: string[]): number {
+  if (rest[0] !== 'scan') throw new writers.Usage(COMMENTS_SCAN_USAGE);
+  const { base, repoRoot, reviewBase } = resolvePrecheckTarget(rest.slice(1), COMMENTS_SCAN_OPTIONS, COMMENTS_SCAN_USAGE);
+  const tree = gitcmd.snapshotTree(repoRoot);
+  const scan = scanWorkingTree(repoRoot, reviewBase, tree);
+  if (scan.changedFiles === 0) throw new writers.Refused(`nothing changed since ${base}`);
+  printLine(renderCommentScan(scan, { tree, head: gitcmd.commitSha(repoRoot, 'HEAD')!, reviewBase }));
+  return scan.findings.length === 0 ? EXIT_OK : EXIT_NOT_READY;
 }
 
 function refuseWithoutRunnableTest(repoRoot: string, reviewBase: string, tree: string): void {

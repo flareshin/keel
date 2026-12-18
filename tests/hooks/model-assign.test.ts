@@ -655,4 +655,48 @@ describe("BriefSkillDenyOnceTest", () => {
     assert.deepEqual([result.code, result.stdout], [0, ""]);
     assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4").map((fire) => fire.outcome), ["error"]);
   });
+
+  it("autoModeDispatch_getsOnlyTheBriefSkillDeny_whenTheCallNamesTheModelAndEffort", () => {
+    const input = { description: "d", prompt: "analyze the log", model: "sonnet", effort: "medium" };
+    const payload = { ...preToolUse("Agent", input, sandbox.root, ownerSession()), permission_mode: "auto" };
+
+    const result = sandbox.runHook(MODEL_ASSIGN, { payload });
+
+    assertBriefSkillDeny(result);
+    assert.ok(!result.stderr.includes("[C-dispatch]"), result.stderr);
+    assert.deepEqual(sandbox.fires().map((fire) => [fire.rule_id, fire.outcome]), [["K4", "deny"]]);
+  });
+
+  it("defaultModeDispatch_getsOnlyTheBriefSkillDeny_whenTheCallOmitsTheModelAndEffort", () => {
+    const payload = preToolUse("Agent", { description: "d", prompt: "analyze the log" }, sandbox.root, ownerSession());
+
+    const result = sandbox.runHook(MODEL_ASSIGN, { payload });
+
+    assertBriefSkillDeny(result);
+    assert.ok(!result.stderr.includes("[C-dispatch]"), result.stderr);
+    assert.deepEqual(sandbox.fires().map((fire) => [fire.rule_id, fire.outcome]), [["K4", "deny"]]);
+  });
+
+  it("dispatch_passesWithoutAK4Fire_whenThePayloadNamesNoSession", () => {
+    const input = { description: "d", prompt: "analyze the log", model: "sonnet", effort: "medium" };
+    const payload = { ...preToolUse("Agent", input, sandbox.root, ownerSession()), session_id: "" };
+
+    const result = sandbox.runHook(MODEL_ASSIGN, { payload });
+
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+  });
+
+  for (const transcriptPath of [null, 42]) {
+    it(`dispatch_passesWithoutAK4Fire_whenTheTranscriptPathIs_${transcriptPath}`, () => {
+      const input = { description: "d", prompt: "analyze the log", model: "sonnet", effort: "medium" };
+      ownerSession();
+      const payload = { ...preToolUse("Agent", input, sandbox.root), transcript_path: transcriptPath };
+
+      const result = sandbox.runHook(MODEL_ASSIGN, { payload });
+
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+      assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+    });
+  }
 });

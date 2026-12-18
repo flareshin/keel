@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 import { ADVISOR_CUE } from '../../hooks/ship-gate/advisor-cue.ts';
+import { MAX_JSON_DEPTH } from '../../measure/lib/measurekit/json.ts';
 import { iterRegistrations } from '../../measure/lib/measurekit/hook_settings.ts';
 import { KEEL_HOME, Run, Sandbox } from './helpers.ts';
 
@@ -180,6 +181,23 @@ describe('AdvisorCueTest', () => {
   test('preToolUse_staysSilentWithoutStderr_whenTheTranscriptCannotBeRead', (t) => {
     const sandbox = sandboxFor(t);
     assertSilent(sandbox, preToolUse(sandbox, UNADVISED_TURN, edit(), { transcript_path: join(sandbox.root, 'missing.jsonl') }));
+  });
+
+  test('preToolUse_passesAndRecordsAK1Error_whenATurnLineNestsPastTheJsonDepthLimit', (t) => {
+    const sandbox = sandboxFor(t);
+    const transcript = sandbox.mainTranscript();
+    const deep = '['.repeat(MAX_JSON_DEPTH + 1) + ']'.repeat(MAX_JSON_DEPTH + 1);
+    writeFileSync(transcript, UNADVISED_TURN.map((line) => JSON.stringify(line) + '\n').join('') + `{"type":"user","deep":${deep}}\n`);
+
+    const run = runCue(sandbox, {
+      session_id: 's1', transcript_path: transcript, hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: edit().input, tool_use_id: PENDING,
+    });
+
+    assert.deepEqual([run.rc, run.stdout], [0, '']);
+    assert.deepEqual(
+      sandbox.fires().map((fire) => [fire.rule_id, fire.outcome, fire.detail]),
+      [[RULE, 'error', `RecursionError: JSON nesting is deeper than ${MAX_JSON_DEPTH} levels`]],
+    );
   });
 
   test('malformedPayload_passesWithoutOutput', (t) => {

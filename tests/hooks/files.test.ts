@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { isDirectory, isFile, linesFromEnd, resolveSymlinksKeepingMissingTail } from "../../hooks/lib/hookkit/files.ts";
@@ -64,5 +65,21 @@ describe("hookkit files", () => {
     writeFileSync(path, "");
     assert.deepEqual([...linesFromEnd(path)], [""]);
     assert.throws(() => [...linesFromEnd(join(sandbox.root, "absent"))], { code: "ENOENT" });
+  });
+
+  it("linesFromEnd releases its descriptor when read to the end and when the reader stops early", () => {
+    const path = join(sandbox.root, "lines.jsonl");
+    writeFileSync(path, "a\nb\nc\n");
+    const freeDescriptor = openSync(path, "r");
+    closeSync(freeDescriptor);
+
+    assert.equal([...linesFromEnd(path)].length, 4);
+    const stoppedEarly = linesFromEnd(path, 1);
+    stoppedEarly.next();
+    stoppedEarly.return(undefined);
+    const nextDescriptor = openSync(path, "r");
+    closeSync(nextDescriptor);
+
+    assert.equal(nextDescriptor, freeDescriptor);
   });
 });

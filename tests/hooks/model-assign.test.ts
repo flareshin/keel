@@ -634,6 +634,22 @@ describe("BriefSkillDenyOnceTest", () => {
     });
   }
 
+  it("taskDispatch_isDenied_whenNoBriefSkillIsLoaded", () => {
+    assertBriefSkillDeny(dispatchIn(ownerSession(), "Task", { description: "d", prompt: "analyze the log", model: "sonnet", effort: "medium" }));
+  });
+
+  it("otherTool_passesWithoutAFire_inAnUnloadedOwnerSession", () => {
+    const result = dispatchIn(ownerSession(), "Bash", { command: "ls" });
+
+    assert.deepEqual([result.code, result.stdout, sandbox.fires()], [0, "", []]);
+  });
+
+  it("dispatch_isDenied_whenANewerTranscriptLineNestsPastTheJsonDepthLimit", () => {
+    const deep = "[".repeat(MAX_JSON_DEPTH + 1) + "]".repeat(MAX_JSON_DEPTH + 1);
+
+    assertBriefSkillDeny(dispatchIn(ownerSession(`{"type":"user","deep":${deep}}\n`)));
+  });
+
   it("workflowResume_passes", () => {
     const result = dispatchIn(ownerSession(), "Workflow", { resumeFromRunId: "wf-1" });
     assert.deepEqual([result.code, result.stdout], [0, ""]);

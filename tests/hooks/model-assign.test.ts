@@ -616,6 +616,24 @@ describe("BriefSkillDenyOnceTest", () => {
     });
   }
 
+  for (const subagentType of ["comment-reviewer", "auditor", "reporter"]) {
+    it(`dispatch_passes_forTheLinkInstallReviewAgent_${subagentType}`, () => {
+      const result = dispatchIn(ownerSession(), "Agent", { subagent_type: subagentType });
+
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+    });
+  }
+
+  for (const name of ["lens-review", "adversarial-audit"]) {
+    it(`workflow_passes_forTheLinkInstallReviewWorkflow_${name}`, () => {
+      const result = dispatchIn(ownerSession(), "Workflow", { name, args: { prepared: {} } });
+
+      assert.deepEqual([result.code, result.stdout], [0, ""]);
+      assert.deepEqual(sandbox.fires().filter((fire) => fire.rule_id === "K4"), []);
+    });
+  }
+
   it("workflowResume_passes", () => {
     const result = dispatchIn(ownerSession(), "Workflow", { resumeFromRunId: "wf-1" });
     assert.deepEqual([result.code, result.stdout], [0, ""]);

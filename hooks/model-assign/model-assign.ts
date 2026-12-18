@@ -31,9 +31,9 @@ const BRIEF_HINT_MIN_CHARS = 500;
 const BRIEF_HINT_OWNERS: ReadonlySet<string> = new Set(["keel:auditor", "keel:reporter", "keel:comment-reviewer"]);
 const K4 = "K4";
 const NOT_OWNER_BRIEF_TYPES: ReadonlySet<string> = new Set([
-  ...BRIEF_HINT_OWNERS, "keel-comment-reviewer", "explore", "web-fetch", "claude-code-guide", "statusline-setup",
+  ...[...BRIEF_HINT_OWNERS].map(withoutPluginPrefix), "keel-comment-reviewer", "explore", "web-fetch", "claude-code-guide", "statusline-setup",
 ]);
-const REVIEW_WORKFLOWS: ReadonlySet<string> = new Set(["keel:lens-review", "keel:adversarial-audit"]);
+const REVIEW_WORKFLOWS: ReadonlySet<string> = new Set(["lens-review", "adversarial-audit"]);
 const OWNER_ORIGIN_TEXT = '"human"';
 const ASSISTANT_TYPE_TEXT = '"type":"assistant"';
 const SCHEDULED_TRIGGER = "scheduled-trigger";
@@ -172,8 +172,12 @@ function briefSkillDenial(payload: Payload, tool: string, toolArgs: Payload, fir
 
 function isOwnerBriefDispatch(payload: Payload, tool: string, toolArgs: Payload): boolean {
   if (protocol.isSubagent(payload)) return false;
-  if (tool === "workflow") return !isNonEmptyString(getField(toolArgs, "resumeFromRunId")) && !REVIEW_WORKFLOWS.has(lowerText(toolArgs, "name"));
-  return (tool === "agent" || tool === "task") && !NOT_OWNER_BRIEF_TYPES.has(lowerText(toolArgs, "subagent_type"));
+  if (tool === "workflow") return !isNonEmptyString(getField(toolArgs, "resumeFromRunId")) && !REVIEW_WORKFLOWS.has(withoutPluginPrefix(lowerText(toolArgs, "name")));
+  return (tool === "agent" || tool === "task") && !NOT_OWNER_BRIEF_TYPES.has(withoutPluginPrefix(lowerText(toolArgs, "subagent_type")));
+}
+
+function withoutPluginPrefix(name: string): string {
+  return name.startsWith(KEEL_PLUGIN_PREFIX) ? name.slice(KEEL_PLUGIN_PREFIX.length) : name;
 }
 
 function lowerText(toolArgs: Payload, key: string): string {

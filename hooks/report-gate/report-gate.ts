@@ -32,6 +32,7 @@ const TRANSCRIPT_REREADS = 15;
 const TRANSCRIPT_REREAD_MS = 100;
 const DIGIT = "\\p{Nd}";
 
+const COMMENT_REVIEW_SUMMARY = ["comments", "delete", "must_kill", "encode", "keep"].reduce((line, count) => `${line} ${count}=${DIGIT}+`, `files=[1-9]${DIGIT}*`);
 const EVIDENCE_RE = new RegExp(
   `Tests run:${SPACE_CLASS}*${DIGIT}` +
   `|${WORD_BOUNDARY}${DIGIT}+${SPACE_CLASS}+pass(?:ed|ing)${WORD_BOUNDARY}` +
@@ -40,6 +41,7 @@ const EVIDENCE_RE = new RegExp(
   `|${WORD_BOUNDARY}Ran ${DIGIT}+ tests?${WORD_BOUNDARY}|#${SPACE_CLASS}*pass${SPACE_CLASS}+${DIGIT}` +
   `|exit(?:ed)?(?:${SPACE_CLASS}+(?:with${SPACE_CLASS}+)?(?:code|status))?[:= ]*0${WORD_BOUNDARY}|\\$\\?${SPACE_CLASS}*=?${SPACE_CLASS}*0` +
   `|grep${SPACE_CLASS}+-c|wc${SPACE_CLASS}+-[lc]|diff --git|files? changed|[${WORD_CHARS}./~-]+\\.[A-Za-z]{1,5}:${DIGIT}+` +
+  `|^${SPACE_CLASS}*${COMMENT_REVIEW_SUMMARY}${SPACE_CLASS}*$` +
   `|UNVERIFIED${SPACE_CLASS}*:|NOT VERIFIED`,
   "iu",
 );

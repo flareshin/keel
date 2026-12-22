@@ -11,6 +11,7 @@ const RULE = "K4";
 const CUE_MAX_PROMPT_CHARS = 500;
 const SLASH_COMMAND = "/";
 export const BRIEF_SKILL_LOADED = /Base directory for this skill: [^"\n]*\/skills\/(?:deepening-prompts|authoring-agents)(?![\w-])/u;
+const ATTACHMENT_TYPE_TEXT = '"type":"attachment"';
 export const DELEGATION_CUE =
   "[K4] keel: if you hand this request to an agent, load /deepening-prompts before you write the brief " +
   "(/authoring-agents for a new agent or brief form); a fully specified or mechanical task goes through as written.";
@@ -30,11 +31,11 @@ export function cueDelegation(payload: Payload): number {
 function needsCue(payload: Payload): boolean {
   const prompt = textField(payload, "prompt").trim();
   if (prompt === "" || prompt.length > CUE_MAX_PROMPT_CHARS || prompt.startsWith(SLASH_COMMAND)) return false;
-  return !briefSkillLoaded(textField(payload, "transcript_path"));
+  const transcriptPath = textField(payload, "transcript_path");
+  const transcript = transcriptPath === "" ? null : tryReadText(transcriptPath);
+  return transcript === null || !(BRIEF_SKILL_LOADED.test(transcript) || alreadyCued(transcript));
 }
 
-function briefSkillLoaded(transcriptPath: string): boolean {
-  if (transcriptPath === "") return false;
-  const transcript = tryReadText(transcriptPath);
-  return transcript !== null && BRIEF_SKILL_LOADED.test(transcript);
+function alreadyCued(transcript: string): boolean {
+  return transcript.split("\n").some((line) => line.includes(DELEGATION_CUE) && line.includes(ATTACHMENT_TYPE_TEXT));
 }

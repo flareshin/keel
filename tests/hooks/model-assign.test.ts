@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { assertBulletIdsSeeded, assertFired, HookSandbox, KEEL_HOME, MODEL_ASSIGN, preToolUse, SESSION_ID } from "./helpers.ts";
-import { LOAD_BRIEF_SKILL } from "../../hooks/model-assign/model-assign.ts";
+import { LOAD_BRIEF_SKILL, SET_AGENT_OPTS } from "../../hooks/model-assign/model-assign.ts";
 import type { HookResult } from "./helpers.ts";
 import { MAX_JSON_DEPTH } from "../../measure/lib/measurekit/json.ts";
 
@@ -417,6 +417,7 @@ describe("WorkflowScriptTest", () => {
     const result = workflow({ script: "await agent('probe', {effort: 'medium'})" });
     assert.equal(result.code, 2);
     assert.match(result.stderr, /opts\.model/);
+    assert.equal(result.stderr.trimEnd().split("\n").at(-1), SET_AGENT_OPTS);
     assertBulletIdsSeeded(result.stderr);
     assertFired(sandbox, "C-dispatch", "deny", "model-assign");
   });
@@ -582,7 +583,7 @@ describe("BriefSkillDenyOnceTest", () => {
     const result = dispatchIn(ownerSession(), "Workflow", { script: "await agent('probe', {effort: 'medium'})" });
     assert.equal(result.code, 2);
     assert.ok(result.stderr.includes("- [K4] ") && result.stderr.includes("- [C-dispatch] The agent() calls name no opts.model"), result.stderr);
-    assert.equal(result.stderr.trimEnd().split("\n").at(-1), LOAD_BRIEF_SKILL);
+    assert.equal(result.stderr.trimEnd().split("\n").at(-1), `${LOAD_BRIEF_SKILL} ${SET_AGENT_OPTS}`);
   });
 
   for (const [label, start] of [

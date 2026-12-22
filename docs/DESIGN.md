@@ -479,7 +479,7 @@ smoke checks (kind × scope): ledger-format, id-unique, caps (each), id-tagging 
 | git-guard | live-checkout writes, state-moving git commands (5.6) | C-isolation | deny |
 | git-guard | overlay repo rules | the row's `rule_id` | deny |
 | git-guard | a violation of a `status=observe` row (§4) | the row's id | would-deny |
-| report-gate | evidence token (done/pass claim without evidence; the comment reviewer's summary line over at least one file counts) | K2 | deny / warn / pass |
+| report-gate | evidence token (done/pass claim without evidence; a report that is only the comment reviewer's summary line over at least one file counts) | K2 | deny / warn / pass |
 | report-gate | `[SCOPE]` check | K5 | deny |
 | report-gate | review evidence written / refused by `write-review` / skipped because the reviewer edited | K1 | record / warn |
 | report-gate, ship-gate | expected payload field missing (5.6) | the hook's first id here | contract-miss |

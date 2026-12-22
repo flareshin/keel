@@ -41,7 +41,7 @@ const EVIDENCE_RE = new RegExp(
   `|${WORD_BOUNDARY}Ran ${DIGIT}+ tests?${WORD_BOUNDARY}|#${SPACE_CLASS}*pass${SPACE_CLASS}+${DIGIT}` +
   `|exit(?:ed)?(?:${SPACE_CLASS}+(?:with${SPACE_CLASS}+)?(?:code|status))?[:= ]*0${WORD_BOUNDARY}|\\$\\?${SPACE_CLASS}*=?${SPACE_CLASS}*0` +
   `|grep${SPACE_CLASS}+-c|wc${SPACE_CLASS}+-[lc]|diff --git|files? changed|[${WORD_CHARS}./~-]+\\.[A-Za-z]{1,5}:${DIGIT}+` +
-  `|${WORD_BOUNDARY}${COMMENT_REVIEW_SUMMARY}${WORD_BOUNDARY}` +
+  `|^${SPACE_CLASS}*${COMMENT_REVIEW_SUMMARY}${SPACE_CLASS}*$` +
   `|UNVERIFIED${SPACE_CLASS}*:|NOT VERIFIED`,
   "iu",
 );

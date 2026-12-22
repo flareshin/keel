@@ -121,9 +121,18 @@ describe("HandbackEvidenceTest", () => {
     assertFired(sandbox, "K2", "pass", "report-gate");
   });
 
-  for (const summary of ["files=0 comments=0 delete=0 must_kill=0 encode=0 keep=0", "files=59 comments=0"]) {
-    it(`handback_deniesWithK2_whenTheCommentSummaryCoversNothingOrIsPartial_${summary.length}`, () => {
-      assert.equal(handback(summary, { brief: "[EVIDENCE] review the comments" }).code, 2);
+  it("hasEvidenceToken_acceptsTheSummaryFormatTheCommentReviewerIsGiven", () => {
+    const template = /`(files=<n>[^`]*)`/.exec(readFileSync(join(KEEL_HOME, "agents", "comment-reviewer.md"), "utf8"))?.[1] ?? "";
+    assert.equal(hasEvidenceToken(template.replaceAll("<n>", "3")), true, template);
+  });
+
+  for (const [label, report] of [
+    ["coversNoFile", "files=0 comments=0 delete=0 must_kill=0 encode=0 keep=0"],
+    ["isPartial", "files=59 comments=0"],
+    ["isRelayedInAnotherReport", "Implemented the change, all tests pass.\nfiles=7 comments=0 delete=0 must_kill=0 encode=0 keep=0"],
+  ] as const) {
+    it(`handback_deniesWithK2_whenTheCommentSummary_${label}`, () => {
+      assert.equal(handback(report, { brief: "[EVIDENCE] review the comments" }).code, 2);
     });
   }
 

@@ -14,8 +14,11 @@ const FRONTMATTER = /^---\n([\s\S]*?)\n---(\n|$)/
 const RESEARCH_ROLE = /research/i
 const NEGATED_RESEARCH = /\b(?:not|never)\s+(?:for\s+)?research/i
 const QUOTED_NUMBERS = /\b(?:exact (?:quotes?|text|words|wording)|verbatim|raw output)\b/i
-const EFFORT_LIMIT = String.raw`(?<!\bAPI )\b(?:search|fetch|tool|call) limit`
-const BUDGET = new RegExp(String.raw`\b(?:budget\b|(?:stop|reach|hit)\b[^.\n]{0,40}${EFFORT_LIMIT}\b|(?:the|your) limit (?:runs|ran) out\b)|${EFFORT_LIMIT} (?:runs|ran) out\b`, "i")
+const SENTENCE_END = /[.;]|\n(?=\s*(?:[-*\n]|\d))/
+const OWN_LIMIT = /\b(?:the|your|an?|brief's)\s+(?:(?:search|fetch|tool|call|tool\s+call)\s+)?limit\b/i
+const PRODUCT = /\b(?:plan|product|vendor|customer)s?\b/i
+const LIMIT_SPENT = /\b(?:stops?|reach(?:es|ed)?|hits?|runs\s+out|ran\s+out)\b/i
+const AGENT_REACTION = /\b(?:stops?|returns?|partial|incomplete|gaps?)\b/i
 const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
 
 const { values } = parseArgs({ options: { repo: { type: "string" }, base: { type: "string" }, head: { type: "string" } } })
@@ -88,8 +91,18 @@ function problemsOf(file: string, text: string): string[] {
 function researchBodyProblems(body: string): string[] {
   const problems: string[] = []
   if (!QUOTED_NUMBERS.test(body)) problems.push("a research agent does not ask for key numbers as exact quotes or raw output")
-  if (!(BUDGET.test(body) && BUDGET_RETURN.test(body))) problems.push("a research agent does not say what it returns when its budget runs out")
+  if (!(namesBudget(body) && BUDGET_RETURN.test(body))) problems.push("a research agent does not say what it returns when its budget runs out")
   return problems
+}
+
+function namesBudget(body: string): boolean {
+  return /\bbudget\b/i.test(body) || body.split(SENTENCE_END).some(sentenceBoundsTheAgent)
+}
+
+function sentenceBoundsTheAgent(sentence: string): boolean {
+  const limit = OWN_LIMIT.exec(sentence)
+  if (limit === null || PRODUCT.test(sentence.slice(0, limit.index))) return false
+  return LIMIT_SPENT.test(sentence) && AGENT_REACTION.test(sentence)
 }
 
 const changedFiles = runGitOrThrow(repo, ["diff", "-z", "--name-only", "--diff-filter=AMR", base, head]).split("\0").filter((file) => file !== "")

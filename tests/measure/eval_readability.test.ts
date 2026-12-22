@@ -325,11 +325,19 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "When you reach the call limit, return partial findings.",
     "If your limit runs out, mark the reply incomplete.",
     "If a search limit runs out, list the gaps.",
+    "When the search limit is reached, list the plans left unread as gaps.",
+    "If the tool call limit is hit, return partial findings.",
+    "When the brief's limit runs out, mark the reply incomplete.",
+    "An agent that reaches the fetch limit returns an incomplete reply.",
   ]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
     })
   }
+
+  it("evalGraderDiff_acceptsABudgetSentenceWrappedOverTwoLines", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Return partial findings when you reach the search", "limit."]), { signals: [] })
+  })
 
   for (const phrasing of [
     "Limit the table to ten rows, note each plan's usage limit, and list the gaps.",
@@ -338,6 +346,13 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "Note how soon customers hit the API call limit, and list the gaps.",
     "Say what each plan does when an API call limit runs out, and list the gaps.",
     "Say what each plan does when its usage limit runs out, and list the gaps.",
+    "Record what each plan does when its call limit runs out, and list the gaps.",
+    "Say what the plan does when the call limit is reached, and list the gaps.",
+    "Say what a customer sees when the call limit is reached, and list the gaps.",
+    "Note whether the vendor stops service at the call limit, and list the gaps.",
+    "Check how the product behaves when you hit the tool limit, and list the gaps.",
+    "Record the search limit and list the gaps.",
+    "List the gaps. When the call limit is reached, note what the plan does.",
   ]) {
     it(`evalGraderDiff_reportsALimitThatBoundsNoResearchEffort_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), {

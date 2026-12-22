@@ -6,4 +6,4 @@
 
 ### Fixed
 
-- The C-authoring-agents grader accepts "exact words" as a quote, and a search, fetch, tool or call limit the agent stops at, reaches or runs out of as a budget; a limit that is a fact about the product (a plan's API call limit) is not one. It had failed two agent definitions that carried both research items in those words.
+- The C-authoring-agents grader accepts "exact words" as a quote, and, as a budget, a sentence in which the agent's own search, fetch, tool or call limit is spent and the agent stops or returns; a limit of the product it researches (a plan's call limit) is not one. It had failed two agent definitions that carried both research items in those words.

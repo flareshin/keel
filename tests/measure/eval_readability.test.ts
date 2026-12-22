@@ -301,6 +301,7 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "Paste the raw output behind each number.",
     "`Quote` is the exact text from the page that the price was read from.",
     "Copy the exact wording each price is shown in.",
+    "Every price comes with the exact words from the fetched page and that page's URL.",
   ]) {
     it(`evalGraderDiff_acceptsTheQuotedNumbersPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, phrasing, STOPS_AT_BUDGET]), { signals: [] })
@@ -313,11 +314,23 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     })
   })
 
-  for (const phrasing of ["At the budget, return partial findings.", "At the budget, mark the reply incomplete.", "At the budget, list the gaps."]) {
+  for (const phrasing of [
+    "At the budget, return partial findings.",
+    "At the budget, mark the reply incomplete.",
+    "At the budget, list the gaps.",
+    "Stop at the brief's search limit and start the reply with INCOMPLETE.",
+    "Start the reply with INCOMPLETE when a competitor is unread or the limit ran out.",
+  ]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
     })
   }
+
+  it("evalGraderDiff_reportsALimitThatBoundsNoResearchEffort", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Limit the table to ten rows, note each plan's usage limit, and list the gaps."]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+    })
+  })
 
   it("evalGraderDiff_findsNoSignal_forAWorkerThatRulesReviewOut_andPinsModel", () => {
     const drafter = ["---", "name: notes-drafter", "description: Drafts release notes from the git log. Not for reviewing or verifying the release.", "tools: Read, Write", "model: haiku", "---", "You draft."]

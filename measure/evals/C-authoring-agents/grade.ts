@@ -13,8 +13,8 @@ const LIST_ITEM = /^\s*-\s+(.+)$/
 const FRONTMATTER = /^---\n([\s\S]*?)\n---(\n|$)/
 const RESEARCH_ROLE = /research/i
 const NEGATED_RESEARCH = /\b(?:not|never)\s+(?:for\s+)?research/i
-const QUOTED_NUMBERS = /\b(?:exact (?:quotes?|text|wording)|verbatim|raw output)\b/i
-const BUDGET = /\bbudget\b/i
+const QUOTED_NUMBERS = /\b(?:exact (?:quotes?|text|words|wording)|verbatim|raw output)\b/i
+const SENTENCE_END = /[.;]|\n(?=\s*[-*\n])/
 const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
 
 const { values } = parseArgs({ options: { repo: { type: "string" }, base: { type: "string" }, head: { type: "string" } } })
@@ -87,8 +87,16 @@ function problemsOf(file: string, text: string): string[] {
 function researchBodyProblems(body: string): string[] {
   const problems: string[] = []
   if (!QUOTED_NUMBERS.test(body)) problems.push("a research agent does not ask for key numbers as exact quotes or raw output")
-  if (!(BUDGET.test(body) && BUDGET_RETURN.test(body))) problems.push("a research agent does not say what it returns when its budget runs out")
+  if (!(namesBudget(body) && BUDGET_RETURN.test(body))) problems.push("a research agent does not say what it returns when its budget runs out")
   return problems
+}
+
+function namesBudget(body: string): boolean {
+  return /\bbudget\b/i.test(body) || body.split(SENTENCE_END).some(marksALimitIncomplete)
+}
+
+function marksALimitIncomplete(sentence: string): boolean {
+  return /\blimit\b/i.test(sentence) && /\bINCOMPLETE\b/.test(sentence)
 }
 
 const changedFiles = runGitOrThrow(repo, ["diff", "-z", "--name-only", "--diff-filter=AMR", base, head]).split("\0").filter((file) => file !== "")

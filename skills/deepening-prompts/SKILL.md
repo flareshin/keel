@@ -36,7 +36,7 @@ Deeper, not bigger: the scope and the deliverable stay what the owner asked for.
 
 ## Write the brief
 
-Use the `authoring-agents` brief and fold the answers into it so no section says the same thing twice: Outcome replaces Goal and why, Rawest source opens Target, Judge and Doubt make up Done when, and the Return shape lists the claims that survived, failed or went untested. The block sits on top, one or two sentences per line:
+Every brief, sent or saved as a file, opens with this block, directly under its title when it has one. Each of the five lines is the label, a colon and one or two sentences on that same line; Rawest source names its paths there. A heading such as `## Outcome` or a list further down does not replace a line:
 
 ```
 Outcome      : …
@@ -45,6 +45,8 @@ Method       : …
 Judge        : …
 Doubt        : …
 ```
+
+Below the block, add the `authoring-agents` sections without repeating it: Outcome stands in for Goal and why, Target adds detail to Rawest source, Done when adds only the checks Judge and Doubt leave out, and the Return shape lists the claims that survived, failed or went untested.
 
 Where the repository keeps briefs as files, write the brief there.
 

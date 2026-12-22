@@ -121,9 +121,10 @@ notices, so the pass ends with the scan's summary line and no agent. On
 `comment-reviewer` agent judges every comment in the files the diff changes
 against K5.14, and the author deletes what it lists as a comment-only commit,
 reshapes each `MUST KILL` symbol with a test, and offers each `ENCODE` check to the
-owner. The summary line and anything left open go in the reading guide's
-Decisions. Skip it for docs-only, smoke-only and trivial diffs (see Candidate and scope) and
-for a fix delta; a test-only diff still gets it, since K5.14 covers test code.
+owner. When the request limits the change ("nothing else changes"), the author
+leaves pre-existing comments in place and reports them open. The summary line and
+anything left open go in the reading guide's Decisions. Skip it for docs-only,
+smoke-only and trivial diffs (see Candidate and scope) and for a fix delta; a test-only diff still gets it, since K5.14 covers test code.
 
 [C-ui-check] For a candidate that changes a non-test UI file (`.tsx`, `.jsx`,
 `.vue`, `.svelte`, `.css`, `.scss`, `.sass`, `.less`, `.html`, `.htm`), open the changed

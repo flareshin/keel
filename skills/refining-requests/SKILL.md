@@ -1,6 +1,6 @@
 ---
 name: refining-requests
-description: Load first, before any lookup, when a request is ambiguous — turn it into an approved brief (goal, target, deliverable, scope, done-when) and ask only questions that change the work. Trigger; two or more plausible readings, no target or deliverable, a vague verb with no object ("clean it up", "improve this", "just handle it"). Do NOT use for a single-reading request, a step of an agreed plan, a pure question, or a request to write an agent brief on a named subject (deepening-prompts loads first and sends a real fork here).
+description: Load first, before any lookup, when a request is ambiguous — turn it into an approved brief (goal, target, deliverable, scope, done-when) and ask only questions that change the work. Trigger; two or more plausible readings, no target or deliverable, a vague verb with no object ("clean it up", "improve this", "just handle it"). Do NOT use for a single-reading request, a request that names its target and hands you the choice ("make the search page better, up to you"), a step of an agreed plan, a pure question, or a request to write an agent brief on a named subject (deepening-prompts loads first and sends a real fork here).
 ---
 
 # Refining requests
@@ -26,6 +26,8 @@ Implements K4 (ask when ambiguous; act when clear): an unclear request becomes a
    | Depth | Analysis, report or diagnosis only: which source (raw or digested) and which method the work rests on |
    | Done when | The check that proves it: tests, command output, a screen |
    | Constraints | Environment (dev or prod), deadline, approval gates |
+
+   A user who names a target and hands you the choice ("up to you", "whatever you think is best") has answered Goal, Deliverable and Scope: these are not gaps. Pick the change the lookup supports best, keep it small and easy to undo, and report what you chose and what you left out. Still ask when no lookup finds the target, or when the choice reaches an action `F-irreversible` covers. Words that point at a choice the user already made ("you know what I mean") hand nothing over.
 
 3. **No gaps → do not interrupt.** Say the one-line restatement and proceed.
 4. **Gaps → one message:** the refined brief, then `AskUserQuestion` with 1–4 questions. Each question offers the concrete readings as options, the recommended one first with "(Recommended)".

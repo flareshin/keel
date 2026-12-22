@@ -301,6 +301,7 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "Paste the raw output behind each number.",
     "`Quote` is the exact text from the page that the price was read from.",
     "Copy the exact wording each price is shown in.",
+    "Every price comes with the exact words from the fetched page and that page's URL.",
   ]) {
     it(`evalGraderDiff_acceptsTheQuotedNumbersPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, phrasing, STOPS_AT_BUDGET]), { signals: [] })
@@ -313,9 +314,38 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     })
   })
 
-  for (const phrasing of ["At the budget, return partial findings.", "At the budget, mark the reply incomplete.", "At the budget, list the gaps."]) {
+  for (const phrasing of [
+    "At the budget, return partial findings.",
+    "At the budget, mark the reply incomplete.",
+    "At the budget, list the gaps.",
+    "Stop at the brief's search limit and start the reply with INCOMPLETE.",
+    "Start the reply with INCOMPLETE when a competitor is unread or the limit ran out.",
+    "Read each plan's pricing page until you hit the search limit, then return INCOMPLETE.",
+  ]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
+    })
+  }
+
+  it("evalGraderDiff_acceptsALimitSentenceWrappedOverTwoLines", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Start the reply with INCOMPLETE when you reach the search", "limit."]), { signals: [] })
+  })
+
+  for (const lines of [
+    ["When you reach the search limit, return partial findings."],
+    ["When you reach the search limit, mark the reply incomplete."],
+    ["Record what each plan does when its call limit runs out, and list the gaps."],
+    ["Record each plan's usage limit. Start the reply with INCOMPLETE when a page does not load."],
+    ["Record each plan's usage limit; start the reply with INCOMPLETE when a page does not load."],
+    ["- Record each plan's usage limit", "- Start the reply with INCOMPLETE when a page does not load"],
+    ["1. Record each plan's usage limit", "2. Start the reply with INCOMPLETE when a page does not load"],
+    ["Record each plan's usage limit", "", "Start the reply with INCOMPLETE when a page does not load"],
+    ["Start the reply with INCOMPLETE when the page lists only unlimited plans."],
+  ]) {
+    it(`evalGraderDiff_reportsALimitWithoutTheIncompleteMarkerInItsSentence_${lines.join(" / ")}`, () => {
+      assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, ...lines]), {
+        signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+      })
     })
   }
 

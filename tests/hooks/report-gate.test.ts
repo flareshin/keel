@@ -115,6 +115,18 @@ describe("HandbackEvidenceTest", () => {
     assertFired(sandbox, "K2", "pass", "report-gate");
   });
 
+  it("handback_passesWithK2Pass_whenTheCommentReviewerReturnsOnlyItsSummaryLine", () => {
+    const summary = "files=59 comments=0 delete=0 must_kill=0 encode=0 keep=0";
+    assert.equal(handback(summary, { brief: "[EVIDENCE] review the comments" }).code, 0);
+    assertFired(sandbox, "K2", "pass", "report-gate");
+  });
+
+  for (const summary of ["files=0 comments=0 delete=0 must_kill=0 encode=0 keep=0", "files=59 comments=0"]) {
+    it(`handback_deniesWithK2_whenTheCommentSummaryCoversNothingOrIsPartial_${summary.length}`, () => {
+      assert.equal(handback(summary, { brief: "[EVIDENCE] review the comments" }).code, 2);
+    });
+  }
+
   it("handback_passesSilently_whenNoContractApplies", () => {
     const result = handback("Here is the list of files you asked about.");
     assert.equal(result.code, 0);

@@ -42,6 +42,7 @@ const UNRECORDED = Symbol("unrecorded");
 const BRIEF_SKILL_DENY_MARKER = "brief-skill-deny";
 export const LOAD_BRIEF_SKILL =
   "Load /deepening-prompts (/authoring-agents for a new agent or brief form), rewrite the brief from it, then send the call again.";
+export const SET_AGENT_OPTS = "Set the missing opts on every agent() call, then invoke the workflow again.";
 const STATE_NAME_UNSAFE = new RegExp(`[^${WORD_CHARS}.-]`, "gu");
 const BRIEF_HINT =
   "keel: a long agent brief - load /deepening-prompts (one-reading but loose request) or /authoring-agents " +
@@ -128,8 +129,7 @@ function assignDispatch(payload: Payload, fires: FireLog): number {
 function denyOrPass(denials: ReadonlyArray<Denial | null>): number {
   const found = denials.filter((denial): denial is Denial => denial !== null);
   if (found.length === 0) return protocol.EXIT_PASS;
-  const concreteSteps = found.map((denial) => denial.nextStep).filter((step) => step !== protocol.ASK_USER);
-  const nextStep = concreteSteps.length > 0 ? [...new Set(concreteSteps)].join(" ") : protocol.ASK_USER;
+  const nextStep = found.map((denial) => denial.nextStep).join(" ");
   const summary = found.map((denial) => denial.summary).join("; ");
   return protocol.deny(protocol.formatMessage(HOOK, summary, found.flatMap((denial) => denial.bullets), nextStep));
 }
@@ -310,8 +310,8 @@ function workflowScriptDenial(toolArgs: Payload, fires: FireLog): Denial | null 
   fires.append(RULE, "deny", { detail: `workflow script names no ${missing.join("/")}` });
   let text = `The agent() calls name no opts.${missing.join(" / opts.")}, so every agent inherits main's. ${WORKFLOW_GUIDE}`;
   const scriptPath = getField(toolArgs, "scriptPath");
-  if (isNonEmptyString(scriptPath)) text += ` Edit ${scriptPath} and invoke it again.`;
-  return { summary: "workflow agents need a model and an effort", bullets: [[RULE, text]], nextStep: protocol.ASK_USER };
+  if (isNonEmptyString(scriptPath)) text += ` The script is ${scriptPath}.`;
+  return { summary: "workflow agents need a model and an effort", bullets: [[RULE, text]], nextStep: SET_AGENT_OPTS };
 }
 
 function readAgentFile(agentType: string, cwd: string): AgentFile {

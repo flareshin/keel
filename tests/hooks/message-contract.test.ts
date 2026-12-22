@@ -7,7 +7,7 @@ import {
 import { HANDBACK_TAIL } from "../../hooks/report-gate/report-gate.ts";
 import { DROP_COMMENTS } from "../../hooks/git-guard/git-guard.ts";
 import { CALL_ADVISOR } from "../../hooks/ship-gate/stop-advisor.ts";
-import { LOAD_BRIEF_SKILL } from "../../hooks/model-assign/model-assign.ts";
+import { LOAD_BRIEF_SKILL, SET_AGENT_OPTS } from "../../hooks/model-assign/model-assign.ts";
 import { RERUN_UNSAVED_REVIEWS } from "../../hooks/ship-gate/stop-refused-evidence.ts";
 
 const FIRST_LINE = /^\[[A-Za-z0-9-]+\] (ship-gate|git-guard|report-gate|model-assign|config-guard|env-preflight): \S/;
@@ -15,7 +15,7 @@ const BULLET = /^- \[[A-Za-z0-9-]+\] \S/;
 const RUN_YOURSELF = "Run it yourself in your terminal: ";
 const ASK_USER = "Stop and ask the user.";
 const MESSAGE_LIMIT = 2000;
-const NEXT_STEPS = [RUN_YOURSELF, ASK_USER, HANDBACK_TAIL, DROP_COMMENTS, CALL_ADVISOR, RERUN_UNSAVED_REVIEWS, LOAD_BRIEF_SKILL];
+const NEXT_STEPS = [RUN_YOURSELF, ASK_USER, HANDBACK_TAIL, DROP_COMMENTS, CALL_ADVISOR, RERUN_UNSAVED_REVIEWS, LOAD_BRIEF_SKILL, SET_AGENT_OPTS];
 
 let sandbox: HookSandbox;
 

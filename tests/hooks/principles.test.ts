@@ -160,9 +160,21 @@ describe("DelegationCueTest", () => {
   }
 
   it("userPromptSubmit_stillCues_whenTheTranscriptOnlyMentionsTheSkillOrLoadsASimilarName", () => {
-    const earlierCue = JSON.stringify({ type: "attachment", content: DELEGATION_CUE }) + "\n";
-    const result = submit("analyze the log", earlierCue + LOADED_LINE("deepening-prompts-old"));
+    const mention = JSON.stringify({ type: "user", message: { content: "what does /deepening-prompts do?" } }) + "\n";
+    const result = submit("analyze the log", mention + LOADED_LINE("deepening-prompts-old"));
     assert.equal(injected(result)["additionalContext"], DELEGATION_CUE);
+  });
+
+  it("userPromptSubmit_staysSilent_onceTheSessionWasCued", () => {
+    const earlierCue = JSON.stringify({ parentUuid: "p", type: "attachment", attachment: { type: "hook_additional_context", content: [DELEGATION_CUE] } }) + "\n";
+    const result = submit("analyze the log", earlierCue + JSON.stringify({ type: "user", message: { content: "next" } }) + "\n");
+    assert.deepEqual([result.code, result.stdout], [0, ""]);
+    assert.deepEqual(sandbox.fires(), []);
+  });
+
+  it("userPromptSubmit_stillCues_whenAToolResultOnlyPrintsTheCueText", () => {
+    const printed = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: DELEGATION_CUE }] } }) + "\n";
+    assert.equal(injected(submit("analyze the log", printed))["additionalContext"], DELEGATION_CUE);
   });
 
   it("userPromptSubmit_cues_whenTheTranscriptCannotBeRead", () => {

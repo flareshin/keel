@@ -56,9 +56,11 @@ const AUTO_MODE = "auto";
 const AUTO_MODE_NEXT_STEP = "Then go on; this needs no user input.";
 const PLAIN_TOOL_LIST_RE = /^[\w*:.()-]+(?:[\s,]+[\w*:.()-]+)*$/u;
 const WORKFLOW_GUIDE =
-  "Set opts per agent: model 'haiku' for read-only census or probing, 'sonnet' for implementation, " +
-  "'opus' for review or judgment, 'fable' only for long unattended orchestration; effort 'medium' " +
-  "for census and implementation, 'high' for review. Any explicit value passes.";
+  "Set opts per agent, each from how hard that agent's task is: model 'haiku' for read-only lookups, 'sonnet' when the goal " +
+  "and approach are clear, 'opus' for tricky logic, an unclear cause, review or judgment, 'fable' only for long unattended " +
+  "orchestration; effort, on any model, from 'low' for fully specified work to 'high' for careful multi-step reasoning. " +
+  "Any explicit value passes.";
+const DEFAULT_VALUE = "default";
 
 type Choice = readonly [value: string, why: string];
 
@@ -143,9 +145,17 @@ function explicitValuesDenial(
     .filter(([, value]) => value !== "")
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
     .join(", ");
-  const text = `Issue the same Agent call again with ${values} set (${note}). Auto mode reviews the call as written, ` +
+  const text = `Issue the same Agent call again with ${values} set (${note}).${otherValuesHint(choices)} Auto mode reviews the call as written, ` +
     "so a hook rewrite would be refused as unreviewed input." + (hint === null ? "" : ` ${hint}`);
   return { summary: "name the model and effort in the call", bullets: [[RULE, text]], nextStep: AUTO_MODE_NEXT_STEP };
+}
+
+function otherValuesHint(choices: ReadonlyArray<readonly [string, Choice | null]>): string {
+  const offers = choices.flatMap(([key, choice]) => {
+    if (key === "effort" && choice !== null) return ["another effort"];
+    return key === "model" && choice?.[1] === DEFAULT_VALUE ? ["a stronger model"] : [];
+  });
+  return offers.length === 0 ? "" : ` The hook does not judge the task: name ${offers.join(" or ")} when the task's difficulty calls for it.`;
 }
 
 function briefSkillDenial(payload: Payload, tool: string, toolArgs: Payload, fires: FireLog): Denial | null {
@@ -283,7 +293,7 @@ function resolveModel(model: string, readOnlyType: boolean, judgment: boolean): 
   if (named !== "" && !namesHaiku) return null;
   if (judgment) return [OPUS, "judgment marker"];
   if (namesHaiku) return readOnlyType ? null : [SONNET, "floor"];
-  return readOnlyType ? [HAIKU, "read-only type"] : [SONNET, "default"];
+  return readOnlyType ? [HAIKU, "read-only type"] : [SONNET, DEFAULT_VALUE];
 }
 
 function resolvePinnedModel(agentFile: AgentFile, judgment: boolean): Choice | null {
@@ -295,7 +305,7 @@ function resolvePinnedModel(agentFile: AgentFile, judgment: boolean): Choice | n
 
 function resolveEffort(effort: string, judgment: boolean): Choice | null {
   if (effort !== "") return null;
-  return judgment ? ["high", "judgment marker"] : ["medium", "default"];
+  return judgment ? ["high", "judgment marker"] : ["medium", DEFAULT_VALUE];
 }
 
 function workflowScriptDenial(toolArgs: Payload, fires: FireLog): Denial | null {

@@ -292,7 +292,19 @@ describe("AutoModeDispatchTest", () => {
     assert.equal(result.code, 2);
     assert.equal(result.stdout, "");
     assert.match(result.stderr, /model: "sonnet", effort: "medium"/);
+    assert.ok(result.stderr.includes("name a stronger model or another effort when the task's difficulty calls for it"), result.stderr);
     assertFired(sandbox, "C-dispatch", "deny", "model-assign");
+  });
+
+  it("dispatch_offersOnlyAnotherEffort_whenAutoModeAndTheCallNamesItsModel", () => {
+    const result = dispatchInAutoMode({ model: "opus" });
+    assert.ok(result.stderr.includes("name another effort when the task's difficulty calls for it"), result.stderr);
+  });
+
+  it("dispatch_offersNoOtherValue_whenAutoModeAndOnlyTheModelFloorIsMissed", () => {
+    const result = dispatchInAutoMode({ model: "haiku", effort: "high" });
+    assert.equal(result.code, 2);
+    assert.doesNotMatch(result.stderr, /difficulty/);
   });
 
   it("dispatch_namesBothValues_whenAutoModeAndOnlyTheModelIsBelowTheFloor", () => {
@@ -417,6 +429,7 @@ describe("WorkflowScriptTest", () => {
     const result = workflow({ script: "await agent('probe', {effort: 'medium'})" });
     assert.equal(result.code, 2);
     assert.match(result.stderr, /opts\.model/);
+    assert.ok(result.stderr.includes("each from how hard that agent's task is") && !/effort '(?:medium|high)'/.test(result.stderr), result.stderr);
     assert.equal(result.stderr.trimEnd().split("\n").at(-1), SET_AGENT_OPTS);
     assertBulletIdsSeeded(result.stderr);
     assertFired(sandbox, "C-dispatch", "deny", "model-assign");

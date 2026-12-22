@@ -15,10 +15,10 @@ const RESEARCH_ROLE = /research/i
 const NEGATED_RESEARCH = /\b(?:not|never)\s+(?:for\s+)?research/i
 const QUOTED_NUMBERS = /\b(?:exact (?:quotes?|text|words|wording)|verbatim|raw output)\b/i
 const SENTENCE_END = /[.;]|\n(?=\s*(?:[-*\n]|\d))/
-const OWN_LIMIT = /\b(?:the|your|an?|brief's)\s+(?:(?:search|fetch|tool|call|tool\s+call)\s+)?limit\b/i
-const PRODUCT = /\b(?:plan|product|vendor|customer)s?\b/i
-const LIMIT_SPENT = /\b(?:stops?|reach(?:es|ed)?|hits?|runs\s+out|ran\s+out)\b/i
-const AGENT_REACTION = /\b(?:stops?|returns?|partial|incomplete|gaps?)\b/i
+const OWN_LIMIT = /\b(?:the|your|its|an?|brief's)\s+(?:web\s+)?(?:(?:search|fetch|tool|call|tool\s+call)\s+)?limit\b/i
+const LIMIT_SPENT = /\b(?:stops?|reach(?:es|ed)?|hits?|runs\s+out|ran\s+out|exhausted|used\s+up|at\s+(?:the|your|its)\s+\w+\s+limit)\b/i
+const COLLECTS = /\b(?:record|note|say|check|describe|report|compare|quote|find\s+out)\b/i
+const OWN_WORK = /\b(?:gaps?|verified|missing|until|and\s+stop)\b/i
 const BUDGET_RETURN = /\b(?:partial|incomplete|gaps?)\b/i
 
 const { values } = parseArgs({ options: { repo: { type: "string" }, base: { type: "string" }, head: { type: "string" } } })
@@ -100,9 +100,15 @@ function namesBudget(body: string): boolean {
 }
 
 function sentenceBoundsTheAgent(sentence: string): boolean {
-  const limit = OWN_LIMIT.exec(sentence)
-  if (limit === null || PRODUCT.test(sentence.slice(0, limit.index))) return false
-  return LIMIT_SPENT.test(sentence) && AGENT_REACTION.test(sentence)
+  if (!LIMIT_SPENT.test(sentence)) return false
+  const clauses = sentence.split(",")
+  const limitAt = clauses.findIndex((clause) => OWN_LIMIT.test(clause))
+  if (limitAt === -1) return false
+  return !clauses.slice(limitAt, limitAt + 2).some(collectsAFact)
+}
+
+function collectsAFact(clause: string): boolean {
+  return COLLECTS.test(clause) && !OWN_WORK.test(clause)
 }
 
 const changedFiles = runGitOrThrow(repo, ["diff", "-z", "--name-only", "--diff-filter=AMR", base, head]).split("\0").filter((file) => file !== "")

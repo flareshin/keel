@@ -329,11 +329,33 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "If the tool call limit is hit, return partial findings.",
     "When the brief's limit runs out, mark the reply incomplete.",
     "An agent that reaches the fetch limit returns an incomplete reply.",
+    "Read each plan's pricing page until you hit the search limit, then return partial findings.",
+    "If you have not read every plan when you reach the search limit, return partial findings.",
+    "If any product is still unread when you hit the search limit, return partial findings.",
+    "If you reach your web search limit, return partial findings.",
+    "When the fetch limit runs out, report what is verified. List the gaps.",
+    "Record every price, and when you hit the search limit, return partial findings.",
+    "Record prices until you reach the search limit, then list the gaps.",
+    "Record prices and stop when the search limit is reached, then list the gaps.",
+    "When it reaches its search limit, the agent returns partial findings.",
+    "At the search limit, return partial findings.",
+    "Once the search limit is exhausted, note the gaps.",
+    "Once the search limit is used up, say what is missing and return partial findings.",
   ]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
     })
   }
+
+  it("evalGraderDiff_acceptsAReactionInTheListItemUnderTheLimit", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "When you reach the search limit:", "- return partial findings"]), { signals: [] })
+  })
+
+  it("evalGraderDiff_reportsALimitAndAStopInUnrelatedListItems", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "- The pricing page names the search limit", "- Stop after the last page and list the gaps"]), {
+      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+    })
+  })
 
   it("evalGraderDiff_acceptsABudgetSentenceWrappedOverTwoLines", () => {
     assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Return partial findings when you reach the search", "limit."]), { signals: [] })
@@ -353,6 +375,17 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "Check how the product behaves when you hit the tool limit, and list the gaps.",
     "Record the search limit and list the gaps.",
     "List the gaps. When the call limit is reached, note what the plan does.",
+    "When the call limit is reached, note what the plan does. List the gaps.",
+    "Record what each service does when the call limit is reached, and list the gaps.",
+    "Note what each tier charges once the call limit is reached, and list the gaps.",
+    "Record what happens when the call limit is reached on each plan, and list the gaps.",
+    "Say how each provider responds when you hit the call limit, and list the gaps.",
+    "Record the overage price each plan charges when the call limit is reached, and list the gaps.",
+    "Describe the error a client gets when the call limit is reached, and list the gaps.",
+    "Report the fee due when the call limit is reached, and list the gaps.",
+    "Compare the fees due when the call limit is reached, and list the gaps.",
+    "Quote the fee due when the call limit is reached, and list the gaps.",
+    "Find out who pays when the call limit is reached, and list the gaps.",
   ]) {
     it(`evalGraderDiff_reportsALimitThatBoundsNoResearchEffort_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), {

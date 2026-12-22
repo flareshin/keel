@@ -17,7 +17,7 @@ Read at modern-web-guidance 1.0.1, agent-browser 0.43.0 and chrome-devtools-mcp 
 | Need | Use |
 | --- | --- |
 | Check a page served from this machine: layout shift and LCP (`vitals`), reduced motion or color scheme (`set media`, `record`), focus and `inert` (`snapshot`, `press`, `eval`), console errors | agent-browser. Run `agent-browser skills get core` once per session, and `agent-browser skills get modern-web-guidance` for the rule-to-check workflow |
-| A performance trace with insights, an LCP breakdown, a Lighthouse audit, heap snapshots and memory leaks, network requests or console messages with source-mapped stacks | chrome-devtools-mcp tools, with its `debug-optimize-lcp`, `memory-leak-debugging`, `a11y-debugging` or `cookie-debugging` skill |
+| A performance trace with insights, an LCP breakdown, a Lighthouse audit (it excludes performance; measure speed with the performance trace), heap snapshots and memory leaks, network requests or console messages with source-mapped stacks | chrome-devtools-mcp tools, with its `debug-optimize-lcp`, `memory-leak-debugging`, `a11y-debugging` or `cookie-debugging` skill |
 | A page that needs the owner's signed-in session | Claude in Chrome (the owner's own Chrome), or the built-in browser tab the owner signed in to. agent-browser starts Chrome for Testing with no sign-ins. chrome-devtools-mcp starts the installed stable Chrome with a persistent profile at `~/.cache/chrome-devtools-mcp/chrome-profile`, so cookies and sign-ins from earlier sessions carry over; `"isolated": true` in its config file gives a temporary profile instead |
 | A quick look at this project's dev server inside the desktop app | The built-in browser pane |
 

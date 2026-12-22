@@ -57,8 +57,8 @@ const AUTO_MODE_NEXT_STEP = "Then go on; this needs no user input.";
 const PLAIN_TOOL_LIST_RE = /^[\w*:.()-]+(?:[\s,]+[\w*:.()-]+)*$/u;
 const WORKFLOW_GUIDE =
   "Set opts per agent: model 'haiku' for read-only census or probing, 'sonnet' for implementation, " +
-  "'opus' for review or judgment, 'fable' only for long unattended orchestration; effort 'medium' " +
-  "for census and implementation, 'high' for review. Any explicit value passes.";
+  "'opus' for review, judgment or hard implementation, 'fable' only for long unattended orchestration; effort by how hard " +
+  "the agent's task is, on any model ('low' for fully specified work, 'high' for careful multi-step reasoning). Any explicit value passes.";
 
 type Choice = readonly [value: string, why: string];
 
@@ -143,7 +143,7 @@ function explicitValuesDenial(
     .filter(([, value]) => value !== "")
     .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
     .join(", ");
-  const text = `Issue the same Agent call again with ${values} set (${note}). Auto mode reviews the call as written, ` +
+  const text = `Issue the same Agent call again with ${values} set (${note}). These are fallbacks: name another effort, or a stronger model, when the task's difficulty calls for it. Auto mode reviews the call as written, ` +
     "so a hook rewrite would be refused as unreviewed input." + (hint === null ? "" : ` ${hint}`);
   return { summary: "name the model and effort in the call", bullets: [[RULE, text]], nextStep: AUTO_MODE_NEXT_STEP };
 }

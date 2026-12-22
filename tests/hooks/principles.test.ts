@@ -172,6 +172,11 @@ describe("DelegationCueTest", () => {
     assert.deepEqual(sandbox.fires(), []);
   });
 
+  it("userPromptSubmit_stillCues_whenEarlierAttachmentsHoldNoCue", () => {
+    const attachment = JSON.stringify({ parentUuid: "p", type: "attachment", attachment: { type: "hook_additional_context", content: ["# keel principles"] } }) + "\n";
+    assert.equal(injected(submit("analyze the log", attachment))["additionalContext"], DELEGATION_CUE);
+  });
+
   it("userPromptSubmit_stillCues_whenAToolResultOnlyPrintsTheCueText", () => {
     const printed = JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: DELEGATION_CUE }] } }) + "\n";
     assert.equal(injected(submit("analyze the log", printed))["additionalContext"], DELEGATION_CUE);

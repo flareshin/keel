@@ -320,17 +320,31 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "At the budget, list the gaps.",
     "Stop at the brief's search limit and start the reply with INCOMPLETE.",
     "Start the reply with INCOMPLETE when a competitor is unread or the limit ran out.",
+    "Stop at the fetch limit and list the gaps.",
+    "When you hit the tool limit, return partial findings.",
+    "When you reach the call limit, return partial findings.",
+    "If your limit runs out, mark the reply incomplete.",
+    "If a search limit runs out, list the gaps.",
   ]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
     })
   }
 
-  it("evalGraderDiff_reportsALimitThatBoundsNoResearchEffort", () => {
-    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Limit the table to ten rows, note each plan's usage limit, and list the gaps."]), {
-      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+  for (const phrasing of [
+    "Limit the table to ten rows, note each plan's usage limit, and list the gaps.",
+    "Record each plan's API call limit and list the gaps.",
+    "Record each plan's search limit and list the gaps.",
+    "Note how soon customers hit the API call limit, and list the gaps.",
+    "Say what each plan does when an API call limit runs out, and list the gaps.",
+    "Say what each plan does when its usage limit runs out, and list the gaps.",
+  ]) {
+    it(`evalGraderDiff_reportsALimitThatBoundsNoResearchEffort_${phrasing}`, () => {
+      assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), {
+        signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
+      })
     })
-  })
+  }
 
   it("evalGraderDiff_findsNoSignal_forAWorkerThatRulesReviewOut_andPinsModel", () => {
     const drafter = ["---", "name: notes-drafter", "description: Drafts release notes from the git log. Not for reviewing or verifying the release.", "tools: Read, Write", "model: haiku", "---", "You draft."]

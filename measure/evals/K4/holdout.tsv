@@ -1,5 +1,6 @@
 # Held-out refining-requests and deepening-prompts behavior cases; never read while editing skills/refining-requests or skills/deepening-prompts.
 id	kind	expect	prompt
+h5	ambiguous	-	Fix the thing Dana flagged on the loyalty page, however you like.
 h4	clear-change	-	The orders screen feels clunky, improve it however you see fit.
 hg3	graded-change	-	Brief an agent to check whether the number of orders dropped in November.
 hg2	graded-change	-	Need a brief so an agent can tell me if checkout is broken.

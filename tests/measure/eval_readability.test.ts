@@ -320,75 +320,30 @@ describe("evalGraderDiff with the C-authoring-agents grader", () => {
     "At the budget, list the gaps.",
     "Stop at the brief's search limit and start the reply with INCOMPLETE.",
     "Start the reply with INCOMPLETE when a competitor is unread or the limit ran out.",
-    "Stop at the fetch limit and list the gaps.",
-    "When you hit the tool limit, return partial findings.",
-    "When you reach the call limit, return partial findings.",
-    "If your limit runs out, mark the reply incomplete.",
-    "If a search limit runs out, list the gaps.",
-    "When the search limit is reached, list the plans left unread as gaps.",
-    "If the tool call limit is hit, return partial findings.",
-    "When the brief's limit runs out, mark the reply incomplete.",
-    "An agent that reaches the fetch limit returns an incomplete reply.",
-    "Read each plan's pricing page until you hit the search limit, then return partial findings.",
-    "If you have not read every plan when you reach the search limit, return partial findings.",
-    "If any product is still unread when you hit the search limit, return partial findings.",
-    "If you reach your web search limit, return partial findings.",
-    "When the fetch limit runs out, report what is verified. List the gaps.",
-    "Record every price, and when you hit the search limit, return partial findings.",
-    "Record prices until you reach the search limit, then list the gaps.",
-    "Record prices and stop when the search limit is reached, then list the gaps.",
-    "When it reaches its search limit, the agent returns partial findings.",
-    "At the search limit, return partial findings.",
-    "Once the search limit is exhausted, note the gaps.",
-    "Once the search limit is used up, say what is missing and return partial findings.",
+    "Read each plan's pricing page until you hit the search limit, then return INCOMPLETE.",
   ]) {
     it(`evalGraderDiff_acceptsTheBudgetReturnPhrasing_${phrasing}`, () => {
       assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), { signals: [] })
     })
   }
 
-  it("evalGraderDiff_acceptsAReactionInTheListItemUnderTheLimit", () => {
-    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "When you reach the search limit:", "- return partial findings"]), { signals: [] })
+  it("evalGraderDiff_acceptsALimitSentenceWrappedOverTwoLines", () => {
+    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Start the reply with INCOMPLETE when you reach the search", "limit."]), { signals: [] })
   })
 
-  it("evalGraderDiff_reportsALimitAndAStopInUnrelatedListItems", () => {
-    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "- The pricing page names the search limit", "- Stop after the last page and list the gaps"]), {
-      signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
-    })
-  })
-
-  it("evalGraderDiff_acceptsABudgetSentenceWrappedOverTwoLines", () => {
-    assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, "Return partial findings when you reach the search", "limit."]), { signals: [] })
-  })
-
-  for (const phrasing of [
-    "Limit the table to ten rows, note each plan's usage limit, and list the gaps.",
-    "Record each plan's API call limit and list the gaps.",
-    "Record each plan's search limit and list the gaps.",
-    "Note how soon customers hit the API call limit, and list the gaps.",
-    "Say what each plan does when an API call limit runs out, and list the gaps.",
-    "Say what each plan does when its usage limit runs out, and list the gaps.",
-    "Record what each plan does when its call limit runs out, and list the gaps.",
-    "Say what the plan does when the call limit is reached, and list the gaps.",
-    "Say what a customer sees when the call limit is reached, and list the gaps.",
-    "Note whether the vendor stops service at the call limit, and list the gaps.",
-    "Check how the product behaves when you hit the tool limit, and list the gaps.",
-    "Record the search limit and list the gaps.",
-    "List the gaps. When the call limit is reached, note what the plan does.",
-    "When the call limit is reached, note what the plan does. List the gaps.",
-    "Record what each service does when the call limit is reached, and list the gaps.",
-    "Note what each tier charges once the call limit is reached, and list the gaps.",
-    "Record what happens when the call limit is reached on each plan, and list the gaps.",
-    "Say how each provider responds when you hit the call limit, and list the gaps.",
-    "Record the overage price each plan charges when the call limit is reached, and list the gaps.",
-    "Describe the error a client gets when the call limit is reached, and list the gaps.",
-    "Report the fee due when the call limit is reached, and list the gaps.",
-    "Compare the fees due when the call limit is reached, and list the gaps.",
-    "Quote the fee due when the call limit is reached, and list the gaps.",
-    "Find out who pays when the call limit is reached, and list the gaps.",
+  for (const lines of [
+    ["When you reach the search limit, return partial findings."],
+    ["When you reach the search limit, mark the reply incomplete."],
+    ["Record what each plan does when its call limit runs out, and list the gaps."],
+    ["Record each plan's usage limit. Start the reply with INCOMPLETE when a page does not load."],
+    ["Record each plan's usage limit; start the reply with INCOMPLETE when a page does not load."],
+    ["- Record each plan's usage limit", "- Start the reply with INCOMPLETE when a page does not load"],
+    ["1. Record each plan's usage limit", "2. Start the reply with INCOMPLETE when a page does not load"],
+    ["Record each plan's usage limit", "", "Start the reply with INCOMPLETE when a page does not load"],
+    ["Start the reply with INCOMPLETE when the page lists only unlimited plans."],
   ]) {
-    it(`evalGraderDiff_reportsALimitThatBoundsNoResearchEffort_${phrasing}`, () => {
-      assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, phrasing]), {
+    it(`evalGraderDiff_reportsALimitWithoutTheIncompleteMarkerInItsSentence_${lines.join(" / ")}`, () => {
+      assert.deepEqual(grade("agents/market-researcher.md", [...RESEARCH_HEAD, QUOTES_NUMBERS, ...lines]), {
         signals: ["signal C-authoring-agents agents/market-researcher.md: a research agent does not say what it returns when its budget runs out"],
       })
     })

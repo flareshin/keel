@@ -9,6 +9,7 @@ import * as env from './env.ts';
 import { failedTests } from './failed_tests.ts';
 import * as gitcmd from './gitcmd.ts';
 import * as registry from './registry.ts';
+import { outputHolders } from './output_holders.ts';
 import { printErrorLine, writeStdout } from './stdio.ts';
 import * as store from './store.ts';
 import { returnCode } from './subprocess.ts';
@@ -327,7 +328,12 @@ async function relayUntilClosed(exited: Promise<number>, reader: number): Promis
   let idleTimer: NodeJS.Timeout | undefined;
   const restartIdleTimer = () => {
     clearTimeout(idleTimer);
-    if (commandExited) idleTimer = setTimeout(() => relay.kill('SIGKILL'), idleLimitMs);
+    if (commandExited) idleTimer = setTimeout(endStuckRelay, idleLimitMs);
+  };
+  let holdersWhenStuck: string | null = null;
+  const endStuckRelay = () => {
+    holdersWhenStuck = outputHolders(relay.pid!);
+    relay.kill('SIGKILL');
   };
   relay.stdout!.on('data', (chunk: Buffer) => {
     writeStdout(chunk);
@@ -343,6 +349,7 @@ async function relayUntilClosed(exited: Promise<number>, reader: number): Promis
   const output = Buffer.concat(chunks).toString();
   const outputStayedOpen = relaySignal === 'SIGKILL';
   if (outputStayedOpen) printErrorLine(`keel test: the command exited but its output stayed open and silent for ${idleLimitMs} ms; no evidence written`);
+  if (outputStayedOpen && holdersWhenStuck !== null) printErrorLine(`keel test: ${holdersWhenStuck}`);
   return { exitCode, output, outputStayedOpen };
 }
 

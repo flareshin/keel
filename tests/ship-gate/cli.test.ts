@@ -305,6 +305,15 @@ describe('KeelTestCommandTest', () => {
     assert.deepEqual(sandbox.evidenceFiles('tests'), []);
   });
 
+  test('keelTest_namesTheProcessHoldingTheOutput_whenTheOutputStaysOpenAfterTheCommandExits', (t) => {
+    const sandbox = new Sandbox(t);
+    const repo = sandbox.clone('acme', 'app');
+    sandbox.env['KEEL_TEST_OUTPUT_IDLE_MS'] = '500';
+    const run = sandbox.keel(['test', '--', 'bash', '-c', "echo 'Ran 3 tests'; sleep 20 & exit 0"], { cwd: repo.path });
+    assert.equal(run.rc, 8, run.stderr);
+    assert.match(run.stderr, /\nkeel test: the output is still open for writing in sleep \(pid \d+, fd 1 2\)\n/);
+  });
+
   test('keelTest_keepsReading_whenABackgroundWriterSpeaksWithinTheIdleLimit', (t) => {
     const sandbox = new Sandbox(t);
     const repo = sandbox.clone('acme', 'app');

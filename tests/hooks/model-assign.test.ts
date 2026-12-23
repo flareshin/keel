@@ -448,6 +448,59 @@ describe("WorkflowScriptTest", () => {
     assert.ok(result.stderr.includes(path), result.stderr);
   });
 
+  it("workflow_deniedNamingTheCount_whenOneAgentCallOfTwoNamesNoOpts", () => {
+    const result = workflow({ script: "await agent('a', {model: 'opus', effort: 'high'})\nawait agent('b', {label: 'b'})" });
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /1 of 2 agent\(\) calls name no opts\.model \/ opts\.effort/);
+  });
+
+  it("workflow_denied_whenModelAppearsOnlyInsideThePromptText", () => {
+    const result = workflow({ script: "await agent('reply with model: opus', {effort: 'low', label: 'model: x'})" });
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /opts\.model/);
+  });
+
+  it("workflow_denied_whenTheCallLackingOptsFollowsARegexWithAQuote", () => {
+    const result = workflow({ script: "const q = text.replace(/'/g, '')\nawait agent('a', {model: 'opus', effort: 'low'})\nawait agent('b', {label: q})" });
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /1 of 2 agent\(\) calls/);
+  });
+
+  for (const [name, script] of [
+    ["onlyANestedValueHoldsASpread", "await agent('a', {label: 'a', schema: {...BASE}})"],
+    ["optsComeFromAVariableAndTheScriptNamesNoKey", "const o = {label: 'x'}\nawait agent('a', o)"],
+    ["theCallFollowsAThrownRegexWithAQuote", "if (x) throw /'/\nawait agent('b', {label: 'b'})\nf('x', {model: 'opus', effort: 'low'})"],
+  ] as const) {
+    it(`workflow_denied_when_${name}`, () => {
+      const result = workflow({ script });
+      assert.equal(result.code, 2, script);
+      assert.match(result.stderr, /opts\.model \/ opts\.effort/);
+    });
+  }
+
+  it("workflow_denied_whenAnAgentCallPassesNoOpts", () => {
+    const result = workflow({ script: "await agent('a', {model: 'opus', effort: 'high'})\nawait agent(`b ${x}`)" });
+    assert.equal(result.code, 2);
+  });
+
+  for (const [name, script] of [
+    ["quotedAndShorthandKeys", "const model = 'opus'\nawait agent('a', {\"model\": model, 'effort': 'low'})\nawait agent('b', {model, effort: 'low'})"],
+    ["optsFromAVariable", "const opts = {model: 'opus', effort: 'low'}\nawait agent('a', opts)"],
+    ["optsWithASpread", "const base = {model: 'opus', effort: 'low'}\nawait agent('a', {...base, label: 'a'})"],
+    ["argumentsFromASpread", "const a = ['p', {model: 'opus', effort: 'low'}]\nawait agent(...a)"],
+    ["templatePromptWithBracketsAndCalls", "await agent(`x ${f('(', {a: 1})} } ) // not a comment`, {model: 'opus', effort: 'low'})"],
+    ["agentCallTextInsideStringsAndComments", "await agent('a', {model: 'opus', effort: 'low'})\nlog('then agent(b) runs')\n// agent(c)\n/* agent(d) */"],
+    ["regexLiteralsHoldingQuotesAndBrackets", "const clean = (s) => s.replace(/['\"`]/g, '').split(/[/(]/)\nawait agent('a', {model: 'opus', effort: 'low'})\nconst half = total / 2 / count"],
+    ["emojiBeforeQuotedKeys", "await agent('🚀🚀🚀🚀🚀🚀', {\"model\": 'opus', \"effort\": 'low'})"],
+    ["commentsBesideTheKeys", "await agent('a', { // pick\n  model: 'opus', /* cheap */ effort: 'low' })\nawait agent('b', {model /* m */, effort})"],
+    ["methodNamedAgent", "await agent('a', {model: 'opus', effort: 'low'})\nawait client.agent('b')"],
+    ["unbalancedScriptFallsBackToTheWholeScript", "await agent('a', {model: 'opus', effort: 'low'"],
+  ] as const) {
+    it(`workflow_passes_for_${name}`, () => {
+      assert.equal(workflow({ script }).code, 0, script);
+    });
+  }
+
   it("workflow_passes_whenResuming", () => {
     assert.equal(workflow({ script: "agent('x')", resumeFromRunId: "run-1" }).code, 0);
   });
@@ -595,7 +648,7 @@ describe("BriefSkillDenyOnceTest", () => {
   it("workflowDispatch_getsOneDenyCarryingBothTheBriefSkillAndTheMissingOpts", () => {
     const result = dispatchIn(ownerSession(), "Workflow", { script: "await agent('probe', {effort: 'medium'})" });
     assert.equal(result.code, 2);
-    assert.ok(result.stderr.includes("- [K4] ") && result.stderr.includes("- [C-dispatch] The agent() calls name no opts.model"), result.stderr);
+    assert.ok(result.stderr.includes("- [K4] ") && result.stderr.includes("- [C-dispatch] 1 of 1 agent() calls name no opts.model"), result.stderr);
     assert.equal(result.stderr.trimEnd().split("\n").at(-1), `${LOAD_BRIEF_SKILL} ${SET_AGENT_OPTS}`);
   });
 

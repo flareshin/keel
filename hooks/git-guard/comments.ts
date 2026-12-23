@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import { opensRegex } from "../lib/hookkit/regex-start.ts";
 import { splitlines, trimSpace } from "../lib/hookkit/text.ts";
 
 const SLASH_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -20,9 +21,6 @@ const WORD_BREAK = /[\s;|&()]/u;
 const HERE_STRING = "<<<";
 const ARITHMETIC_OPEN = "((";
 const ARITHMETIC_CLOSE = "))";
-const REGEX_PRECEDERS: ReadonlySet<string> = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
-const REGEX_KEYWORDS: ReadonlySet<string> = new Set(["return", "typeof", "case", "yield", "await", "in", "of", "else", "void", "delete", "throw", "new", "instanceof", "do"]);
-const TRAILING_WORD = /[A-Za-z_$][\w$]*$/u;
 const TEXT_BLOCK_QUOTES: readonly string[] = ['"""', "'''"];
 const COMMENT_MARKERS = /^(\/\*+|\/+|\*+\/?|#+|--+|[rRuUbB]?"""|[rRuUbB]?''')\s*/u;
 const ALLOWED_BODY = new RegExp("^(" + [
@@ -144,11 +142,6 @@ function scanSlashLine(line: string, dialect: SlashDialect): LineScan {
     }
   }
   return { comments, open: null };
-}
-
-function opensRegex(before: string): boolean {
-  const previous = before.charAt(before.length - 1);
-  return previous === "" || REGEX_PRECEDERS.has(previous) || REGEX_KEYWORDS.has(TRAILING_WORD.exec(before)?.[0] ?? "");
 }
 
 function closingRegex(line: string, start: number): number {

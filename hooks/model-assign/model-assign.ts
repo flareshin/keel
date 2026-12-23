@@ -15,6 +15,7 @@ import type { Payload } from "../lib/hookkit/protocol.ts";
 import { contentOf, isOwnerPrompt, parseEntry, textOf } from "../lib/hookkit/transcript.ts";
 import type { Entry } from "../lib/hookkit/transcript.ts";
 import { BRIEF_SKILL_LOADED } from "../principles/delegation-cue.ts";
+import { censusAgentOpts } from "./agent-opts.ts";
 
 const HOOK = "model-assign";
 const RULE = "C-dispatch";
@@ -312,13 +313,16 @@ function workflowScriptDenial(toolArgs: Payload, fires: FireLog): Denial | null 
   if (isNonEmptyString(getField(toolArgs, "resumeFromRunId"))) return null;
   const script = workflowScript(toolArgs);
   if (!script || !script.includes("agent(")) return null;
-  const missing = REQUIRED_SCRIPT_OPTIONS.filter(([, pattern]) => !pattern.test(script)).map(([key]) => key);
+  const census = censusAgentOpts(script, REQUIRED_SCRIPT_OPTIONS.map(([key]) => key));
+  const namedNowhere = REQUIRED_SCRIPT_OPTIONS.filter(([, pattern]) => !pattern.test(script)).map(([key]) => key);
+  const missing = census === null || (census.unreadable > 0 && census.missing.length === 0) ? namedNowhere : census.missing;
   if (missing.length === 0) {
     fires.append(RULE, "pass");
     return null;
   }
   fires.append(RULE, "deny", { detail: `workflow script names no ${missing.join("/")}` });
-  let text = `The agent() calls name no opts.${missing.join(" / opts.")}, so every agent inherits main's. ${WORKFLOW_GUIDE}`;
+  const calls = census === null || census.lacking === 0 ? "The agent() calls" : `${census.lacking} of ${census.calls} agent() calls`;
+  let text = `${calls} name no opts.${missing.join(" / opts.")}, so those agents inherit main's. ${WORKFLOW_GUIDE}`;
   const scriptPath = getField(toolArgs, "scriptPath");
   if (isNonEmptyString(scriptPath)) text += ` The script is ${scriptPath}.`;
   return { summary: "workflow agents need a model and an effort", bullets: [[RULE, text]], nextStep: SET_AGENT_OPTS };

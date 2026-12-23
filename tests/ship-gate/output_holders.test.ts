@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { describeHolders } from '../../lib/evidence/output_holders.ts';
+import { describeHolders, outputHolders } from '../../lib/evidence/output_holders.ts';
 
 const RELAY_PID = 501;
+const MISSING_LSOF = '/nonexistent/lsof';
 const RELAY_READS_THE_FIFO = ['p501', 'ccat', 'f0', 'ar', 'tFIFO', 'i2140145946', 'f1', 'aw', 'tPIPE', 'i77'];
 
 function listing(...processes: string[][]): string {
@@ -46,5 +47,9 @@ describe('OutputHoldersTest', () => {
   test('describeHolders_saysTheHoldersAreUnknown_whenTheListingLacksTheRelay', () => {
     const other = ['p500', 'csleep', 'f1', 'aw', 'tFIFO', 'i2140145946'];
     assert.equal(describeHolders(listing(other), RELAY_PID), 'the holders of the output are unknown: the listing does not show the relay reading a FIFO');
+  });
+
+  test('outputHolders_saysTheHoldersAreUnknown_whenLsofCannotRun', () => {
+    assert.match(outputHolders(RELAY_PID, MISSING_LSOF), /^the holders of the output are unknown: \/nonexistent\/lsof did not run: .*ENOENT/);
   });
 });

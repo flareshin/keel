@@ -17,9 +17,9 @@ interface OpenFile {
   inode: string;
 }
 
-export function outputHolders(relayPid: number): string {
-  const listed = spawnSync(LSOF, LSOF_FIELDS, { encoding: 'utf8', timeout: LSOF_TIMEOUT_MS, maxBuffer: LSOF_MAX_OUTPUT_BYTES });
-  if (listed.error !== undefined) return `the holders of the output are unknown: ${LSOF} did not run: ${listed.error.message}`;
+export function outputHolders(relayPid: number, lsof: string = LSOF): string {
+  const listed = spawnSync(lsof, LSOF_FIELDS, { encoding: 'utf8', timeout: LSOF_TIMEOUT_MS, maxBuffer: LSOF_MAX_OUTPUT_BYTES });
+  if (listed.error !== undefined) return `the holders of the output are unknown: ${lsof} did not run: ${listed.error.message}`;
   return describeHolders(listed.stdout, relayPid);
 }
 

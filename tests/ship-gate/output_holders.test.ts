@@ -22,17 +22,17 @@ describe('OutputHoldersTest', () => {
     const reader = ['p400', 'cnode', 'f21', 'ar', 'tFIFO', 'i2140145946'];
     assert.equal(
       describeHolders(listing(reader, RELAY_READS_THE_FIFO), RELAY_PID),
-      'no process holds the output open for writing; open for reading in node (pid 400, fd 21)',
+      'lsof lists no process with the output open for writing; open for reading in node (pid 400, fd 21)',
     );
   });
 
   test('describeHolders_saysNoWriter_whenTheRelayAloneHoldsTheFifo', () => {
-    assert.equal(describeHolders(listing(RELAY_READS_THE_FIFO), RELAY_PID), 'no process holds the output open for writing');
+    assert.equal(describeHolders(listing(RELAY_READS_THE_FIFO), RELAY_PID), 'lsof lists no process with the output open for writing');
   });
 
   test('describeHolders_ignoresAnotherFifo_whenItsInodeDiffers', () => {
     const unrelated = ['p600', 'cbash', 'f1', 'aw', 'tFIFO', 'i999'];
-    assert.equal(describeHolders(listing(unrelated, RELAY_READS_THE_FIFO), RELAY_PID), 'no process holds the output open for writing');
+    assert.equal(describeHolders(listing(unrelated, RELAY_READS_THE_FIFO), RELAY_PID), 'lsof lists no process with the output open for writing');
   });
 
   test('describeHolders_countsAReadWriteHolderAsAWriter', () => {

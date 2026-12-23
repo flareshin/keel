@@ -391,7 +391,7 @@ KEEL-EVIDENCE: {"v":1,"repo_root":"/abs/repo","review_base":"<40hex commit>","he
 
 ### (e) CLI contracts
 
-Exit codes: 0 ok · 1 negative result · 2 usage error · 3 refused (validation or provenance) · 4 no tests recognized · 6 test output reports failing tests or failed test files (a vitest `Test Files` or jest `Test Suites` line) although the command exited 0 · 7 the working tree changed while the tests ran · 8 test output stayed open after the command exited (a second stderr line names the processes that still hold it open for writing, read from `/usr/sbin/lsof`, or says none does) · 70 internal error. `keel test` passes a failing command's own nonzero exit through unchanged, so 5 is no longer a keel code there. Machine output: one JSON object on stdout; human messages on stderr.
+Exit codes: 0 ok · 1 negative result · 2 usage error · 3 refused (validation or provenance) · 4 no tests recognized · 6 test output reports failing tests or failed test files (a vitest `Test Files` or jest `Test Suites` line) although the command exited 0 · 7 the working tree changed while the tests ran · 8 test output stayed open after the command exited (a second stderr line names the processes that still hold it open for writing, read from `/usr/sbin/lsof`, or says lsof lists none) · 70 internal error. `keel test` passes a failing command's own nonzero exit through unchanged, so 5 is no longer a keel code there. Machine output: one JSON object on stdout; human messages on stderr.
 
 | Command | Args | Behavior | stdout |
 |---|---|---|---|

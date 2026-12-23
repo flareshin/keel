@@ -6,6 +6,7 @@ const LSOF_TIMEOUT_MS = 10_000;
 const LSOF_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 const RELAY_INPUT_FD = '0';
 const FIFO = 'FIFO';
+const NO_WRITER_LISTED = 'lsof lists no process with the output open for writing';
 
 interface OpenFile {
   pid: number;
@@ -30,8 +31,8 @@ export function describeHolders(lsofFields: string, relayPid: number): string {
   const writers = others.filter(canWrite);
   if (writers.length > 0) return `the output is still open for writing in ${byProcess(writers)}`;
   const readers = others.filter((file) => !canWrite(file));
-  if (readers.length > 0) return `no process holds the output open for writing; open for reading in ${byProcess(readers)}`;
-  return 'no process holds the output open for writing';
+  if (readers.length > 0) return `${NO_WRITER_LISTED}; open for reading in ${byProcess(readers)}`;
+  return NO_WRITER_LISTED;
 }
 
 function parseOpenFiles(lsofFields: string): OpenFile[] {

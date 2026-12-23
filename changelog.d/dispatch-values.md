@@ -1,0 +1,3 @@
+### Changed
+
+- Keel skill steps that dispatched an agent without saying how to pick its model and effort now do: `improving-structure` (explorer and claim checker), `improving-agents` (the A/B judge; both arms of a comparison run on the same values) and `deepening-prompts`. The claim checker and the A/B judge run on `opus`, since a miss there goes unnoticed, and pick only the effort from how hard the task is; the other calls pick both, per `authoring-agents`. `authoring-agents` adds that a Workflow script sets `model` and `effort` in the opts of every `agent()` call, since model-assign cannot fill a script in, only deny it (two such denies on 2026-12-22 and 2026-12-23, both ad hoc workflow scripts).

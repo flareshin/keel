@@ -53,7 +53,7 @@ Three tests decide most candidates:
 
    Read what the project keeps on its domain and past decisions (the notes directory named in `PERSONAL.md`, `docs/adr/`, a glossary) and the candidates earlier runs recorded as rejected; do not re-propose a rejected one without new evidence.
 
-2. **Explore with a read-only subagent.** Brief it with the scope, the vocabulary above and these friction questions; it names a model and an effort (the model-assign hook requires both) and edits nothing:
+2. **Explore with a read-only subagent.** Brief it with the scope, the vocabulary above and these friction questions; it edits nothing, and the call names a `model` and an `effort`, each picked from how large and tangled the scope is, per `authoring-agents`:
    - Where does understanding one concept mean bouncing between many small modules?
    - Which modules fail the deletion test, or are seams with one adapter?
    - Where were pure functions extracted for testing while the bugs live in how they are called?
@@ -74,7 +74,7 @@ Three tests decide most candidates:
    - **Dependencies**: the category from the table in step 4 and the test strategy it implies;
    - **Strength**: `Strong`, `Worth exploring` or `Speculative`.
 
-   End with a top recommendation and the reason. A separate agent checks the report's `file:line` claims before the user sees it (K1). Then ask the user which candidate to take.
+   End with a top recommendation and the reason. A separate agent, dispatched with `model: "opus"` and an `effort` picked per `authoring-agents` from how much reasoning the claims take, checks the report's `file:line` claims before the user sees it (K1). Then ask the user which candidate to take.
 
 4. **Shape the chosen candidate.** Settle the open decisions with the user per `refining-requests` (only the ones that change the work). Classify each dependency of the deepened module; the class sets the test strategy:
 

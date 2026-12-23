@@ -58,7 +58,7 @@ Specified in DESIGN.md (i):
 The overlay (`~/git/keel-overlay`, or `KEEL_OVERLAY_DIR`) holds your own rules and data. Every file in it is optional, so you can start without one. Until you add one:
 
 - No repo is gated. ship-gate warns once per session and lets pushes and merges through, except one it cannot attribute to one repo and branch, such as `git subtree push` or a `GIT_DIR` override, which it still denies.
-- `git-guard`, `report-gate` and `model-assign` still run in every repo. For example, `model-assign` assigns a model and an effort to an agent dispatch that names none, and denies a Workflow script whose `agent()` calls name none.
+- `git-guard`, `report-gate` and `model-assign` still run in every repo. For example, `model-assign` assigns a model and an effort to an agent dispatch that names none, and denies a Workflow script with an `agent()` call whose opts name no model or no effort.
 - Each session loads `PRINCIPLES.md` only, with no `PERSONAL.md` after it.
 - `measure/smoke` fails until the overlay has `boundary/lexicon.txt`, and while any installed Claude Code mod is missing from the overlay's `reviewed-mods.txt`.
 

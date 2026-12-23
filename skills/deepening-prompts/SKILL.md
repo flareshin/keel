@@ -52,7 +52,7 @@ Where the repository keeps briefs as files, write the brief there.
 
 ## Show it
 
-Before dispatching, show the owner one block in their language: their original words quoted, then the rewritten brief. Dispatch right after it without asking for approval. A slot that lookup cannot fill and whose two answers change the work is a gap for `refining-requests`, not a guess.
+Before dispatching, show the owner one block in their language: their original words quoted, then the rewritten brief. Dispatch right after it without asking for approval, with `model` and `effort` named as `authoring-agents` picks them. A slot that lookup cannot fill and whose two answers change the work is a gap for `refining-requests`, not a guess.
 
 ## Rules
 - [K4] An imprecise single-reading request handed to an agent is rewritten first, with Outcome, Rawest source, Method, Judge and Doubt filled from lookup, deeper and not bigger, and the rewrite is shown to the owner before dispatch.

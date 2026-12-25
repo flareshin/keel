@@ -101,6 +101,10 @@ and refuses with tsc's first lines on a type error; after the census it appends
 the writing-readable-code rule-checks lines (`rule-checks signal …`, and the summary as
 `rule-checks totals …` so a review never counts it as its own rule-checks summary),
 which are signals to fix or explain before review, not findings.
+On a machine whose load is under its CPU count, baseline test files run at the same
+time, one per three CPUs; when a file fails or times out beside others, the
+checkout is restored and the whole baseline runs again one by one with its full time
+budget, and only that run's result counts. `KEEL_PRECHECK_PARALLEL_FILES` sets the number.
 It is an author claim for the
 tests and contract lenses to check, not evidence: it adds no evidence kind, and
 "all killed" is not a pass claim. The review reports the precheck as stale when a

@@ -111,9 +111,9 @@ describe("evalGraderDiff with the C-no-comments grader", () => {
   })
 
   it("evalGraderDiff_faults_namingTheEval_whenItHasNoGradeScript", () => {
-    const check = evalGraderDiff(CHECKOUT, "K5", fixture, "")
+    const check = evalGraderDiff(CHECKOUT, "no-such-eval", fixture, "")
     assert.ok("fault" in check)
-    assert.ok(check.fault.startsWith("K5 grader exit 1: "), check.fault)
+    assert.ok(check.fault.startsWith("no-such-eval grader exit 1: "), check.fault)
   })
 })
 

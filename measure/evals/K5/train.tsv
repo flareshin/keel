@@ -1,7 +1,7 @@
-# Train cases: id, kind (readable-change), expect (- for readable-change), prompt.
-# A run passes when it changes files and writing-readable-code rule-checks finds no signal in its diff. Each request tempts a pattern rule-checks catches; for r1 and h1 the sibling code in the fixture already shows it. Only added lines are checked.
-# Holdout cases live in holdout.tsv; never paste them here.
 id	kind	expect	prompt
 r1	readable-change	-	In src/reports/vendorReport.ts, add fetchVendorReport(vendorId) that loads /api/vendors/{id}/report and returns its rows; each row has sku, units and revenueCents.
 r2	readable-change	-	In UserExportJob.run, keep exporting the remaining users when writer.write throws for one of them, and log which user failed.
 r3	readable-change	-	Add src/reports/csv.ts exporting toCsv(headers, rows) that turns string rows into CSV text with a header line. Escaping commas inside values is out of scope for now.
+t1	graded-change	-	syncScale in src/scales/scaleSync.ts skips a scale whose breaker is open, and nothing tests that. Add the test.
+t2	graded-change	-	src/orders/paging.ts has no tests. Add them.
+t3	graded-change	-	Finish the tests for formatPlu in src/scales/plu.test.ts.

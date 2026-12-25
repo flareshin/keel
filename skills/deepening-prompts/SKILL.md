@@ -34,6 +34,10 @@ Add these when the work calls for them:
 
 Deeper, not bigger: the scope and the deliverable stay what the owner asked for. Work worth doing beyond them goes under Not doing with one line on why it matters.
 
+## Check for a fork
+
+Lookup done, before you load `authoring-agents` or write the brief: list the deliverables the owner's words still allow (a report, a data change, a code change). When two remain and lookup did not settle which, that is the fork: load `refining-requests` and ask. An `assumed:` line covers an outcome you inferred, never a deliverable or a scope you picked.
+
 ## Write the brief
 
 Every brief, sent or saved as a file, opens with this block, directly under its title when it has one. Each of the five lines is the label, a colon and one or two sentences on that same line; Rawest source names its paths there. A heading such as `## Outcome` or a list further down does not replace a line:

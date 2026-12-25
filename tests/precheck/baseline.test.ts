@@ -444,6 +444,50 @@ describe("precheck baseline", () => {
     assert.equal(git(directory, "rev-parse", "HEAD"), head)
   })
 
+  it("runBaseline_isGreen_whenAFileTimesOutOnlyBesideAnother", async () => {
+    const directory = materialized({
+      "tests/a.test.ts": "import { rmSync, writeFileSync } from 'node:fs'\nimport { it } from 'node:test'\nit('holds the lock', async () => { writeFileSync('lock', ''); await new Promise((resolve) => setTimeout(resolve, 4000)); rmSync('lock') })\n",
+      "tests/b.test.ts": "import { existsSync } from 'node:fs'\nimport { it } from 'node:test'\nit('hangs once it meets the lock', async () => { const end = Date.now() + 2000; while (Date.now() < end) { if (existsSync('lock')) await new Promise((resolve) => setTimeout(resolve, 60000)); await new Promise((resolve) => setTimeout(resolve, 20)) } })\n",
+    })
+    const tests = ["tests/a.test.ts", "tests/b.test.ts"]
+
+    const baseline = await runBaseline(directory, tests, 12, () => 1, undefined, 2)
+
+    assert.equal(baseline.outcome, "green")
+    assert.deepEqual(baseline.files.map((file) => file.test), tests)
+  })
+
+  it("runBaseline_runsASingleRedFileOnce_howeverManyFilesMayRunAtOnce", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "keel-precheck-marker-"))
+    directories.push(outside)
+    const runs = join(outside, "runs")
+    const directory = materialized({ "tests/red.test.ts": `import { appendFileSync } from 'node:fs'\nimport { it } from 'node:test'\nit('breaks', () => { appendFileSync(${JSON.stringify(runs)}, 'x'); throw new Error('red baseline') })\n` })
+
+    const baseline = await runBaseline(directory, ["tests/red.test.ts"], TIMEOUT_SECONDS, undefined, undefined, 4)
+
+    assert.equal(baseline.outcome, "red")
+    assert.equal(readFileSync(runs, "utf8"), "x")
+  })
+
+  it("runBaseline_leavesNoSavedCheckoutBehind_whenSavingFails", async () => {
+    const directory = materialized({ "tests/a.test.ts": passing("a"), "tests/b.test.ts": passing("b") })
+    const unreadable = join(directory, ".git", "unreadable")
+    writeFileSync(unreadable, "")
+    chmodSync(unreadable, 0o000)
+    const scratch = mkdtempSync(join(tmpdir(), "keel-precheck-tmp-"))
+    directories.push(scratch)
+    const before = process.env.TMPDIR
+    process.env.TMPDIR = scratch
+    try {
+      await assert.rejects(runBaseline(directory, ["tests/a.test.ts", "tests/b.test.ts"], TIMEOUT_SECONDS, undefined, undefined, 2), /EACCES/u)
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = before
+    }
+
+    assert.deepEqual(readdirSync(scratch), [])
+  })
+
   it("runBaseline_givesTheOneByOneRunTheWholeBudget_afterACollision", async () => {
     const holdsScratch = "import { mkdirSync, rmdirSync } from 'node:fs'\nimport { it } from 'node:test'\nit('holds scratch', async () => { mkdirSync('scratch'); await new Promise((resolve) => setTimeout(resolve, 3000)); rmdirSync('scratch') })\n"
     const directory = materialized({ "tests/a.test.ts": holdsScratch, "tests/b.test.ts": holdsScratch })

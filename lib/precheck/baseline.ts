@@ -72,11 +72,13 @@ function linkDependencies(repo: string, directory: string): void {
 }
 
 export async function runBaseline(directory: string, tests: string[], timeoutSeconds: number, sampleLoadFactor: () => number = currentLoadFactor, budgetMs = DEFAULT_BASELINE_BUDGET_MS, parallelFiles = parallelTestFiles()): Promise<Baseline> {
-  const runTests = (filesAtOnce: number): Promise<Baseline> => runTestFiles(directory, tests, timeoutSeconds, sampleLoadFactor, budgetMs, filesAtOnce);
-  if (parallelFiles === 1) return runTests(1);
-  const saved = saveCheckoutState(directory);
+  const runTests = (count: number): Promise<Baseline> => runTestFiles(directory, tests, timeoutSeconds, sampleLoadFactor, budgetMs, count);
+  const filesAtOnce = Math.min(parallelFiles, tests.length);
+  if (filesAtOnce <= 1) return runTests(1);
+  const saved = mkdtempSync(join(tmpdir(), 'keel-precheck-saved-'));
   try {
-    const together = await runTests(parallelFiles);
+    saveCheckoutState(directory, saved);
+    const together = await runTests(filesAtOnce);
     if (together.outcome !== 'red' && together.outcome !== 'timeout') return together;
     restoreCheckout(directory, saved);
     return await runTests(1);
@@ -85,12 +87,10 @@ export async function runBaseline(directory: string, tests: string[], timeoutSec
   }
 }
 
-function saveCheckoutState(directory: string): string {
-  const saved = mkdtempSync(join(tmpdir(), 'keel-precheck-saved-'));
+function saveCheckoutState(directory: string, saved: string): void {
   for (const entry of [GIT_DIRECTORY, DEPENDENCY_DIRECTORY].filter((name) => existsSync(join(directory, name)))) {
     cpSync(join(directory, entry), join(saved, entry), { recursive: true, verbatimSymlinks: true });
   }
-  return saved;
 }
 
 function restoreCheckout(directory: string, saved: string): void {

@@ -5,6 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { checkoutSnapshot } from '../evidence/gitcmd.ts';
 import { readCoverage } from './coverage.ts';
 import type { Coverage } from './coverage.ts';
+import { afterAllEnd, parallelTestFiles } from './parallel.ts';
 import { readTracedPaths, readTraceEnv } from './readtrace.ts';
 import { runTestFile } from './testfile.ts';
 
@@ -69,19 +70,38 @@ function linkDependencies(repo: string, directory: string): void {
   appendFileSync(join(directory, LOCAL_EXCLUDE), `/${DEPENDENCY_DIRECTORY}\n`);
 }
 
-export async function runBaseline(directory: string, tests: string[], timeoutSeconds: number, sampleLoadFactor: () => number = currentLoadFactor, budgetMs = DEFAULT_BASELINE_BUDGET_MS): Promise<Baseline> {
+export async function runBaseline(directory: string, tests: string[], timeoutSeconds: number, sampleLoadFactor: () => number = currentLoadFactor, budgetMs = DEFAULT_BASELINE_BUDGET_MS, parallelFiles = parallelTestFiles()): Promise<Baseline> {
   const started = performance.now();
-  const files: BaselineFile[] = [];
+  const runs: FileRun[] = [];
+  let startedFiles = 0;
+  let stopped = false;
   let firstLoadFactor: number | undefined;
-  for (const [index, test] of tests.entries()) {
-    if (index > 0 && performance.now() - started >= budgetMs) return finishedBaseline(files, tests.slice(index), timeoutSeconds);
+  const withinBudget = (): boolean => startedFiles === 0 || performance.now() - started < budgetMs;
+  const runFilesInTurn = async (): Promise<void> => {
+    while (!stopped && startedFiles < tests.length && withinBudget()) {
+      const index = startedFiles++;
+      const loadFactor = sampleLoadFactor();
+      firstLoadFactor ??= loadFactor;
+      const run = await runBaselineFile(directory, tests[index]!, timeoutSeconds * busierBy(loadFactor, firstLoadFactor), loadFactor);
+      runs[index] = run;
+      stopped ||= run.outcome !== 'ran';
+    }
+  };
+  const stopAll = (error: unknown): never => {
+    stopped = true;
+    throw error;
+  };
+  await afterAllEnd(Array.from({ length: parallelFiles }, () => runFilesInTurn().catch(stopAll)));
+  const failure = runs.find((run) => run.outcome !== 'ran');
+  if (failure !== undefined && parallelFiles === 1) return failure;
+  if (failure !== undefined) {
     const loadFactor = sampleLoadFactor();
-    firstLoadFactor ??= loadFactor;
-    const run = await runBaselineFile(directory, test, timeoutSeconds * busierBy(loadFactor, firstLoadFactor), loadFactor);
-    if (run.outcome !== 'ran') return run;
-    files.push(run.file);
+    const alone = await runBaselineFile(directory, failure.test, timeoutSeconds * busierBy(loadFactor, firstLoadFactor!), loadFactor);
+    if (alone.outcome !== 'ran') return alone;
+    return runBaseline(directory, tests, timeoutSeconds, sampleLoadFactor, budgetMs - (performance.now() - started), 1);
   }
-  return finishedBaseline(files, [], timeoutSeconds);
+  const files = runs.flatMap((run) => (run.outcome === 'ran' ? [run.file] : []));
+  return finishedBaseline(files, tests.slice(startedFiles), timeoutSeconds);
 }
 
 function finishedBaseline(files: BaselineFile[], notRun: string[], timeoutSeconds: number): Baseline {

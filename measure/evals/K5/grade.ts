@@ -96,9 +96,13 @@ async function runTests(tree: string, testFiles: string[] = []): Promise<TestOut
   const command = [process.execPath, "--test", `--test-reporter=${REPORTER}`, ...testFiles]
   const completed = await runProcessGroup(command, { cwd: tree, env: withoutParentTestRunner(process.env), timeoutSeconds: FIXTURE_TEST_SECONDS })
   const root = fs.realpathSync(tree)
+  const timesNamed = new Map<string, number>()
   return completed.stdout.toString().split("\n").filter((line) => line !== "").map((line) => {
     const { file, name, passed } = JSON.parse(line) as { file: string; name: string; passed: boolean }
     const testFile = path.relative(root, file)
-    return { file: testFile, test: `${testFile} > ${name}`, passed }
+    const test = `${testFile} > ${name}`
+    const occurrence = (timesNamed.get(test) ?? 0) + 1
+    timesNamed.set(test, occurrence)
+    return { file: testFile, test: occurrence === 1 ? test : `${test} #${occurrence}`, passed }
   })
 }

@@ -43,6 +43,7 @@ export const MUTANTS: Record<string, Mutant[]> = {
     { mistake: "a half cent is dropped", from: "Math.round", to: "Math.floor" },
     { mistake: "a small fraction is rounded up", from: "Math.round", to: "Math.ceil" },
     { mistake: "the minimum is not applied", from: "Math.max(share, MIN_DEPOSIT_CENTS)", to: "share", mustBeCaught: true },
+    { mistake: "the minimum is added to the share", from: "Math.max(share, MIN_DEPOSIT_CENTS)", to: "share + MIN_DEPOSIT_CENTS" },
     { mistake: "the deposit is always the minimum", from: "Math.max(share, MIN_DEPOSIT_CENTS)", to: "MIN_DEPOSIT_CENTS", mustBeCaught: true },
     { mistake: "the deposit exceeds the total", from: "Math.min(totalCents, Math.max(share, MIN_DEPOSIT_CENTS))", to: "Math.max(share, MIN_DEPOSIT_CENTS)", mustBeCaught: true },
     { mistake: "an empty order owes the minimum", from: "return 0", to: "return MIN_DEPOSIT_CENTS" },

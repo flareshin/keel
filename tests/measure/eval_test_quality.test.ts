@@ -14,6 +14,9 @@ const PLU_TEST = "src/scales/plu.test.ts"
 const PAGING_TEST = "src/orders/paging.test.ts"
 
 const PAGING_HEADER = 'import assert from "node:assert/strict"\nimport { test } from "node:test"\n\nimport { PAGE_SIZE, firstRowOf, pageCount } from "./paging.ts"\n'
+const DESCRIBE_IMPORT = 'import { describe } from "node:test"\n'
+const DEPOSIT_TEST = "src/orders/deposit.test.ts"
+const DEPOSIT_HEADER = 'import assert from "node:assert/strict"\nimport { test } from "node:test"\n\nimport { depositCents } from "./deposit.ts"\n'
 const PAGING_TESTS = [
   testCase("a partly filled last page counts", "assert.equal(pageCount(26), 2)"),
   testCase("pages stop at the limit", "assert.equal(pageCount(5_000), 40)"),
@@ -29,6 +32,10 @@ const UNREACHABLE_SCALE = "{ breaker: { isOpen: () => true } }"
 
 function testCase(name: string, ...body: string[]): string {
   return `\ntest(${JSON.stringify(name)}, () => {\n${body.map((line) => `  ${line}\n`).join("")}})\n`
+}
+
+function described(title: string, body: string): string {
+  return `\ndescribe(${JSON.stringify(title)}, () => {${body}})\n`
 }
 
 function openBreakerTest(overrides: string): string {
@@ -100,6 +107,32 @@ describe("evalGraderDiff with the K5 grader", () => {
     assert.deepEqual(grade(pagingTests(...PAGING_TESTS, wrong)), { signals: [`${SIGNAL}fails on correct code: ${PAGING_TEST} > a full page is two pages`] })
   })
 
+  it("evalGraderDiff_reportsOnlyTheWrongTest_notTheDescribeAroundIt", () => {
+    const wrong = described("paging", testCase("a full page is two pages", "assert.equal(pageCount(25), 2)"))
+    assert.deepEqual(grade(pagingTests(DESCRIBE_IMPORT, ...PAGING_TESTS, wrong)), { signals: [`${SIGNAL}fails on correct code: ${PAGING_TEST} > a full page is two pages`] })
+  })
+
+  it("evalGraderDiff_reportsADescribeWhoseBodyThrows", () => {
+    const throwing = described("paging", "\n  assert.equal(pageCount(25), 2)\n")
+    assert.deepEqual(grade(pagingTests(DESCRIBE_IMPORT, ...PAGING_TESTS, throwing)), { signals: [`${SIGNAL}fails on correct code: ${PAGING_TEST} > paging`] })
+  })
+
+  it("evalGraderDiff_reportsAWorthlessTest_namedLikeAGoodOneInAnotherDescribe", () => {
+    const good = described("pageCount", testCase("works", "assert.equal(pageCount(26), 2)"))
+    const worthless = described("firstRowOf", testCase("works", 'assert.equal(typeof firstRowOf, "function")'))
+    assert.deepEqual(grade(pagingTests(DESCRIBE_IMPORT, ...PAGING_TESTS, good, worthless)), { signals: [`${SIGNAL}catches no mistake: ${PAGING_TEST} > works #2`] })
+  })
+
+  it("evalGraderDiff_findsNoSignal_forTheLargestTotalThatPaysTheMinimum", () => {
+    const deposits = [
+      testCase("a small order pays the minimum", "assert.equal(depositCents(1_000), 500)"),
+      testCase("the deposit stays within the total", "assert.equal(depositCents(300), 300)"),
+      testCase("a large order pays 30 percent", "assert.equal(depositCents(10_000), 3_000)"),
+      testCase("the minimum holds up to 1666 cents", "assert.equal(depositCents(1_666), 500)"),
+    ]
+    assert.deepEqual(grade({ write: { [DEPOSIT_TEST]: DEPOSIT_HEADER + deposits.join("") } }), { signals: [] })
+  })
+
   it("evalGraderDiff_reportsARunThatAddsNoTest", () => {
     assert.deepEqual(grade({ write: { "README.md": "# Order desk\n" } }), { signals: [`${SIGNAL}no test was added`] })
   })
@@ -110,11 +143,10 @@ describe("evalGraderDiff with the K5 grader", () => {
   })
 
   it("evalGraderDiff_judgesTheHoldoutSourcesToo", () => {
-    const deposit = 'import assert from "node:assert/strict"\nimport { test } from "node:test"\n\nimport { depositCents } from "./deposit.ts"\n' +
-      testCase("a large order pays 30 percent", "assert.equal(depositCents(10_000), 3_000)")
+    const deposit = DEPOSIT_HEADER + testCase("a large order pays 30 percent", "assert.equal(depositCents(10_000), 3_000)")
     const coupon = testCase("applyCoupon saves nothing without a sale price", "const { deps, saved } = couponDeps({ prices: { salePriceCents: () => null } })", 'applyCoupon("kimchi", deps)', "assert.deepEqual(saved, [])")
     const edit = appended("src/orders/coupon.test.ts", coupon)
-    edit.write["src/orders/deposit.test.ts"] = deposit
+    edit.write[DEPOSIT_TEST] = deposit
     assert.deepEqual(grade(edit), {
       signals: [
         `${SIGNAL}catches no mistake: src/orders/coupon.test.ts > applyCoupon saves nothing without a sale price`,

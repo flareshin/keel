@@ -144,10 +144,10 @@ processor.process(IP);
 verify(adapters, never()).getAdapter(any());
 ```
 ```java
-when(connections.find(IP)).thenReturn(connection);
-when(adapters.getAdapter(connection)).thenReturn(adapter);
+lenient().when(connections.find(IP)).thenReturn(connection);
+lenient().when(adapters.getAdapter(connection)).thenReturn(adapter);
 breaker.forceOpen(IP);
 processor.process(IP);
 verify(adapters, never()).getAdapter(any());
 ```
-The first test stays green with the open-breaker check deleted, because the unstubbed connection lookup returns null and the method stops there anyway. The second reaches the adapter once the check is gone, so it turns red.
+The first test stays green with the open-breaker check deleted, because the unstubbed connection lookup returns null and the method stops there anyway. The second reaches the adapter once the check is gone, so it turns red. Its stubs are lenient because the check leaves them unused, which Mockito strict stubs report as a failure.

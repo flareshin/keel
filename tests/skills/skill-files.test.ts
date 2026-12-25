@@ -23,7 +23,7 @@ const CHECKED_LAYOUT_ROWS = ["bin/", "lib/", "measure/", "skills/", "workflows/"
 const LAYOUT_COLUMN_GAP = /\s{2,}/;
 const ENTRY_NOTE = /\s*\(.*\)$/;
 const LEDGER_HEADER = "id\tscope\ttype\tstatement\tlayer\tenforced_at\twhy_not_stronger\tjustification\tincidents\tmetric\treview_by\tgrace_until\tstatus";
-const MANDATORY_IDS = ["K1", "K2", "K3", "K4", "K5", "risk", "F-irreversible", "F-secrets", "F-attribution", "F-force-push", "F-hookskip"];
+const MANDATORY_IDS = ["K1", "K2", "K3", "K4", "K5", "risk", "C-dispatch", "F-irreversible", "F-secrets", "F-attribution", "F-force-push", "F-hookskip"];
 
 function parseFrontmatter(text: string): Record<string, string> | null {
   const lines = splitlines(text);
@@ -199,7 +199,7 @@ describe("id tagging", () => {
     assertAllTagged(bulletTags(splitlines(read(PRINCIPLES))), "PRINCIPLES.md");
   });
 
-  it("test_principles_coversCharterRiskAndFloor", () => {
+  it("test_principles_coversCharterRiskDispatchAndFloor", () => {
     const tags = new Set(bulletTags(splitlines(read(PRINCIPLES))).map(([, tag]) => tag));
     for (const id of MANDATORY_IDS) assert.ok(tags.has(id), id);
   });

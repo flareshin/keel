@@ -12,6 +12,9 @@ Rules enter and leave only through a ledger row; the `[ID]` on a line names that
 ## Risk
 - [risk] Review a ready candidate per `$(keel home)/docs/review-policy.md`. Merge or a deploying/notifying push needs the owner's `keel approve <root_run_id>` (`auto_merge=true` repos: PASS plus tests). PRs require owner `keel approve` then explicit `/ship1`; PASS is not consent.
 
+## Dispatch
+- [C-dispatch] Every `Agent` call (`Explore`, `web-fetch` and reviewers too) and every workflow `agent()` names a `model` and an `effort`, each picked from how hard the task is; a review or verdict runs on `opus` and picks only the effort. Scale: `/authoring-agents`.
+
 ## Floor
 Hook-enforced, not principles.
 - [F-irreversible] Merge, deploy and deletes need the user's explicit approval (a merge in an `auto_merge=true` repo: PASS plus tests, per [risk]). A blocked command goes to the user verbatim; never retry it or route around it.

@@ -1,0 +1,3 @@
+### Changed
+
+- `writing-readable-code` K5.16 names six shapes of test not to write (passes by construction, repeats a test, pins a literal already proven through its use, copies a literal nobody requires, tests someone else's code, never checks), what to keep even when it looks thin, and the question behind them: which production mistake does this test alone catch? The shapes come from a census of 37,648 tests in 50 repositories on 2026-12-24: 1,338 pattern hits and a random 300 were read, 67 were proposed for deletion, and an independent pass that mutated production code refuted 10 of them. `examples.md` shows a "never called" test that stays green with its guard deleted.

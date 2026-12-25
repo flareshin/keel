@@ -137,3 +137,17 @@ assertEquals(order.subtotal() * VAT_RATE, invoice.vat());
 assertEquals(1_200, invoice.vat());
 ```
 The first assertion repeats the code's formula, so it stays green when `VAT_RATE` or the formula is wrong. The second states the requirement for a 12,000 subtotal at 10%.
+
+```java
+breaker.forceOpen(IP);
+processor.process(IP);
+verify(adapters, never()).getAdapter(any());
+```
+```java
+when(connections.find(IP)).thenReturn(connection);
+when(adapters.getAdapter(connection)).thenReturn(adapter);
+breaker.forceOpen(IP);
+processor.process(IP);
+verify(adapters, never()).getAdapter(any());
+```
+The first test stays green with the open-breaker check deleted, because the unstubbed connection lookup returns null and the method stops there anyway. The second reaches the adapter once the check is gone, so it turns red.

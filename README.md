@@ -124,7 +124,7 @@ Evidence lives under `~/.claude/state/keel/evidence/` as immutable JSON files.
 | K4 | Ask when ambiguous; act when clear. |
 | K5 | Make only needed, readable changes. |
 
-It also states the risk rule and the floor rules the hooks hold: merge, deploy and delete need explicit approval, and no secrets, AI attribution, force push to shared branches or switched-off hooks.
+It also states the risk rule, that every agent dispatch names a model and an effort, and the floor rules the hooks hold: merge, deploy and delete need explicit approval, and no secrets, AI attribution, force push to shared branches or switched-off hooks.
 
 [`ledger.tsv`](ledger.tsv) has one row per rule, with where it is enforced, its metric and its review date. A rule outside the charter and floor needs two incidents behind it, and the counts are capped, so the rule set stays small. `measure/smoke` checks the whole harness, `measure/run <id>` evaluates one row's metric, and `measure/propose` proposes demotions for expired rows; the owner edits the ledger.
 

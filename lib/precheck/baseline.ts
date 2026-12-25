@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { checkoutSnapshot } from '../evidence/gitcmd.ts';
+import { checkoutSnapshot, runOrThrow, SNAPSHOT_TIMEOUT_SECONDS } from '../evidence/gitcmd.ts';
 import { readCoverage } from './coverage.ts';
 import type { Coverage } from './coverage.ts';
 import { afterAllEnd, parallelTestFiles } from './parallel.ts';
@@ -31,7 +31,8 @@ export const DEFAULT_BASELINE_BUDGET_MS = 15 * 60 * 1000;
 const IDLE_TIMEOUT_SECONDS = 900;
 const MAX_LOAD_FACTOR = 8;
 const DEPENDENCY_DIRECTORY = 'node_modules';
-const LOCAL_EXCLUDE = join('.git', 'info', 'exclude');
+const GIT_DIRECTORY = '.git';
+const LOCAL_EXCLUDE = join(GIT_DIRECTORY, 'info', 'exclude');
 const READ_LOG_FILE = 'reads.log';
 
 export function baselineTimeoutSeconds(load: number, cpus: number): number {
@@ -71,6 +72,34 @@ function linkDependencies(repo: string, directory: string): void {
 }
 
 export async function runBaseline(directory: string, tests: string[], timeoutSeconds: number, sampleLoadFactor: () => number = currentLoadFactor, budgetMs = DEFAULT_BASELINE_BUDGET_MS, parallelFiles = parallelTestFiles()): Promise<Baseline> {
+  const runTests = (filesAtOnce: number): Promise<Baseline> => runTestFiles(directory, tests, timeoutSeconds, sampleLoadFactor, budgetMs, filesAtOnce);
+  if (parallelFiles === 1) return runTests(1);
+  const saved = saveCheckoutState(directory);
+  try {
+    const together = await runTests(parallelFiles);
+    if (together.outcome !== 'red' && together.outcome !== 'timeout') return together;
+    restoreCheckout(directory, saved);
+    return await runTests(1);
+  } finally {
+    rmSync(saved, { recursive: true, force: true });
+  }
+}
+
+function saveCheckoutState(directory: string): string {
+  const saved = mkdtempSync(join(tmpdir(), 'keel-precheck-saved-'));
+  for (const entry of [GIT_DIRECTORY, DEPENDENCY_DIRECTORY].filter((name) => existsSync(join(directory, name)))) {
+    cpSync(join(directory, entry), join(saved, entry), { recursive: true, verbatimSymlinks: true });
+  }
+  return saved;
+}
+
+function restoreCheckout(directory: string, saved: string): void {
+  for (const entry of readdirSync(directory)) rmSync(join(directory, entry), { recursive: true, force: true });
+  cpSync(saved, directory, { recursive: true, verbatimSymlinks: true });
+  runOrThrow(directory, ['reset', '-q', '--hard'], { timeoutSeconds: SNAPSHOT_TIMEOUT_SECONDS });
+}
+
+async function runTestFiles(directory: string, tests: string[], timeoutSeconds: number, sampleLoadFactor: () => number, budgetMs: number, filesAtOnce: number): Promise<Baseline> {
   const started = performance.now();
   const runs: FileRun[] = [];
   let startedFiles = 0;
@@ -91,15 +120,9 @@ export async function runBaseline(directory: string, tests: string[], timeoutSec
     stopped = true;
     throw error;
   };
-  await afterAllEnd(Array.from({ length: parallelFiles }, () => runFilesInTurn().catch(stopAll)));
+  await afterAllEnd(Array.from({ length: filesAtOnce }, () => runFilesInTurn().catch(stopAll)));
   const failure = runs.find((run) => run.outcome !== 'ran');
-  if (failure !== undefined && parallelFiles === 1) return failure;
-  if (failure !== undefined) {
-    const loadFactor = sampleLoadFactor();
-    const alone = await runBaselineFile(directory, failure.test, timeoutSeconds * busierBy(loadFactor, firstLoadFactor!), loadFactor);
-    if (alone.outcome !== 'ran') return alone;
-    return runBaseline(directory, tests, timeoutSeconds, sampleLoadFactor, budgetMs - (performance.now() - started), 1);
-  }
+  if (failure !== undefined) return failure;
   const files = runs.flatMap((run) => (run.outcome === 'ran' ? [run.file] : []));
   return finishedBaseline(files, tests.slice(startedFiles), timeoutSeconds);
 }

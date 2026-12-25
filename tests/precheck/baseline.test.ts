@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process"
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { after, describe, it } from "node:test"
+import { performance } from "node:perf_hooks"
+import { after, describe, it, mock } from "node:test"
 import { GitError, snapshotTree } from "../../lib/evidence/gitcmd.ts"
 import { baselineTimeoutSeconds, loadFactor, materializeTree, runBaseline } from "../../lib/precheck/baseline.ts"
 import { afterAllEnd, parallelTestFiles } from "../../lib/precheck/parallel.ts"
@@ -391,17 +392,20 @@ describe("precheck baseline", () => {
   })
 
   it("runBaseline_startsNoFurtherFileAfterARedOne_whenFilesRunAtTheSameTime", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "keel-precheck-marker-"))
+    directories.push(outside)
+    const marker = join(outside, "ran-after-red")
     const directory = materialized({
       "tests/red.test.ts": "import { it } from 'node:test'\nit('breaks', () => { throw new Error('red baseline') })\n",
       "tests/slow.test.ts": "import { it } from 'node:test'\nit('waits', () => new Promise((resolve) => setTimeout(resolve, 4000)))\n",
-      "tests/late.test.ts": passing("late", "import { writeFileSync } from 'node:fs'\nwriteFileSync('ran-after-red', '')"),
+      "tests/late.test.ts": passing("late", `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, '')`),
     })
 
     const baseline = await runBaseline(directory, ["tests/slow.test.ts", "tests/red.test.ts", "tests/late.test.ts"], TIMEOUT_SECONDS, undefined, undefined, 2)
 
     assert.equal(baseline.outcome, "red")
     assert.equal(baseline.test, "tests/red.test.ts")
-    assert.equal(existsSync(join(directory, "ran-after-red")), false)
+    assert.equal(existsSync(marker), false)
   })
 
   it("afterAllEnd_rethrowsAFailure_onlyAfterTheOthersEnded", async () => {
@@ -422,6 +426,56 @@ describe("precheck baseline", () => {
 
     assert.equal(baseline.outcome, "green")
     assert.deepEqual(baseline.files.map((file) => file.test), tests)
+  })
+
+  it("runBaseline_isGreen_whenACollisionLeavesFilesAndGitStateBehind", async () => {
+    const leavesStateWhenItFails = (own: string): string =>
+      `import assert from 'node:assert/strict'\nimport { execFileSync } from 'node:child_process'\nimport { existsSync, mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'\nimport { it } from 'node:test'\nit('owns shared', async () => { assert.equal(existsSync('.git/left-behind'), false); assert.equal(readFileSync('tracked.txt', 'utf8'), 'committed'); assert.ok(existsSync('node_modules/pkg/index.js')); mkdirSync('scratch-${own}'); writeFileSync('shared', '${own}'); await new Promise((resolve) => setTimeout(resolve, 3000)); if (readFileSync('shared', 'utf8') !== '${own}') { writeFileSync('tracked.txt', 'changed'); writeFileSync('.git/left-behind', ''); execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'left behind']); throw new Error('collided') } rmdirSync('scratch-${own}') })\n`
+    const tests = ["tests/a.test.ts", "tests/b.test.ts"]
+    const root = repo({ ".gitignore": "node_modules/\nscratch-*\n", "node_modules/pkg/index.js": "export default 1\n", "tracked.txt": "committed", "tests/a.test.ts": leavesStateWhenItFails("a"), "tests/b.test.ts": leavesStateWhenItFails("b") })
+    const directory = materializeTree(root, snapshotTree(root))
+    directories.push(directory)
+    const head = git(directory, "rev-parse", "HEAD")
+
+    const baseline = await runBaseline(directory, tests, TIMEOUT_SECONDS, undefined, undefined, 2)
+
+    assert.equal(baseline.outcome, "green")
+    assert.deepEqual(baseline.files.map((file) => file.test), tests)
+    assert.equal(git(directory, "rev-parse", "HEAD"), head)
+  })
+
+  it("runBaseline_givesTheOneByOneRunTheWholeBudget_afterACollision", async () => {
+    const holdsScratch = "import { mkdirSync, rmdirSync } from 'node:fs'\nimport { it } from 'node:test'\nit('holds scratch', async () => { mkdirSync('scratch'); await new Promise((resolve) => setTimeout(resolve, 3000)); rmdirSync('scratch') })\n"
+    const directory = materialized({ "tests/a.test.ts": holdsScratch, "tests/b.test.ts": holdsScratch })
+    const budgetMs = 600_000
+    const realNow = performance.now.bind(performance)
+    let skipped = 0
+    let samples = 0
+    const clock = mock.method(performance, "now", () => realNow() + skipped)
+    const spendsTheBudgetInTheFirstAttempt = (): number => {
+      if (++samples === 2) skipped = budgetMs
+      return 1
+    }
+
+    const baseline = await runBaseline(directory, ["tests/a.test.ts", "tests/b.test.ts"], TIMEOUT_SECONDS, spendsTheBudgetInTheFirstAttempt, budgetMs, 2).finally(() => clock.mock.restore())
+
+    assert.equal(baseline.outcome, "green")
+    assert.deepEqual(baseline.notRun, [])
+  })
+
+  it("runBaseline_runsAsManyFilesAtOnceAsTheEnvironmentAsks_whenTheCallerNamesNoNumber", async () => {
+    const before = process.env.KEEL_PRECHECK_PARALLEL_FILES
+    process.env.KEEL_PRECHECK_PARALLEL_FILES = "2"
+    try {
+      const directory = materialized({ "tests/a.test.ts": waitsFor("a-here", "b-here"), "tests/b.test.ts": waitsFor("b-here", "a-here") })
+
+      const baseline = await runBaseline(directory, ["tests/a.test.ts", "tests/b.test.ts"], TIMEOUT_SECONDS)
+
+      assert.equal(baseline.outcome, "green")
+    } finally {
+      if (before === undefined) delete process.env.KEEL_PRECHECK_PARALLEL_FILES
+      else process.env.KEEL_PRECHECK_PARALLEL_FILES = before
+    }
   })
 
   it("runBaseline_rejects_onlyAfterTheOtherRunningFileEnded_andStartsNoFurtherFile", async () => {
